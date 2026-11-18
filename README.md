@@ -251,6 +251,7 @@ same way tomorrow.
 | Command | Does |
 |---|---|
 | `loadmaster scan [--path DIR] [--wide] [--json]` | Index the HF cache, Ollama, LM Studio and loose dirs (read-only), with fit at 8k/32k/128k |
+| `loadmaster tui [--path DIR] [--pretend HW]` | Browse your models and their plans; change context, runtime and GPU live, Enter prints the launch command |
 | `loadmaster gpu [--json] [--pretend HW\|list]` | GPUs and usable memory (NVML, Apple unified memory), or a pretend one (NVIDIA, AMD, Apple M1–M5) |
 | `loadmaster plan <model> [--ctx N] [--runtime llama.cpp\|vllm\|exl3] [--explain\|--json\|--command]` | Memory budget, the exact launch command, alternatives |
 | `loadmaster plan hf://org/repo[/file.gguf] [--offline]` | The same from Hub headers only; a bare GGUF repo compares every quant |

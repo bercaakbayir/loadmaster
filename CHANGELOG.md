@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- `loadmaster tui`: browse the models `scan` finds, with the plan for the selected one next
+  to them. Change the context (`←→`), runtime (`r`) and GPU (`g`) and every model's fit
+  marker and the plan update; `e` toggles `--explain`, `/` filters, and Enter quits and
+  prints the launch command. Takes `--path` and `--pretend` like `scan` (ADR 0017).
+
 ## [0.3.0] - 2026-11-06
 
 ### Added (planning without the hardware)

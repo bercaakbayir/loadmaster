@@ -39,6 +39,15 @@ enum Command {
         #[command(flatten)]
         hw: HwArgs,
     },
+    /// Browse your models and their plans interactively: change the context, runtime and
+    /// GPUs and see the fit and launch command update. Enter prints the command and quits.
+    Tui {
+        /// Extra directories to scan for GGUF files and HF model directories.
+        #[arg(long)]
+        path: Vec<PathBuf>,
+        #[command(flatten)]
+        hw: HwArgs,
+    },
     /// Detect GPUs and usable memory.
     Gpu {
         #[arg(long)]
@@ -443,6 +452,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             wide,
             hw,
         } => cmd::scan::run(path, json, wide, &hw),
+        Command::Tui { path, hw } => cmd::tui::run(path, &hw),
         Command::Gpu { json, hw } => cmd::gpu::run(json, &hw),
         Command::Plan(args) if args.update => cmd::lock::update(args),
         Command::Plan(args) => cmd::plan::run(args),

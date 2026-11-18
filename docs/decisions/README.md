@@ -25,3 +25,4 @@ the spec asked for where it matters, and the ADR, not the spec, is the decision.
 | [0014](0014-suggest-live-search.md) | `suggest`: a live Hub search, not a catalog |
 | [0015](0015-audio-encoders.md) | Audio encoders in projector files |
 | [0016](0016-hybrid-attention.md) | Hybrid-attention models: KV on attention layers, fixed recurrent state |
+| [0017](0017-tui.md) | `loadmaster tui`: an interactive view over scan and plan |

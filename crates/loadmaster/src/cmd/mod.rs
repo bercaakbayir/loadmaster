@@ -8,6 +8,7 @@ pub mod report;
 pub mod scan;
 pub mod serve;
 pub mod suggest;
+pub mod tui;
 pub mod verify;
 
 use std::path::Path;

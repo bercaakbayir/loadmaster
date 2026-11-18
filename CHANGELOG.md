@@ -7,10 +7,13 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
-- `loadmaster tui`: browse the models `scan` finds, with the plan for the selected one next
-  to them. Change the context (`←→`), runtime (`r`) and GPU (`g`) and every model's fit
-  marker and the plan update; `e` toggles `--explain`, `/` filters, and Enter quits and
-  prints the launch command. Takes `--path` and `--pretend` like `scan` (ADR 0017).
+- `loadmaster tui`: one screen to manage local models (ADR 0017). Hardware meters on top;
+  **Models** is a table of every scanned model with its fit, size, context, GPU memory and
+  estimated speed, and a panel that draws the footprint against the budget with the launch
+  command; change the context (`←→`), runtime (`r`) and GPUs (`g`) and everything re-plans.
+  `a` adds a model to `models.lock`, `c` copies its command, Enter prints it and quits.
+  **Served** shows `models.lock` with the supervisor's live state; start `up`, load a model,
+  read its log, stop the server. **Hub** runs the `suggest` search in the background.
 
 ## [0.3.0] - 2026-11-06
 

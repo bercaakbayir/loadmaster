@@ -1,0 +1,707 @@
+//! The Models screen: local models planned at the current settings.
+
+use std::collections::HashSet;
+
+use loadmaster_lock::Lockfile;
+use loadmaster_plan::explain::{self, Style};
+use loadmaster_plan::{Error, Plan, PlanRequest};
+use ratatui::Frame;
+use ratatui::crossterm::event::{KeyCode, KeyEvent};
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState, Wrap};
+
+use super::widgets::{self, bold, ctx_label, fg, g1, pal};
+use super::{App, Model, Overlay, truncate};
+
+/// How a model fits at the current settings.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
+pub(super) enum Fit {
+    Gpu,
+    Offload,
+    No,
+    Na,
+}
+
+impl Fit {
+    pub(super) fn badge(self) -> Span<'static> {
+        let (s, c) = match self {
+            Fit::Gpu => ("● GPU    ", pal::OK),
+            Fit::Offload => ("◐ OFFLOAD", pal::WARN),
+            Fit::No => ("✗ NO FIT ", pal::BAD),
+            Fit::Na => ("· n/a    ", pal::MUTED),
+        };
+        Span::styled(s, bold(c))
+    }
+}
+
+/// Why a model has no plan: the text `plan` prints, and the fit it means.
+pub(super) struct Failure {
+    text: String,
+    fit: Fit,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Sort {
+    Fit,
+    Name,
+    Size,
+    Speed,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Show {
+    All,
+    Runnable,
+    GpuOnly,
+}
+
+pub(super) struct State {
+    models: Vec<Model>,
+    /// The plan of each model at the current settings, or why there is none (with ANSI
+    /// styles, as `plan` prints it).
+    plans: Vec<Result<Plan, Failure>>,
+    fits: Vec<Fit>,
+    /// `models.lock` sources, to mark the models already in it.
+    locked: HashSet<String>,
+    sort: Sort,
+    show: Show,
+    pub(super) filter: String,
+    pub(super) filtering: bool,
+    table: TableState,
+}
+
+impl State {
+    pub(super) fn new(models: Vec<Model>) -> Self {
+        State {
+            models,
+            plans: Vec::new(),
+            fits: Vec::new(),
+            locked: HashSet::new(),
+            sort: Sort::Fit,
+            show: Show::All,
+            filter: String::new(),
+            filtering: false,
+            table: TableState::default().with_selected(Some(0)),
+        }
+    }
+
+    fn tok_s(&self, i: usize) -> u32 {
+        match &self.plans[i] {
+            Ok(p) => p
+                .speed
+                .as_ref()
+                .and_then(|s| s.at.first())
+                .map_or(0, |a| a.tok_s_x10.0),
+            Err(_) => 0,
+        }
+    }
+
+    /// Indices into `models`: filtered, then sorted.
+    pub(super) fn visible(&self) -> Vec<usize> {
+        let q = self.filter.to_lowercase();
+        let mut v: Vec<usize> = (0..self.models.len())
+            .filter(|&i| q.is_empty() || self.models[i].name.to_lowercase().contains(&q))
+            .filter(|&i| match self.show {
+                Show::All => true,
+                Show::Runnable => matches!(self.fits[i], Fit::Gpu | Fit::Offload),
+                Show::GpuOnly => self.fits[i] == Fit::Gpu,
+            })
+            .collect();
+        let m = &self.models;
+        match self.sort {
+            Sort::Fit => v.sort_by(|&a, &b| {
+                self.fits[a]
+                    .cmp(&self.fits[b])
+                    .then(m[b].info.n_params.cmp(&m[a].info.n_params))
+                    .then(m[a].name.cmp(&m[b].name))
+            }),
+            Sort::Name => v.sort_by(|&a, &b| m[a].name.cmp(&m[b].name)),
+            Sort::Size => v.sort_by_key(|&i| std::cmp::Reverse(m[i].info.weight_bytes)),
+            Sort::Speed => v.sort_by_key(|&i| std::cmp::Reverse(self.tok_s(i))),
+        }
+        v
+    }
+
+    pub(super) fn selected(&self) -> Option<usize> {
+        self.table
+            .selected()
+            .and_then(|i| self.visible().get(i).copied())
+    }
+}
+
+fn color() -> Style {
+    Style {
+        color: true,
+        wrap: false,
+    }
+}
+
+impl App {
+    fn plan_one(&self, m: &Model) -> Result<Plan, Failure> {
+        let m = &m.info;
+        let na = |text: String| Failure { text, fit: Fit::Na };
+        let (gpu, extra_gpus) = super::super::pick_gpus(&self.snap, self.settings.gpu())
+            .map_err(|e| na(e.to_string()))?;
+        let ctx = self.settings.ctx();
+        if ctx.is_some_and(|c| c > m.n_ctx_train) {
+            return Err(na(format!(
+                "Trained for {} tokens of context; pick a shorter one with ←.",
+                m.n_ctx_train
+            )));
+        }
+        let req = PlanRequest {
+            ctx,
+            runtime: self.settings.runtime_for(m),
+            extra_gpus,
+            ..PlanRequest::default()
+        };
+        loadmaster_plan::plan(m, &self.snap, &gpu, &req).map_err(|e| match e {
+            Error::CannotFit(n) => Failure {
+                text: explain::no_fit(&n, false, color()),
+                fit: Fit::No,
+            },
+            e => na(e.to_string()),
+        })
+    }
+
+    pub(super) fn models_replan(&mut self) {
+        let plans: Vec<_> = self
+            .models
+            .models
+            .iter()
+            .map(|m| self.plan_one(m))
+            .collect();
+        self.models.fits = self
+            .models
+            .models
+            .iter()
+            .zip(&plans)
+            .map(|(m, p)| match p {
+                Ok(p) if p.placement.is_full(m.info.n_layer) => Fit::Gpu,
+                Ok(_) => Fit::Offload,
+                Err(f) => f.fit,
+            })
+            .collect();
+        self.models.plans = plans;
+        self.models_mark_locked();
+    }
+
+    pub(super) fn models_mark_locked(&mut self) {
+        self.models.locked = Lockfile::load(&self.lock_path)
+            .map(|l| l.models.into_iter().map(|m| m.source).collect())
+            .unwrap_or_default();
+    }
+
+    fn in_lock(&self, m: &Model) -> bool {
+        self.models.locked.contains(&loadmaster_lock::source_string(
+            &m.info.source,
+            &m.info.path,
+        ))
+    }
+
+    fn models_move(&mut self, by: isize) {
+        let n = self.models.visible().len();
+        if n == 0 {
+            return;
+        }
+        let cur = self.models.table.selected().unwrap_or(0) as isize;
+        let next = (cur + by).clamp(0, n as isize - 1) as usize;
+        self.models.table.select(Some(next));
+    }
+
+    pub(super) fn models_key(&mut self, key: KeyEvent) {
+        let s = &mut self.models;
+        if s.filtering {
+            match key.code {
+                KeyCode::Esc => {
+                    s.filter.clear();
+                    s.filtering = false;
+                }
+                KeyCode::Enter => s.filtering = false,
+                KeyCode::Backspace => {
+                    s.filter.pop();
+                }
+                KeyCode::Char(c) => s.filter.push(c),
+                _ => return,
+            }
+            s.table.select(Some(0));
+            return;
+        }
+        match key.code {
+            KeyCode::Up | KeyCode::Char('k') => self.models_move(-1),
+            KeyCode::Down | KeyCode::Char('j') => self.models_move(1),
+            KeyCode::PageUp => self.models_move(-10),
+            KeyCode::PageDown => self.models_move(10),
+            KeyCode::Home => self.models_move(isize::MIN / 2),
+            KeyCode::End => self.models_move(isize::MAX / 2),
+            KeyCode::Char('/') => s.filtering = true,
+            KeyCode::Char('s') => {
+                s.sort = match s.sort {
+                    Sort::Fit => Sort::Name,
+                    Sort::Name => Sort::Size,
+                    Sort::Size => Sort::Speed,
+                    Sort::Speed => Sort::Fit,
+                };
+                s.table.select(Some(0));
+            }
+            KeyCode::Char('f') => {
+                s.show = match s.show {
+                    Show::All => Show::Runnable,
+                    Show::Runnable => Show::GpuOnly,
+                    Show::GpuOnly => Show::All,
+                };
+                s.table.select(Some(0));
+            }
+            KeyCode::Char('e') => {
+                if let Some(i) = s.selected() {
+                    let text = match &s.plans[i] {
+                        Ok(p) => explain::explain(p, color()),
+                        Err(f) => f.text.clone(),
+                    };
+                    self.overlay = Some(Overlay {
+                        title: format!("{} · explain", self.models.models[i].name),
+                        text: widgets::ansi_text(&text),
+                        scroll: 0,
+                    });
+                }
+            }
+            KeyCode::Char('c') => match self.models_command() {
+                Some(cmd) => {
+                    let how = widgets::copy(&cmd);
+                    self.say(format!("launch command {how}"));
+                }
+                None => self.warn("no launch command: the model does not fit at these settings"),
+            },
+            KeyCode::Enter => match self.models_command() {
+                Some(cmd) => self.exit = Some(Some(cmd)),
+                None => self.warn("no launch command: the model does not fit at these settings"),
+            },
+            KeyCode::Char('a') => self.models_add(),
+            _ => {}
+        }
+    }
+
+    fn models_command(&self) -> Option<String> {
+        let i = self.models.selected()?;
+        self.models.plans[i]
+            .as_ref()
+            .ok()
+            .map(loadmaster_plan::emit::command)
+    }
+
+    /// Add the selected model to models.lock at the current settings, creating the file.
+    fn models_add(&mut self) {
+        let Some(i) = self.models.selected() else {
+            return;
+        };
+        let m = &self.models.models[i];
+        let plan = match &self.models.plans[i] {
+            Ok(p) => p.clone(),
+            Err(_) => {
+                self.warn(format!(
+                    "{} does not fit at these settings; nothing added",
+                    m.name
+                ));
+                return;
+            }
+        };
+        if self.in_lock(m) {
+            self.warn(format!(
+                "{} is already in {}",
+                m.name,
+                self.lock_path.display()
+            ));
+            return;
+        }
+        match add_to_lock(&self.lock_path, &m.info, &plan) {
+            Ok(msg) => {
+                self.say(msg);
+                self.models_mark_locked();
+                self.served_reload();
+            }
+            Err(e) => self.warn(format!("{e:#}")),
+        }
+    }
+
+    pub(super) fn models_draw(&mut self, f: &mut Frame, area: Rect) {
+        let (table_area, detail_area) = if area.width >= 130 {
+            let [a, b] =
+                Layout::horizontal([Constraint::Percentage(58), Constraint::Percentage(42)])
+                    .areas(area);
+            (a, b)
+        } else {
+            let [a, b] = Layout::vertical([Constraint::Min(6), Constraint::Length(16)]).areas(area);
+            (a, b)
+        };
+        self.models_draw_table(f, table_area);
+        self.models_draw_detail(f, detail_area);
+    }
+
+    fn models_draw_table(&mut self, f: &mut Frame, area: Rect) {
+        let s = &self.models;
+        let visible = s.visible();
+        let header = Row::new(
+            [
+                "FIT", "MODEL", "KIND", "QUANT", "SIZE", "CTX", "GPU GiB", "TOK/S", "",
+            ]
+            .map(|h| Cell::from(Span::styled(h, bold(pal::MUTED)))),
+        )
+        .height(1);
+        let rows: Vec<Row> = visible
+            .iter()
+            .map(|&i| {
+                let m = &s.models[i];
+                let (ctx, mem, speed) = match &s.plans[i] {
+                    Ok(p) => (
+                        ctx_label(p.ctx),
+                        g1(p.footprint.gpu_bytes),
+                        p.speed.as_ref().map_or("-".into(), |sp| {
+                            sp.headline().trim_end_matches(" tok/s").to_owned()
+                        }),
+                    ),
+                    Err(_) => ("-".into(), "-".into(), "-".into()),
+                };
+                let locked = if self.in_lock(m) {
+                    Span::styled("◆", fg(pal::ACCENT))
+                } else {
+                    Span::raw("")
+                };
+                Row::new(vec![
+                    Cell::from(s.fits[i].badge()),
+                    Cell::from(Span::styled(m.name.clone(), bold(pal::TEXT))),
+                    Cell::from(Span::styled(m.info.kind_label(), fg(pal::MUTED))),
+                    Cell::from(Span::styled(m.info.quant.to_string(), fg(pal::TEXT))),
+                    Cell::from(
+                        Line::from(Span::styled(g1(m.info.weight_bytes), fg(pal::TEXT)))
+                            .right_aligned(),
+                    ),
+                    Cell::from(Line::from(Span::styled(ctx, fg(pal::TEXT))).right_aligned()),
+                    Cell::from(Line::from(Span::styled(mem, fg(pal::TEXT))).right_aligned()),
+                    Cell::from(Line::from(Span::styled(speed, fg(pal::OK))).right_aligned()),
+                    Cell::from(locked),
+                ])
+            })
+            .collect();
+        let name_w = visible
+            .iter()
+            .map(|&i| s.models[i].name.chars().count())
+            .max()
+            .unwrap_or(10)
+            .clamp(12, 44) as u16;
+        let sort = match s.sort {
+            Sort::Fit => "fit",
+            Sort::Name => "name",
+            Sort::Size => "size",
+            Sort::Speed => "speed",
+        };
+        let show = match s.show {
+            Show::All => "all",
+            Show::Runnable => "runnable",
+            Show::GpuOnly => "on GPU",
+        };
+        let title = if s.filtering || !s.filter.is_empty() {
+            format!("models · /{}▏", s.filter)
+        } else {
+            format!("models · {} of {}", visible.len(), s.models.len())
+        };
+        let block = widgets::panel(title).title_top(
+            Line::from(vec![
+                Span::styled(" sort ", fg(pal::MUTED)),
+                Span::styled(sort, bold(pal::TEXT)),
+                Span::styled(" · show ", fg(pal::MUTED)),
+                Span::styled(show, bold(pal::TEXT)),
+                Span::raw(" "),
+            ])
+            .right_aligned(),
+        );
+        if s.models.is_empty() {
+            f.render_widget(
+                Paragraph::new(vec![
+                    Line::raw(""),
+                    Line::from(Span::styled("  No local models found.", bold(pal::TEXT))),
+                    Line::from(Span::styled(
+                        "  Looked in the HF cache, Ollama, LM Studio and --path directories.",
+                        fg(pal::MUTED),
+                    )),
+                    Line::from(Span::styled(
+                        "  Press 3 to find models on the Hub that fit this machine.",
+                        fg(pal::MUTED),
+                    )),
+                ])
+                .block(block),
+                area,
+            );
+            return;
+        }
+        let table = Table::new(
+            rows,
+            [
+                Constraint::Length(9),
+                Constraint::Length(name_w),
+                Constraint::Length(6),
+                Constraint::Length(9),
+                Constraint::Length(6),
+                Constraint::Length(5),
+                Constraint::Length(7),
+                Constraint::Length(9),
+                Constraint::Length(1),
+            ],
+        )
+        .header(header)
+        .block(block)
+        .column_spacing(1)
+        .row_highlight_style(ratatui::style::Style::default().bg(pal::SEL_BG))
+        .highlight_symbol(Span::styled("▌", fg(pal::ACCENT)));
+        f.render_stateful_widget(table, area, &mut self.models.table);
+    }
+
+    fn models_draw_detail(&self, f: &mut Frame, area: Rect) {
+        let s = &self.models;
+        let Some(i) = s.selected() else {
+            f.render_widget(
+                Paragraph::new(Span::styled(" nothing selected", fg(pal::MUTED)))
+                    .block(widgets::panel("plan")),
+                area,
+            );
+            return;
+        };
+        let m = &s.models[i];
+        let block = widgets::panel(truncate(&m.name, 60));
+        let inner = block.inner(area);
+        f.render_widget(block, area);
+        let w = inner.width.saturating_sub(2).max(10);
+
+        let mut lines = vec![Line::from(vec![
+            Span::styled(format!(" {}", m.info.arch), fg(pal::TEXT)),
+            Span::styled(
+                format!(
+                    " · {:.1}B params · {} · trained ctx {} · {}",
+                    m.info.params_b(),
+                    m.info.quant,
+                    ctx_label(m.info.n_ctx_train),
+                    m.source
+                ),
+                fg(pal::MUTED),
+            ),
+        ])];
+        lines.push(Line::raw(""));
+        match &s.plans[i] {
+            Err(e) => {
+                lines.extend(widgets::ansi_text(&e.text).lines.into_iter().map(|l| {
+                    let mut spans = vec![Span::raw(" ")];
+                    spans.extend(l.spans);
+                    Line::from(spans)
+                }));
+            }
+            Ok(p) => {
+                // The verdict, as `plan` words it.
+                let verdict = explain::summary(p, color());
+                if let Some(v) = verdict
+                    .lines()
+                    .find(|l| l.contains("Fits") || l.contains("fit"))
+                {
+                    let mut spans = vec![Span::raw(" ")];
+                    spans.extend(widgets::ansi_text(v).lines.remove(0).spans);
+                    lines.push(Line::from(spans));
+                }
+                lines.push(Line::raw(""));
+                lines.push(Line::from(vec![
+                    Span::styled(" GPU memory ", bold(pal::TEXT)),
+                    Span::styled(
+                        format!(
+                            "{} of {} budget",
+                            explain::gib1(p.footprint.gpu_bytes),
+                            explain::gib1(p.budget)
+                        ),
+                        fg(pal::MUTED),
+                    ),
+                ]));
+                for mut l in widgets::memory_bar(p, w) {
+                    l.spans.insert(0, Span::raw(" "));
+                    lines.push(l);
+                }
+                if p.footprint.host_bytes > 0 {
+                    let offload = !p.placement.is_full(m.info.n_layer);
+                    lines.push(Line::from(vec![
+                        Span::styled(" host RAM   ", bold(pal::TEXT)),
+                        Span::styled(
+                            if offload {
+                                format!(
+                                    "{} offloaded to the CPU",
+                                    explain::gib1(p.footprint.host_bytes)
+                                )
+                            } else {
+                                format!(
+                                    "{} (token embeddings and buffers)",
+                                    explain::gib1(p.footprint.host_bytes)
+                                )
+                            },
+                            fg(if offload { pal::WARN } else { pal::MUTED }),
+                        ),
+                    ]));
+                }
+                lines.push(Line::raw(""));
+                let fact = |k: &str, v: String| {
+                    Line::from(vec![
+                        Span::styled(format!(" {k:<11}"), fg(pal::MUTED)),
+                        Span::styled(v, fg(pal::TEXT)),
+                    ])
+                };
+                lines.push(fact("context", format!("{} tokens", p.ctx)));
+                lines.push(fact(
+                    "layers",
+                    if p.placement.is_full(m.info.n_layer) {
+                        format!("all {} on GPU", m.info.n_layer)
+                    } else {
+                        format!(
+                            "{} of {} on GPU",
+                            p.placement.n_gpu_layers.min(m.info.n_layer),
+                            m.info.n_layer
+                        )
+                    },
+                ));
+                lines.push(fact("KV cache", format!("{:?}", p.kv).to_lowercase()));
+                lines.push(fact("runtime", p.runtime.name().to_owned()));
+                if let Some(sp) = &p.speed {
+                    lines.push(Line::from(vec![
+                        Span::styled(format!(" {:<11}", "speed"), fg(pal::MUTED)),
+                        Span::styled(sp.headline(), bold(pal::OK)),
+                        Span::styled(" estimated", fg(pal::MUTED)),
+                    ]));
+                }
+                for wn in &p.warnings {
+                    lines.push(Line::from(vec![
+                        Span::styled(" ! ", bold(pal::WARN)),
+                        Span::styled(wn.short.clone(), fg(pal::WARN)),
+                    ]));
+                }
+                lines.push(Line::raw(""));
+                lines.push(Line::from(Span::styled(" launch", bold(pal::TEXT))));
+                lines.push(Line::from(vec![
+                    Span::raw(" "),
+                    Span::styled(loadmaster_plan::emit::command(p), fg(pal::ACCENT)),
+                ]));
+                if self.in_lock(m) {
+                    lines.push(Line::raw(""));
+                    lines.push(Line::from(Span::styled(
+                        " ◆ in models.lock",
+                        fg(pal::ACCENT),
+                    )));
+                }
+            }
+        }
+        f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
+    }
+}
+
+/// Add a planned model to the lockfile at `path`, creating it for this GPU when missing.
+/// The file is not hashed when its store does not already name it by hash (`lm add` does).
+pub(super) fn add_to_lock(
+    path: &std::path::Path,
+    m: &loadmaster_model::ModelInfo,
+    p: &Plan,
+) -> anyhow::Result<String> {
+    use crate::cmd::lock;
+    let mut lf = if path.exists() {
+        Lockfile::load(path)?
+    } else {
+        Lockfile::new(lock::host(&p.gpu))
+    };
+    let name = lock::unique(&lf, lock::default_name(m));
+    let source = loadmaster_lock::source_string(&m.source, &m.path);
+    let e = loadmaster_lock::Model::from_plan(&name, source, lock::sha256(m, true)?, p);
+    lf.models.push(e);
+    let problems = lf.problems();
+    if !problems.is_empty() {
+        anyhow::bail!("{}", problems.join("; "));
+    }
+    lf.save(path, true)?;
+    Ok(format!(
+        "added {name} (ctx {}, {}) to {}",
+        p.ctx,
+        explain::gib1(p.footprint.gpu_bytes),
+        path.display()
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{app, app_in, press, screen};
+    use super::*;
+
+    #[test]
+    fn table_detail_and_memory_bar() {
+        let mut a = app("rtx 3090");
+        let s = screen(&mut a);
+        assert!(s.contains("qwen3-8b") && s.contains("qwen3-30b-a3b"), "{s}");
+        assert!(s.contains("● GPU"), "{s}");
+        assert!(s.contains("GPU memory") && s.contains("weights"), "{s}");
+        assert!(s.contains("llama-server"), "{s}");
+        assert_eq!(a.models.fits, vec![Fit::Gpu, Fit::Gpu]);
+    }
+
+    #[test]
+    fn context_replans_and_show_filters() {
+        let mut a = app("8GB");
+        let before = a.models.fits.clone();
+        for _ in 0..6 {
+            press(&mut a, KeyCode::Right);
+        }
+        assert_ne!(a.models.fits, before);
+        press(&mut a, KeyCode::Char('f'));
+        press(&mut a, KeyCode::Char('f'));
+        assert!(
+            a.models
+                .visible()
+                .iter()
+                .all(|&i| a.models.fits[i] == Fit::Gpu)
+        );
+    }
+
+    #[test]
+    fn sort_by_name_and_filter() {
+        let mut a = app("rtx 3090");
+        press(&mut a, KeyCode::Char('s'));
+        assert_eq!(a.models.visible(), vec![1, 0]);
+        press(&mut a, KeyCode::Char('/'));
+        for c in "8b".chars() {
+            press(&mut a, KeyCode::Char(c));
+        }
+        press(&mut a, KeyCode::Enter);
+        assert_eq!(a.models.visible(), vec![0]);
+        assert!(screen(&mut a).contains("/8b"));
+    }
+
+    #[test]
+    fn enter_quits_with_the_launch_command() {
+        let mut a = app("rtx 3090");
+        press(&mut a, KeyCode::Enter);
+        let cmd = a.exit.clone().flatten().unwrap();
+        assert!(cmd.starts_with("llama-server"), "{cmd}");
+        assert!(!cmd.contains('\x1b') && !cmd.contains('\n'), "{cmd}");
+    }
+
+    #[test]
+    fn explain_opens_an_overlay() {
+        let mut a = app("rtx 3090");
+        press(&mut a, KeyCode::Char('e'));
+        assert!(a.overlay.is_some());
+        assert!(screen(&mut a).contains("explain"));
+    }
+
+    #[test]
+    fn add_writes_models_lock_and_marks_the_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = dir.path().join("models.lock");
+        let mut a = app_in("rtx 3090", lock.clone());
+        press(&mut a, KeyCode::Char('a'));
+        let lf = Lockfile::load(&lock).unwrap();
+        assert_eq!(lf.models.len(), 1);
+        assert!(screen(&mut a).contains("◆ in models.lock"));
+        // Adding it again is refused.
+        press(&mut a, KeyCode::Char('a'));
+        assert_eq!(Lockfile::load(&lock).unwrap().models.len(), 1);
+        assert!(a.toast.as_ref().is_some_and(|t| t.bad));
+    }
+}

@@ -10,6 +10,8 @@
 //! Every number comes from the planner, as `plan` and `suggest` print it.
 
 mod hub;
+mod layers;
+mod live;
 mod models;
 mod served;
 mod widgets;
@@ -122,12 +124,14 @@ enum Screen {
     Models,
     Served,
     Hub,
+    Layers,
 }
 
-const SCREENS: [(Screen, &str); 3] = [
+const SCREENS: [(Screen, &str); 4] = [
     (Screen::Models, "Models"),
     (Screen::Served, "Served"),
     (Screen::Hub, "Hub"),
+    (Screen::Layers, "Layers"),
 ];
 
 /// Settings every screen plans with.
@@ -157,6 +161,11 @@ impl Settings {
 enum Msg {
     Status(Result<Vec<serde_json::Value>, String>),
     Hub(u64, Result<super::suggest::Found, String>),
+    /// Running processes by pid, and what each model's log says it allocated.
+    Live(
+        std::collections::HashMap<u32, live::Live>,
+        std::collections::HashMap<String, super::report::llama_log::LoadLog>,
+    ),
     /// An action finished: what to tell the user, and whether it went wrong.
     Done(Result<String, String>),
 }
@@ -251,6 +260,7 @@ impl App {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
                 Msg::Status(s) => self.served_status(s),
+                Msg::Live(procs, logs) => self.served_live(procs, logs),
                 Msg::Hub(id, r) => self.hub_done(id, r),
                 Msg::Done(Ok(s)) => {
                     self.say(s);
@@ -293,7 +303,7 @@ impl App {
             match self.screen {
                 Screen::Models => self.models_key(key),
                 Screen::Hub => self.hub_key(key),
-                Screen::Served => {}
+                Screen::Served | Screen::Layers => {}
             }
             return;
         }
@@ -304,6 +314,7 @@ impl App {
             KeyCode::Char('1') => self.screen = Screen::Models,
             KeyCode::Char('2') => self.screen = Screen::Served,
             KeyCode::Char('3') => self.screen = Screen::Hub,
+            KeyCode::Char('4') => self.screen = Screen::Layers,
             KeyCode::Char('?') => self.help(),
             KeyCode::Left | KeyCode::Char('h') if self.settings.ctx > 0 => {
                 self.settings.ctx -= 1;
@@ -329,6 +340,7 @@ impl App {
                 Screen::Models => self.models_key(key),
                 Screen::Served => self.served_key(key),
                 Screen::Hub => self.hub_key(key),
+                Screen::Layers => self.layers_key(key),
             },
         }
     }
@@ -344,7 +356,7 @@ impl App {
     fn help(&mut self) {
         let rows: &[(&str, &str)] = &[
             ("", "Everywhere"),
-            ("1 2 3 / Tab", "Models, Served, Hub"),
+            ("1 2 3 4 / Tab", "Models, Served, Hub, Layers"),
             ("← →", "context length (auto, 4k … 1M)"),
             ("r", "runtime: auto, llama.cpp, vLLM, exl3"),
             ("g", "GPU: auto (all NVIDIA), or one by index"),
@@ -357,6 +369,7 @@ impl App {
             ("e", "the full plan (--explain)"),
             ("a", "add to models.lock at this context"),
             ("c", "copy the launch command"),
+            ("p", "the layer map: where each layer runs"),
             ("Enter", "quit and print the launch command"),
             ("", "Served"),
             ("u", "start `loadmaster up` in the background"),
@@ -364,6 +377,12 @@ impl App {
             ("L", "the model's log"),
             ("x x", "remove from models.lock"),
             ("d", "stop the server"),
+            ("", "Layers (the selected model)"),
+            ("+ −", "move one layer onto the GPU / onto the CPU"),
+            ("[ ]", "MoE: experts of one more layer back on GPU / on CPU"),
+            ("G C", "everything on the GPU / on the CPU"),
+            ("0", "back to the planner's split"),
+            ("a", "add to models.lock with this split"),
             ("", "Hub"),
             ("/", "search (Enter runs it)"),
             ("c", "copy the download command"),
@@ -404,6 +423,7 @@ impl App {
             Screen::Models => self.models_draw(f, body),
             Screen::Served => self.served_draw(f, body),
             Screen::Hub => self.hub_draw(f, body),
+            Screen::Layers => self.layers_draw(f, body),
         }
         self.draw_footer(f, foot);
         if let Some(o) = &self.overlay {
@@ -565,6 +585,7 @@ impl App {
                 ("e", "explain"),
                 ("a", "add to lock"),
                 ("c", "copy cmd"),
+                ("p", "layers"),
                 ("⏎", "print & quit"),
                 ("?", "keys"),
             ],
@@ -577,6 +598,7 @@ impl App {
                 ("d", "stop"),
                 ("?", "keys"),
             ],
+            Screen::Layers => vec![("↑↓", "model"), ("⏎", "print & quit"), ("?", "keys")],
             Screen::Hub => vec![
                 ("/", "search"),
                 ("↑↓", "select"),

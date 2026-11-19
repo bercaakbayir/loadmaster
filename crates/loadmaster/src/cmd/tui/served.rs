@@ -4,6 +4,8 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use loadmaster_lock::Lockfile;
+
+use crate::cmd::report::llama_log::{self, Kind, LoadLog};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -30,6 +32,10 @@ pub(super) struct State {
     table: TableState,
     /// `x` was pressed once on this model; a second `x` removes it.
     confirm_remove: Option<String>,
+    /// Running model processes, by pid, and their logs, by model name.
+    procs: HashMap<u32, super::live::Live>,
+    logs: HashMap<String, LoadLog>,
+    sampling: bool,
 }
 
 fn base_url(l: &Lockfile) -> String {
@@ -90,10 +96,38 @@ impl App {
                     .into_iter()
                     .filter_map(|m| Some((m["name"].as_str()?.to_owned(), m)))
                     .collect();
+                // Sample the running processes and read their logs, off the UI thread.
+                if !s.sampling {
+                    let pids: Vec<u32> = s
+                        .status
+                        .values()
+                        .filter_map(|v| v["pid"].as_u64())
+                        .filter_map(|p| u32::try_from(p).ok())
+                        .collect();
+                    let logs: Vec<(String, String)> = s
+                        .status
+                        .iter()
+                        .filter_map(|(n, v)| Some((n.clone(), v["log"].as_str()?.to_owned())))
+                        .collect();
+                    s.sampling = true;
+                    let tx = self.tx.clone();
+                    std::thread::spawn(move || {
+                        let procs = super::live::sample(&pids);
+                        let logs = logs
+                            .into_iter()
+                            .filter_map(|(n, path)| {
+                                Some((n, llama_log::parse(&std::fs::read_to_string(path).ok()?)))
+                            })
+                            .collect();
+                        let _ = tx.send(Msg::Live(procs, logs));
+                    });
+                }
             }
             Err(_) => {
                 s.running = Some(false);
                 s.status.clear();
+                s.procs.clear();
+                s.logs.clear();
             }
         }
     }
@@ -105,6 +139,139 @@ impl App {
             .iter()
             .flat_map(|l| l.models.iter().map(|m| m.name.clone()))
             .collect()
+    }
+
+    pub(super) fn served_live(
+        &mut self,
+        procs: HashMap<u32, super::live::Live>,
+        logs: HashMap<String, LoadLog>,
+    ) {
+        self.served.sampling = false;
+        self.served.procs = procs;
+        self.served.logs = logs;
+    }
+
+    fn proc_of(&self, name: &str) -> Option<&super::live::Live> {
+        let pid = self.served.status.get(name)?["pid"].as_u64()?;
+        self.served.procs.get(&u32::try_from(pid).ok()?)
+    }
+
+    /// The selected entry's CPU/GPU split as launched, and, while it runs, what it really
+    /// uses: its process and the buffers its log reports per device.
+    fn served_allocation(&self, m: &loadmaster_lock::Model) -> Vec<Line<'static>> {
+        let mut lines = Vec::new();
+        let label = |k: &str| Span::styled(format!(" {k:<9}"), fg(pal::MUTED));
+        // The split from the frozen flags, drawn one cell per layer.
+        let n_layer = self
+            .models
+            .models
+            .iter()
+            .find(|x| loadmaster_lock::source_string(&x.info.source, &x.info.path) == m.source)
+            .map(|x| x.info.n_layer);
+        if m.runtime == "llama.cpp"
+            && let Some(n) = n_layer
+        {
+            let (pl, split) = super::live::flags_placement(&m.flags, n);
+            let (devs, experts) = super::layers::layer_map(pl, n, &split);
+            let mut spans = vec![label("split")];
+            for (il, d) in devs.iter().enumerate() {
+                let c = super::layers::dev_color(*d);
+                let cell = if experts.get(il).copied().unwrap_or(false) {
+                    "▄"
+                } else {
+                    "█"
+                };
+                spans.push(Span::styled(cell, fg(c)));
+            }
+            let gpu = devs
+                .iter()
+                .filter(|d| **d != super::layers::Dev::Cpu)
+                .count();
+            spans.push(Span::styled(
+                format!(
+                    "  {gpu}/{} slots on GPU{}",
+                    n + 1,
+                    if pl.n_cpu_moe > 0 {
+                        format!(", experts of {} layers on CPU", pl.n_cpu_moe)
+                    } else {
+                        String::new()
+                    }
+                ),
+                fg(pal::TEXT),
+            ));
+            lines.push(Line::from(spans));
+        }
+        let Some(st) = self.served.status.get(&m.name) else {
+            return lines;
+        };
+        if let Some(l) = self.proc_of(&m.name) {
+            let mut spans = vec![
+                label("live"),
+                Span::styled(format!("CPU {:.0}%", l.cpu_pct), bold(pal::OK)),
+                Span::styled(
+                    format!("  ·  RAM {} GiB resident", g1(l.rss)),
+                    fg(pal::TEXT),
+                ),
+            ];
+            if let Some(fp) = l.footprint {
+                spans.push(Span::styled(
+                    format!("  ·  footprint {} GiB (Metal buffers included)", g1(fp)),
+                    fg(pal::TEXT),
+                ));
+            }
+            if let Some(g) = l.gpu {
+                spans.push(Span::styled(
+                    format!("  ·  GPU {} GiB", g1(g)),
+                    bold(pal::TEXT),
+                ));
+            }
+            spans.push(Span::styled(
+                format!("  ·  pid {}", st["pid"].as_u64().unwrap_or(0)),
+                fg(pal::MUTED),
+            ));
+            lines.push(Line::from(spans));
+        }
+        match self.served.logs.get(&m.name) {
+            Some(log) if !log.buffers.is_empty() || log.offloaded.is_some() => {
+                let mut spans = vec![label("log")];
+                if let Some((a, b)) = log.offloaded {
+                    spans.push(Span::styled(
+                        format!("offloaded {a}/{b} layers to GPU  "),
+                        bold(pal::TEXT),
+                    ));
+                }
+                let mut devices = log.devices();
+                devices.push("CPU".into());
+                for d in devices {
+                    let mib = |k| log.mib(&d, k);
+                    let total = mib(Kind::Model) + mib(Kind::Kv) + mib(Kind::Rs) + mib(Kind::Compute);
+                    if total <= 0.0 {
+                        continue;
+                    }
+                    spans.push(Span::styled(format!("{d} "), bold(pal::ACCENT)));
+                    spans.push(Span::styled(
+                        format!(
+                            "{:.1} GiB (weights {:.1}, KV {:.1}, compute {:.1})  ",
+                            total / 1024.0,
+                            mib(Kind::Model) / 1024.0,
+                            (mib(Kind::Kv) + mib(Kind::Rs)) / 1024.0,
+                            mib(Kind::Compute) / 1024.0
+                        ),
+                        fg(pal::TEXT),
+                    ));
+                }
+                lines.push(Line::from(spans));
+            }
+            Some(_) => lines.push(Line::from(vec![
+                label("log"),
+                Span::styled(
+                    "no buffer sizes in the log; add `-lv 4` to this entry's flags to see each device's buffers",
+                    fg(pal::MUTED),
+                ),
+            ])),
+            None => {}
+        }
+        lines
     }
 
     fn served_selected(&self) -> Option<&loadmaster_lock::Model> {
@@ -334,7 +501,7 @@ impl App {
         let [top, table_area, detail] = Layout::vertical([
             Constraint::Length(3),
             Constraint::Min(5),
-            Constraint::Length(7),
+            Constraint::Length(10),
         ])
         .areas(area);
 
@@ -377,8 +544,8 @@ impl App {
 
         let header = Row::new(
             [
-                "STATE", "NAME", "RUNTIME", "CTX", "GiB", "PORT", "RESIDENT", "RESTARTS", "WARM",
-                "VERIFY",
+                "STATE", "NAME", "RUNTIME", "CTX", "GiB", "PORT", "RESIDENT", "CPU%", "MEM",
+                "RESTARTS", "WARM", "VERIFY",
             ]
             .map(|h| Cell::from(Span::styled(h, bold(pal::MUTED)))),
         );
@@ -418,6 +585,21 @@ impl App {
                         )
                         .right_aligned(),
                     ),
+                    Cell::from(
+                        Line::from(Span::styled(
+                            self.proc_of(&m.name)
+                                .map_or("-".into(), |l| format!("{:.0}", l.cpu_pct)),
+                            fg(pal::OK),
+                        ))
+                        .right_aligned(),
+                    ),
+                    Cell::from(
+                        Line::from(
+                            self.proc_of(&m.name)
+                                .map_or("-".into(), |l| g1(l.footprint.unwrap_or(l.rss))),
+                        )
+                        .right_aligned(),
+                    ),
                     Cell::from(Line::from(num("restarts")).right_aligned()),
                     Cell::from(if m.keep_warm { "yes" } else { "" }),
                     Cell::from(Span::styled(
@@ -449,6 +631,8 @@ impl App {
                 Constraint::Length(5),
                 Constraint::Length(6),
                 Constraint::Length(8),
+                Constraint::Length(5),
+                Constraint::Length(5),
                 Constraint::Length(8),
                 Constraint::Length(4),
                 Constraint::Length(8),
@@ -477,6 +661,7 @@ impl App {
             if !m.aliases.is_empty() {
                 lines.push(fact("aliases", m.aliases.join(", ")));
             }
+            lines.extend(self.served_allocation(m));
             if let Some(err) = s.status.get(&m.name).and_then(|v| v["error"].as_str()) {
                 lines.push(Line::from(vec![
                     Span::styled(" ✗ ", bold(pal::BAD)),

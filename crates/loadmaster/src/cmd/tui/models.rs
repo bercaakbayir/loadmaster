@@ -1,10 +1,10 @@
 //! The Models screen: local models planned at the current settings.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use loadmaster_lock::Lockfile;
 use loadmaster_plan::explain::{self, Style};
-use loadmaster_plan::{Error, Plan, PlanRequest};
+use loadmaster_plan::{Error, Placement, Plan, PlanRequest};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -36,8 +36,9 @@ impl Fit {
 }
 
 /// Why a model has no plan: the text `plan` prints, and the fit it means.
+#[derive(Debug)]
 pub(super) struct Failure {
-    text: String,
+    pub(super) text: String,
     fit: Fit,
 }
 
@@ -57,11 +58,13 @@ enum Show {
 }
 
 pub(super) struct State {
-    models: Vec<Model>,
+    pub(super) models: Vec<Model>,
+    /// Splits chosen by hand on the Layers screen, by index into `models`.
+    pub(super) placements: HashMap<usize, Placement>,
     /// The plan of each model at the current settings, or why there is none (with ANSI
     /// styles, as `plan` prints it).
-    plans: Vec<Result<Plan, Failure>>,
-    fits: Vec<Fit>,
+    pub(super) plans: Vec<Result<Plan, Failure>>,
+    pub(super) fits: Vec<Fit>,
     /// `models.lock` sources, to mark the models already in it.
     locked: HashSet<String>,
     sort: Sort,
@@ -75,6 +78,7 @@ impl State {
     pub(super) fn new(models: Vec<Model>) -> Self {
         State {
             models,
+            placements: HashMap::new(),
             plans: Vec::new(),
             fits: Vec::new(),
             locked: HashSet::new(),
@@ -138,7 +142,13 @@ fn color() -> Style {
 }
 
 impl App {
-    fn plan_one(&self, m: &Model) -> Result<Plan, Failure> {
+    /// Plan model `i` at the current settings and its hand-set split, if any.
+    pub(super) fn plan_one(&self, i: usize) -> Result<Plan, Failure> {
+        let m = &self.models.models[i];
+        self.plan_at(m, self.models.placements.get(&i).copied())
+    }
+
+    pub(super) fn plan_at(&self, m: &Model, placement: Option<Placement>) -> Result<Plan, Failure> {
         let m = &m.info;
         let na = |text: String| Failure { text, fit: Fit::Na };
         let (gpu, extra_gpus) = super::super::pick_gpus(&self.snap, self.settings.gpu())
@@ -154,6 +164,7 @@ impl App {
             ctx,
             runtime: self.settings.runtime_for(m),
             extra_gpus,
+            placement,
             ..PlanRequest::default()
         };
         loadmaster_plan::plan(m, &self.snap, &gpu, &req).map_err(|e| match e {
@@ -166,11 +177,12 @@ impl App {
     }
 
     pub(super) fn models_replan(&mut self) {
-        let plans: Vec<_> = self
-            .models
-            .models
-            .iter()
-            .map(|m| self.plan_one(m))
+        // Nothing is planned yet on the first call.
+        let keep = (self.models.fits.len() == self.models.models.len())
+            .then(|| self.models.selected())
+            .flatten();
+        let plans: Vec<_> = (0..self.models.models.len())
+            .map(|i| self.plan_one(i))
             .collect();
         self.models.fits = self
             .models
@@ -185,6 +197,28 @@ impl App {
             .collect();
         self.models.plans = plans;
         self.models_mark_locked();
+        if let Some(i) = keep {
+            self.models_select_model(i);
+        }
+    }
+
+    /// Re-plan one model (its split changed on the Layers screen).
+    pub(super) fn models_replan_one(&mut self, i: usize) {
+        let p = self.plan_one(i);
+        let n = self.models.models[i].info.n_layer;
+        self.models.fits[i] = match &p {
+            Ok(p) if p.placement.is_full(n) => Fit::Gpu,
+            Ok(_) => Fit::Offload,
+            Err(f) => f.fit,
+        };
+        self.models.plans[i] = p;
+    }
+
+    /// Select model `i` in the table, wherever sorting put it.
+    pub(super) fn models_select_model(&mut self, i: usize) {
+        if let Some(row) = self.models.visible().iter().position(|&v| v == i) {
+            self.models.table.select(Some(row));
+        }
     }
 
     pub(super) fn models_mark_locked(&mut self) {
@@ -278,6 +312,7 @@ impl App {
                 None => self.warn("no launch command: the model does not fit at these settings"),
             },
             KeyCode::Char('a') => self.models_add(),
+            KeyCode::Char('p') => self.screen = super::Screen::Layers,
             _ => {}
         }
     }

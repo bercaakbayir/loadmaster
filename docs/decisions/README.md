@@ -40,7 +40,7 @@ feature, and its row gets a link then. A new decision outside this list starts a
 | 0021 | History |
 | [0022](0022-pull-hugging-face.md) | Pull from Hugging Face (written) |
 | [0023](0023-ollama-registry.md) | Ollama registry (written) |
-| 0024 | gc |
+| [0024](0024-gc.md) | gc (written) |
 | 0025 | Outdated |
 | 0026 | Request queue |
 | 0027 | Parallel slots |

@@ -6,8 +6,9 @@
 //! fetches headers from the Hugging Face Hub and writes only into the cache it is given.
 //! [`remote_ollama`] does the same for the Ollama registry.
 //! [`pull`] is the one part that writes model files: it downloads into the store the caller
-//! names.
+//! names. [`gc`] finds duplicate files, and changes them only through [`gc::reclaim`].
 
+pub mod gc;
 mod hf;
 mod lmstudio;
 mod loose;

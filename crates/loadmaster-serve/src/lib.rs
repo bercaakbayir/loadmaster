@@ -5,6 +5,7 @@ pub mod evict;
 pub mod metrics;
 pub mod process;
 pub mod proxy;
+pub mod sampler;
 pub mod supervisor;
 
 use std::sync::Arc;
@@ -33,6 +34,10 @@ pub async fn serve(
             }
         })
     };
+    let sampler = tokio::spawn(sampler::run(
+        Arc::clone(&sup),
+        Arc::new(loadmaster_hw::sample::SystemSampler::new()),
+    ));
     for name in preload {
         let sup = Arc::clone(&sup);
         tokio::spawn(async move {
@@ -56,6 +61,7 @@ pub async fn serve(
         .with_graceful_shutdown(signal)
         .await;
     reaper.abort();
+    sampler.abort();
     sup.shutdown().await;
     result
 }

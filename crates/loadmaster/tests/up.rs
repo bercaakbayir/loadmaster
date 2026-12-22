@@ -585,3 +585,122 @@ fn status_shows_live_tok_s_while_a_response_streams() {
         );
     }
 }
+
+#[test]
+fn status_shows_measured_resources_per_loaded_model() {
+    let env = paced_env();
+    let _up = env.up();
+    wait_for(&format!("{}/health", env.base));
+    let http = client();
+    let resources = |model: &str| -> serde_json::Value {
+        let v: serde_json::Value = http
+            .get(format!("{}/loadmaster/status", env.base))
+            .send()
+            .unwrap()
+            .json()
+            .unwrap();
+        v.as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["name"] == model)
+            .unwrap()["resources"]
+            .clone()
+    };
+    // Nothing is loaded: nothing is sampled, and `status` has no resources section.
+    assert_eq!(resources("alpha"), serde_json::json!({ "sampled": false }));
+    assert!(!String::from_utf8_lossy(&env.cli(&["status"]).stdout).contains("RESOURCES"));
+
+    // Load alpha. The sampler reads its process within a few seconds; the second sample
+    // has a CPU percent.
+    let r = http
+        .post(format!("{}/loadmaster/swap/alpha", env.base))
+        .send()
+        .unwrap();
+    assert!(r.status().is_success());
+    let start = Instant::now();
+    let sampled = loop {
+        let r = resources("alpha");
+        if r["sampled"] == true && r["cpu_percent"].is_number() {
+            break r;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(20),
+            "alpha was never sampled twice: {r}"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    // The fake runtime is a real process: its memory is measured, and it is not the
+    // planned 5 GiB.
+    let memory = sampled["memory_bytes"].as_u64().expect("measured memory");
+    assert!(memory > 1 << 20 && memory < 1 << 30, "{sampled}");
+    assert!(sampled["processes"].as_u64().unwrap() >= 1, "{sampled}");
+    // The GPU numbers are a number where the platform gives them, else null. Never a guess.
+    for key in ["gpu_memory_bytes", "gpu_percent"] {
+        assert!(
+            sampled[key].is_null() || sampled[key].is_number(),
+            "{sampled}"
+        );
+    }
+    let machine = &sampled["machine"];
+    assert!(
+        machine["memory_total_bytes"].as_u64().unwrap()
+            >= machine["memory_used_bytes"].as_u64().unwrap(),
+        "{sampled}"
+    );
+    // The model that is not loaded has no numbers.
+    assert_eq!(resources("beta"), serde_json::json!({ "sampled": false }));
+
+    // `status`: a row for alpha with the measured memory next to the planned footprint,
+    // a total row and the machine.
+    let text = String::from_utf8_lossy(&env.cli(&["status"]).stdout).into_owned();
+    let section: Vec<&str> = text
+        .lines()
+        .skip_while(|l| !l.starts_with("RESOURCES"))
+        .collect();
+    assert!(
+        section[0].contains("MEMORY") && section[0].contains("PLANNED"),
+        "{text}"
+    );
+    assert!(
+        section[1].starts_with("alpha") && section[1].contains("4.00 GiB"),
+        "{text}"
+    );
+    assert!(section[2].starts_with("total"), "{text}");
+    assert!(
+        section[3].starts_with("machine") && section[3].contains("other processes"),
+        "{text}"
+    );
+    assert!(!section.iter().any(|l| l.starts_with("beta")), "{text}");
+
+    // `/metrics`: the measured memory of alpha, no sample for beta, and the machine.
+    let metrics = http
+        .get(format!("{}/metrics", env.base))
+        .send()
+        .unwrap()
+        .text()
+        .unwrap();
+    assert!(
+        metrics.contains("loadmaster_model_memory_bytes{model=\"alpha\"} "),
+        "{metrics}"
+    );
+    assert!(
+        !metrics.contains("loadmaster_model_memory_bytes{model=\"beta\"}"),
+        "{metrics}"
+    );
+    assert!(
+        metrics.contains("loadmaster_host_memory_total_bytes "),
+        "{metrics}"
+    );
+
+    // After an unload the numbers go away.
+    let r = http
+        .post(format!("{}/loadmaster/unload/alpha", env.base))
+        .send()
+        .unwrap();
+    assert!(r.status().is_success());
+    let start = Instant::now();
+    while resources("alpha")["sampled"] == true {
+        assert!(start.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}

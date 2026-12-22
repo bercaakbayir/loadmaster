@@ -1,8 +1,10 @@
-//! `/metrics` in the Prometheus text exposition format.
+//! The model lifecycle counters: loads, evictions, requests, load time and resident bytes.
 
 use std::fmt::Write;
 use std::sync::Mutex;
 use std::time::Duration;
+
+use super::{Source, escape};
 
 #[derive(Default, Clone)]
 struct Counters {
@@ -13,13 +15,13 @@ struct Counters {
     resident_bytes: u64,
 }
 
-pub struct Metrics {
+pub struct Lifecycle {
     by_model: Mutex<Vec<(String, Counters)>>,
 }
 
-impl Metrics {
+impl Lifecycle {
     pub fn new(names: &[String]) -> Self {
-        Metrics {
+        Lifecycle {
             by_model: Mutex::new(
                 names
                     .iter()
@@ -60,10 +62,11 @@ impl Metrics {
     pub fn eviction(&self, name: &str) {
         self.with(name, |c| c.evictions += 1);
     }
+}
 
-    pub fn render(&self) -> String {
+impl Source for Lifecycle {
+    fn render(&self, o: &mut String) {
         let models = self.by_model.lock().unwrap().clone();
-        let mut o = String::new();
         let mut family =
             |name: &str, kind: &str, help: &str, value: &dyn Fn(&Counters) -> String| {
                 writeln!(o, "# HELP {name} {help}").unwrap();
@@ -108,12 +111,5 @@ impl Metrics {
             "Planned footprint of the model while resident, else 0.",
             &|c| c.resident_bytes.to_string(),
         );
-        o
     }
-}
-
-fn escape(s: &str) -> String {
-    s.replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('\n', "\\n")
 }

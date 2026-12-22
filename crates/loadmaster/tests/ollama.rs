@@ -385,3 +385,43 @@ fn list_shows_the_tags_with_size_and_fit() {
         "{err}"
     );
 }
+
+#[test]
+fn two_tags_on_one_file_work_by_name_in_every_command() {
+    let q4 = fixture("qwen3-8b/Qwen3-8B-Q4_K_M.gguf");
+    let mut reg = registry::Registry::default();
+    for tag in ["8b", "latest"] {
+        reg.add(&format!("library/qwen3:{tag}"), vec![(MODEL, q4.clone())]);
+    }
+    let (url, _reg) = serve(reg);
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let ok = |args: &[&str]| {
+        let (code, out, err) = run(&url, h, &[args, &RTX[..]].concat());
+        assert_eq!(code, Some(0), "{args:?}: {out}{err}");
+        out
+    };
+    let lock = h.join("models.lock");
+    let lock = lock.to_str().unwrap();
+    ok(&["pull", "ollama://qwen3:8b"]);
+    ok(&["pull", "ollama://qwen3:latest"]);
+    assert!(ok(&["scan"]).contains("same file"));
+    for tag in ["qwen3:8b", "qwen3:latest"] {
+        ok(&["plan", tag]);
+    }
+    // `init --all` serves the file once; `add` takes the other tag by name.
+    let out = ok(&["init", "--all", "--lock", lock]);
+    assert!(out.contains("(1 models)"), "{out}");
+    ok(&["add", "qwen3:latest", "--as", "other", "--lock", lock]);
+    // Without a locked sha256, `outdated` needs both tags to resolve on disk.
+    let text = std::fs::read_to_string(lock).unwrap();
+    let text: String = text
+        .lines()
+        .filter(|l| !l.starts_with("sha256"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    std::fs::write(lock, text).unwrap();
+    let (code, out, err) = run(&url, h, &["outdated", "--lock", lock]);
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert_eq!(out.matches("  unchanged  ").count(), 2, "{out}");
+}

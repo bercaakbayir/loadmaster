@@ -180,8 +180,10 @@ pub fn init(args: InitArgs) -> anyhow::Result<ExitCode> {
     let gpu = super::pick_gpu(&snap, "auto")?;
     let scan = loadmaster_store::scan(&super::roots(Vec::new()));
     let chosen: Vec<&ModelInfo> = if args.all {
+        // Two Ollama tags on one file are one model to serve.
         scan.entries
             .iter()
+            .filter(|e| e.same_file_as.is_none())
             .filter_map(|e| e.info.as_deref().ok())
             .collect()
     } else {

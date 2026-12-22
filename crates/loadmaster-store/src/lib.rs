@@ -63,8 +63,12 @@ pub struct Entry {
     pub name: String,
     pub path: PathBuf,
     pub source: Source,
-    /// Bytes on disk (all parts of a split model), counted once per blob.
+    /// Bytes on disk (all parts of a split model), counted once per blob: 0 when
+    /// `same_file_as` names the entry that counts them.
     pub size_bytes: u64,
+    /// Another Ollama tag on the same model file, listed before this one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub same_file_as: Option<String>,
     /// Vision projector next to the model, when the store records one separately.
     #[serde(skip)]
     pub mmproj: Option<PathBuf>,
@@ -106,6 +110,7 @@ impl Entry {
             path,
             source,
             size_bytes,
+            same_file_as: None,
             mmproj,
             info,
             unsupported,
@@ -127,7 +132,8 @@ pub struct Scan {
 }
 
 /// Scan every root. Entries are sorted by size (largest first), then name; the same file
-/// reached twice (a blob shared by two revisions or tags) is listed once.
+/// reached twice (a blob shared by two revisions) is listed once. Ollama tags are names
+/// people type, so each tag on a shared blob is listed, and only the first counts its bytes.
 pub fn scan(roots: &Roots) -> Scan {
     let mut out = Scan::default();
     if let Some(r) = &roots.hf_hub {
@@ -142,16 +148,27 @@ pub fn scan(roots: &Roots) -> Scan {
     for r in &roots.extra {
         loose::scan(r, &mut out);
     }
+    let real = |e: &Entry| std::fs::canonicalize(&e.path).unwrap_or_else(|_| e.path.clone());
     let mut seen = std::collections::HashSet::new();
-    out.entries.retain(|e| {
-        let key = std::fs::canonicalize(&e.path).unwrap_or_else(|_| e.path.clone());
-        seen.insert(key)
-    });
+    out.entries
+        .retain(|e| seen.insert(real(e)) || matches!(e.source, Source::Ollama { .. }));
     out.entries.sort_by(|a, b| {
         b.size_bytes
             .cmp(&a.size_bytes)
             .then_with(|| a.name.cmp(&b.name))
     });
+    let mut first: std::collections::HashMap<PathBuf, String> = Default::default();
+    for e in &mut out.entries {
+        match first.entry(real(e)) {
+            std::collections::hash_map::Entry::Occupied(o) => {
+                e.same_file_as = Some(o.get().clone());
+                e.size_bytes = 0;
+            }
+            std::collections::hash_map::Entry::Vacant(v) => {
+                v.insert(e.name.clone());
+            }
+        }
+    }
     out.issues.sort_by(|a, b| a.path.cmp(&b.path));
     out
 }
@@ -178,6 +195,8 @@ pub fn resolve<'a>(entries: &'a [Entry], query: &str) -> Result<&'a Entry, Strin
         [] => Err(format!(
             "no model named `{query}` in the scanned stores; run `loadmaster scan` to list them, or pass a path"
         )),
+        // Several tags on one model file: any of them is the model asked for.
+        [one, rest @ ..] if rest.iter().all(|e| e.path == one.path) => Ok(one),
         many => Err(format!(
             "`{query}` matches {} models ({}); use the full name",
             many.len(),

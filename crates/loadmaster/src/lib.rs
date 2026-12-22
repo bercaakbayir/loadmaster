@@ -80,6 +80,11 @@ enum Command {
     /// Run a model once and write what it really used (and how fast it was) next to the
     /// prediction, as a validation case you can review and share. Nothing is uploaded.
     Report(ReportArgs),
+    Bench(cmd::bench::Args),
+    Pull(cmd::pull::Args),
+    Gc(cmd::gc::Args),
+    Outdated(cmd::outdated::Args),
+    History(cmd::history::Args),
     /// A fake OpenAI-compatible runtime for tests.
     #[command(name = "__fake-runtime", hide = true)]
     FakeRuntime(cmd::fake::FakeArgs),
@@ -287,6 +292,10 @@ struct PlanArgs {
     /// Hub models not in the local cache are planned from their headers (a few MB), not
     /// downloaded.
     model: String,
+    /// More models, to plan together with the first (`cmd/plan_set.rs`). Hidden until that
+    /// is built.
+    #[arg(hide = true)]
+    more_models: Vec<String>,
     /// Use only Hub headers already cached; never touch the network.
     #[arg(long)]
     offline: bool,
@@ -444,6 +453,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             hw,
         } => cmd::scan::run(path, json, wide, &hw),
         Command::Gpu { json, hw } => cmd::gpu::run(json, &hw),
+        Command::Plan(args) if !args.more_models.is_empty() => cmd::plan_set::run(args),
         Command::Plan(args) if args.update => cmd::lock::update(args),
         Command::Plan(args) => cmd::plan::run(args),
         Command::Suggest(args) => cmd::suggest::run(args),
@@ -452,7 +462,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Up(args) => cmd::serve::up(args),
         Command::Down(lock) => cmd::serve::down(&lock.lock),
         Command::Swap { name, lock } => cmd::serve::swap(&lock.lock, &name),
-        Command::Status { json, lock } => cmd::serve::status(&lock.lock, json),
+        Command::Status { json, lock } => cmd::status::run(&lock.lock, json),
         Command::Import(ImportCmd::LlamaSwap {
             config,
             force,
@@ -474,6 +484,11 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             lock: r.lock.lock,
             hw: r.hw,
         }),
+        Command::Bench(args) => cmd::bench::run(args),
+        Command::Pull(args) => cmd::pull::run(args),
+        Command::Gc(args) => cmd::gc::run(args),
+        Command::Outdated(args) => cmd::outdated::run(args),
+        Command::History(args) => cmd::history::run(args),
         Command::FakeRuntime(args) => cmd::fake::run(args),
     }
 }

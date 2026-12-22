@@ -25,3 +25,24 @@ the spec asked for where it matters, and the ADR, not the spec, is the decision.
 | [0014](0014-suggest-live-search.md) | `suggest`: a live Hub search, not a catalog |
 | [0015](0015-audio-encoders.md) | Audio encoders in projector files |
 | [0016](0016-hybrid-attention.md) | Hybrid-attention models: KV on attention layers, fixed recurrent state |
+
+## Reserved for 0.4.0
+
+These numbers are taken by the 0.4.0 work. Each ADR is written by the task that builds the
+feature, and its row gets a link then. A new decision outside this list starts at 0030.
+
+| ADR | Reserved for |
+|---|---|
+| [0017](0017-state-database.md) | State database (written) |
+| 0018 | Bench |
+| 0019 | Traffic metrics |
+| 0020 | Resource sampling |
+| 0021 | History |
+| 0022 | Pull from Hugging Face |
+| 0023 | Ollama registry |
+| 0024 | gc |
+| 0025 | Outdated |
+| 0026 | Request queue |
+| 0027 | Parallel slots |
+| 0028 | Context fit at request time |
+| 0029 | Co-residency planning |

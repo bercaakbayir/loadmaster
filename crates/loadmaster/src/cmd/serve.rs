@@ -1,6 +1,5 @@
-//! `up`, `down`, `swap`, `status`: run and talk to the supervisor.
+//! `up`, `down`, `swap`: run and talk to the supervisor. `status` is in `status/`.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -16,7 +15,7 @@ use serde_json::Value;
 use super::lock::Stores;
 use crate::UpArgs;
 
-fn runtime() -> anyhow::Result<tokio::runtime::Runtime> {
+pub(super) fn runtime() -> anyhow::Result<tokio::runtime::Runtime> {
     Ok(tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?)
@@ -213,7 +212,11 @@ fn base_url(lock_path: &Path) -> anyhow::Result<String> {
     Ok(format!("http://{}", lock.proxy.listen))
 }
 
-async fn admin(lock_path: &Path, method: reqwest::Method, path: &str) -> anyhow::Result<Value> {
+pub(super) async fn admin(
+    lock_path: &Path,
+    method: reqwest::Method,
+    path: &str,
+) -> anyhow::Result<Value> {
     let url = format!("{}{path}", base_url(lock_path)?);
     let resp = reqwest::Client::new()
         .request(method, &url)
@@ -250,66 +253,5 @@ pub fn swap(lock_path: &Path, name: &str) -> anyhow::Result<ExitCode> {
         &format!("/loadmaster/swap/{name}"),
     ))?;
     println!("{} is ready", v["ready"].as_str().unwrap_or(name));
-    Ok(ExitCode::SUCCESS)
-}
-
-pub fn status(lock_path: &Path, json: bool) -> anyhow::Result<ExitCode> {
-    let lock = Lockfile::load(lock_path)?;
-    let v = runtime()?.block_on(admin(lock_path, reqwest::Method::GET, "/loadmaster/status"))?;
-    if json {
-        println!("{}", serde_json::to_string_pretty(&v)?);
-        return Ok(ExitCode::SUCCESS);
-    }
-    let verdicts: HashMap<&str, &loadmaster_lock::Verify> = lock
-        .models
-        .iter()
-        .filter_map(|m| m.verify.as_ref().map(|v| (m.name.as_str(), v)))
-        .collect();
-    // A verdict holds for the runtime version it was measured on; for running models,
-    // compare with what the backend reports now.
-    let rt = runtime()?;
-    let verdict_cell = |name: &str, port: Option<u64>| -> String {
-        let Some(v) = verdicts.get(name) else {
-            return "-".into();
-        };
-        let now = port.and_then(|p| {
-            let c = super::probe::client(&format!("http://127.0.0.1:{p}"), None);
-            let d = rt.block_on(loadmaster_probe::detect::detect(&c));
-            (d.runtime != "unknown").then(|| super::verify::runtime_label(&d))
-        });
-        match (now, &v.runtime_version) {
-            (Some(now), Some(then)) if now != *then => {
-                format!(
-                    "{} (stale: verified on {then}, running {now}; re-run `up --verify`)",
-                    v.verdict
-                )
-            }
-            _ => v.verdict.clone(),
-        }
-    };
-    println!(
-        "{:<28} {:<9} {:>7} {:>6} {:>10} {:>8}  {:<8}",
-        "NAME", "STATE", "PID", "PORT", "RESIDENT", "RESTARTS", "VERIFY"
-    );
-    for s in v.as_array().into_iter().flatten() {
-        let name = s["name"].as_str().unwrap_or("?");
-        println!(
-            "{:<28} {:<9} {:>7} {:>6} {:>10} {:>8}  {:<8}",
-            name,
-            s["state"].as_str().unwrap_or("?"),
-            s["pid"].as_u64().map_or("-".into(), |p| p.to_string()),
-            s["port"].as_u64().map_or("-".into(), |p| p.to_string()),
-            gib(s["resident_bytes"].as_u64().unwrap_or(0)),
-            s["restarts"].as_u64().unwrap_or(0),
-            verdict_cell(name, s["port"].as_u64()),
-        );
-        if s["state"] == "failed" {
-            println!(
-                "  {}; log: {}",
-                s["error"].as_str().unwrap_or("failed"),
-                s["log"].as_str().unwrap_or("?")
-            );
-        }
-    }
     Ok(ExitCode::SUCCESS)
 }

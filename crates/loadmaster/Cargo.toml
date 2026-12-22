@@ -30,6 +30,7 @@ loadmaster-store.workspace = true
 loadmaster-lock.workspace = true
 loadmaster-serve.workspace = true
 loadmaster-probe.workspace = true
+loadmaster-state.workspace = true
 anyhow.workspace = true
 anstream.workspace = true
 serde.workspace = true

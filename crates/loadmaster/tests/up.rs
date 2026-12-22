@@ -229,10 +229,26 @@ fn supervisor_end_to_end() {
         .unwrap()
         .bytes()
         .unwrap();
-    direct.kill().unwrap();
-    direct.wait().unwrap();
     assert!(via_proxy.ends_with(b"data: [DONE]\n\n"));
     assert_eq!(via_proxy, straight, "SSE bytes identical through the proxy");
+    // The same for a response that is not streamed (both answer their second request).
+    let via_proxy = post(chat("beta", false)).bytes().unwrap();
+    let straight = http
+        .post(format!(
+            "http://127.0.0.1:{direct_port}/v1/chat/completions"
+        ))
+        .json(&chat("beta", false))
+        .send()
+        .unwrap()
+        .bytes()
+        .unwrap();
+    direct.kill().unwrap();
+    direct.wait().unwrap();
+    assert!(via_proxy.starts_with(b"{"));
+    assert_eq!(
+        via_proxy, straight,
+        "JSON bytes identical through the proxy"
+    );
 
     // beta made room by evicting alpha (LRU), not warm (keep_warm), and exactly one model.
     let s = states(&env);
@@ -296,6 +312,18 @@ fn supervisor_end_to_end() {
         .unwrap()
         .json()
         .unwrap();
+    // Each model's status entry has a section per metric source, empty until built.
+    let v_status: serde_json::Value = http
+        .get(format!("{}/loadmaster/status", env.base))
+        .send()
+        .unwrap()
+        .json()
+        .unwrap();
+    for m in v_status.as_array().unwrap() {
+        for section in ["traffic", "resources", "queue"] {
+            assert_eq!(m[section], serde_json::json!({}), "{m}");
+        }
+    }
     let ids: Vec<&str> = v["data"]
         .as_array()
         .unwrap()

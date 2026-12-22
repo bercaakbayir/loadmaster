@@ -286,7 +286,8 @@ is honoured). Errors exit 3.
   used idle model when a request needs room (`keep_warm` models last, models mid-request
   never), restarts crashes with backoff, and exposes `/metrics`. Requests wait in one queue, in
   arrival order, for a load, a free slot or a swap; one that waits too long gets a 503 that
-  says why and when to retry. On Apple Silicon the budget
+  says why and when to retry. A prompt longer than the model's context goes to a
+  larger-context entry of the same model, or gets a 400 that names the sizes. On Apple Silicon the budget
   is also capped by free RAM.
 - **Probe.** Ten declarative fixtures (tool calls single, parallel, nested, round-trip;
   strict, union and enum/pattern schemas; streamed tool calls; reasoning leaks; the chat

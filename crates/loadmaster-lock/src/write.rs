@@ -25,6 +25,9 @@ pub fn to_toml(l: &Lockfile) -> String {
     if let Some(t) = l.proxy.queue_timeout_s {
         kv_raw(&mut o, "queue_timeout_s", &t.to_string());
     }
+    if l.proxy.context_fit != crate::ContextFit::default() {
+        kv_str(&mut o, "context_fit", l.proxy.context_fit.name());
+    }
     for m in &l.models {
         model(&mut o, m);
     }

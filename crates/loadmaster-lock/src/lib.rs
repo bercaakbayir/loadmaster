@@ -62,6 +62,38 @@ pub struct Proxy {
     /// the limit is `load_timeout_s`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue_timeout_s: Option<u64>,
+    /// What happens to a request whose prompt is longer than its model's context
+    /// (ADR 0028). Written only when it is not the default.
+    #[serde(default, skip_serializing_if = "ContextFit::is_default")]
+    pub context_fit: ContextFit,
+}
+
+/// `proxy.context_fit`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContextFit {
+    /// Send the request to a larger-context entry of the same model; refuse it when there
+    /// is none.
+    #[default]
+    Route,
+    /// Refuse it.
+    Reject,
+    /// Do not check prompt sizes.
+    Off,
+}
+
+impl ContextFit {
+    fn is_default(&self) -> bool {
+        *self == ContextFit::default()
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ContextFit::Route => "route",
+            ContextFit::Reject => "reject",
+            ContextFit::Off => "off",
+        }
+    }
 }
 
 fn default_listen() -> String {
@@ -81,6 +113,7 @@ impl Default for Proxy {
             idle_unload_s: DEFAULT_IDLE_UNLOAD_S,
             load_timeout_s: DEFAULT_LOAD_TIMEOUT_S,
             queue_timeout_s: None,
+            context_fit: ContextFit::default(),
         }
     }
 }
@@ -393,6 +426,15 @@ impl Model {
                 .rposition(|f| f == "-np" || f == "--parallel")?;
             self.flags.get(at + 1)?.parse().ok().filter(|&n| n > 0)
         })
+    }
+
+    /// The context one request gets. With `parallel` that is `ctx`. An entry without it
+    /// whose flags give llama-server several slots shares `ctx` over them.
+    pub fn slot_ctx(&self) -> u32 {
+        match (self.parallel, self.slots()) {
+            (None, Some(n)) => self.ctx / n,
+            _ => self.ctx,
+        }
     }
 
     /// The context the runtime is started with: `ctx` for each slot of `parallel`.

@@ -1,6 +1,7 @@
 //! Supervisor: process manager, footprint-based eviction, OpenAI-compatible proxy,
 //! health checks and `/metrics`.
 
+pub mod context;
 pub mod evict;
 pub mod metrics;
 pub mod process;

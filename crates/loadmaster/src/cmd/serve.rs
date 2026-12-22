@@ -62,6 +62,28 @@ fn launch_argv(m: &Model, path: &Path, mmproj: Option<PathBuf>) -> Vec<String> {
     a
 }
 
+/// The largest context the planner fits on this machine for a lockfile entry: the plan's
+/// default context, with the entry's runtime and slots. The proxy names it when it refuses
+/// a prompt that is too long (ADR 0028). `None` when the model does not fit at all.
+fn max_ctx(
+    m: &Model,
+    info: &loadmaster_model::ModelInfo,
+    snap: &loadmaster_hw::HwSnapshot,
+    gpu: &loadmaster_hw::Gpu,
+) -> Option<u32> {
+    let req = loadmaster_plan::PlanRequest {
+        runtime: loadmaster_lock::runtime(&m.runtime)?,
+        parallel: m
+            .parallel
+            .map(loadmaster_plan::Parallel::Slots)
+            .unwrap_or_default(),
+        ..Default::default()
+    };
+    loadmaster_plan::plan(info, snap, gpu, &req)
+        .ok()
+        .map(|p| p.ctx)
+}
+
 pub fn up(args: UpArgs) -> anyhow::Result<ExitCode> {
     if args.hw.pretend.is_some() {
         anyhow::bail!(
@@ -106,6 +128,7 @@ pub fn up(args: UpArgs) -> anyhow::Result<ExitCode> {
     let mut specs = Vec::new();
     let mut targets = Vec::new();
     let mut problems = Vec::new();
+    let mut contexts = Vec::new();
     for m in &lock.models {
         let Some(footprint) = m.footprint_gb else {
             problems.push(format!(
@@ -137,6 +160,13 @@ pub fn up(args: UpArgs) -> anyhow::Result<ExitCode> {
             .iter()
             .filter_map(|e| e.split_once('=').map(|(k, v)| (k.to_owned(), v.to_owned())))
             .collect();
+        contexts.push(loadmaster_serve::context::Entry {
+            name: m.name.clone(),
+            // The same weights on the same runtime: a request may move between them.
+            family: format!("{} {}", m.runtime, m.source),
+            ctx: m.slot_ctx(),
+            max_ctx: max_ctx(m, &info, &snap, &gpu),
+        });
         specs.push(ModelSpec {
             name: m.name.clone(),
             launch: LaunchSpec {
@@ -183,6 +213,14 @@ pub fn up(args: UpArgs) -> anyhow::Result<ExitCode> {
             .filter_map(|m| Some((m.name.clone(), m.slots()?)))
             .collect(),
     };
+    let context_table = loadmaster_serve::context::Table {
+        mode: match lock.proxy.context_fit {
+            loadmaster_lock::ContextFit::Route => loadmaster_serve::context::Mode::Route,
+            loadmaster_lock::ContextFit::Reject => loadmaster_serve::context::Mode::Reject,
+            loadmaster_lock::ContextFit::Off => loadmaster_serve::context::Mode::Off,
+        },
+        entries: contexts,
+    };
     let preload: Vec<String> = lock
         .models
         .iter()
@@ -198,6 +236,7 @@ pub fn up(args: UpArgs) -> anyhow::Result<ExitCode> {
             .await
             .with_context(|| format!("binding {listen} (is another `loadmaster up` running?)"))?;
         let sup = Supervisor::with_queue(opts, queue, specs);
+        sup.set_context_table(context_table);
         eprintln!(
             "loadmaster: serving {} models on http://{listen} ({} budget on {}); logs in {}",
             lock.models.len(),

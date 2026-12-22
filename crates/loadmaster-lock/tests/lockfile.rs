@@ -67,6 +67,36 @@ fn the_queue_limit_is_written_only_when_set() {
 }
 
 #[test]
+fn the_context_rule_is_written_only_when_it_is_not_the_default() {
+    use loadmaster_lock::ContextFit;
+    let mut l = sample();
+    assert_eq!(l.proxy.context_fit, ContextFit::Route);
+    assert!(!l.to_toml().contains("context_fit"));
+    for (rule, name) in [(ContextFit::Reject, "reject"), (ContextFit::Off, "off")] {
+        l.proxy.context_fit = rule;
+        let text = l.to_toml();
+        assert!(
+            text.contains(&format!("context_fit = \"{name}\"\n")),
+            "{text}"
+        );
+        assert_eq!(parse(&text).unwrap().proxy.context_fit, rule);
+    }
+    let bad = sample()
+        .to_toml()
+        .replace("[proxy]", "[proxy]\ncontext_fit = \"truncate\"");
+    assert!(parse(&bad).is_err());
+
+    // The context of one request: `ctx`, or a share of it for slots given only as a flag.
+    let mut m = sample().models[0].clone();
+    assert_eq!((m.ctx, m.slot_ctx()), (65536, 65536));
+    m.flags = vec!["-np".into(), "4".into()];
+    assert_eq!(m.slot_ctx(), 16384);
+    m.flags.clear();
+    m.parallel = Some(4);
+    assert_eq!((m.slot_ctx(), m.launch_ctx()), (65536, 262144));
+}
+
+#[test]
 fn the_spec_example_parses() {
     let spec = r#"
 version = 1

@@ -202,9 +202,21 @@ pub struct Supervisor {
     tick: AtomicU64,
     http: reqwest::Client,
     pub metrics: Metrics,
+    /// What the proxy checks prompt sizes against (ADR 0028); unset: no check.
+    context: std::sync::OnceLock<crate::context::Table>,
 }
 
 impl Supervisor {
+    /// Give the proxy the contexts of the models, once, before serving. Without it the
+    /// proxy does not look at prompt sizes.
+    pub fn set_context_table(&self, table: crate::context::Table) {
+        let _ = self.context.set(table);
+    }
+
+    pub fn context_table(&self) -> Option<&crate::context::Table> {
+        self.context.get()
+    }
+
     pub fn new(opts: Options, specs: Vec<ModelSpec>) -> Arc<Self> {
         Self::with_queue(opts, QueueOptions::default(), specs)
     }
@@ -241,6 +253,7 @@ impl Supervisor {
             tick: AtomicU64::new(1),
             http: reqwest::Client::new(),
             metrics: Metrics::new(&names),
+            context: std::sync::OnceLock::new(),
         })
     }
 

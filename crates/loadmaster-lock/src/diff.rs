@@ -71,6 +71,7 @@ pub fn diff(a: &Lockfile, b: &Lockfile) -> Vec<Change> {
                 "proxy.queue_timeout_s",
                 format!("{:?}", l.proxy.queue_timeout_s),
             ),
+            ("proxy.context_fit", l.proxy.context_fit.name().to_owned()),
         ]
     };
     for ((field, from), (_, to)) in host(a).into_iter().zip(host(b)) {

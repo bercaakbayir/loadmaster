@@ -296,3 +296,24 @@ fn the_packaged_service_keeps_the_state_database() {
         "{docker}"
     );
 }
+
+/// What a release needs to agree with the version in `Cargo.toml`: a changelog section and
+/// the AUR package version.
+#[test]
+fn the_changelog_and_the_packages_are_at_this_version() {
+    let version = env!("CARGO_PKG_VERSION");
+    let changelog = std::fs::read_to_string(root().join("CHANGELOG.md")).unwrap();
+    let first = changelog
+        .lines()
+        .find(|l| l.starts_with("## ["))
+        .expect("a release section");
+    assert!(
+        first.starts_with(&format!("## [{version}] - ")),
+        "the newest section of CHANGELOG.md is `{first}`, the version is {version}"
+    );
+    let pkgbuild = std::fs::read_to_string(root().join("packaging/aur/PKGBUILD")).unwrap();
+    assert!(
+        pkgbuild.contains(&format!("\npkgver={version}\n")),
+        "packaging/aur/PKGBUILD is not at {version}"
+    );
+}

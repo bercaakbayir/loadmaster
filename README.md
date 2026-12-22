@@ -201,7 +201,7 @@ embedding model):
 
 ```console
 $ lm probe http://127.0.0.1:8080 --model qwen3-8b
-loadmaster probe 0.3.0 · http://127.0.0.1:8080 · model qwen3-8b · llama.cpp b6700-abc1234
+loadmaster probe 0.4.0 · http://127.0.0.1:8080 · model qwen3-8b · llama.cpp b6700-abc1234
   tool.single*             FAIL  call_in_content
   tool.parallel            FAIL  parallel_in_content
   schema.strict*           pass
@@ -482,9 +482,9 @@ is honoured). Errors exit 3.
   larger-context entry of the same model, or gets a 400 that names the sizes. On Apple Silicon the budget
   is also capped by free RAM.
 - **Measure.** While `up` serves, it counts tokens and times per model from the responses
-  it forwards, and samples each runtime's process tree every 10 seconds: memory, CPU, and
+  it forwards, and samples each runtime's process tree every 2 seconds: memory, CPU, and
   GPU memory and use where the platform gives them per process. `status` and `/metrics` show
-  the live numbers. Hourly totals and the samples go to a local SQLite database
+  the live numbers. Every 10 seconds a sample and the usage totals go to a local SQLite database
   (`~/.loadmaster/state.db`), which `history` reads. `bench` stores its results there too.
   The database holds no prompt text and no model output.
 - **Files.** `pull` writes the Hugging Face cache and the Ollama store in their own layouts,

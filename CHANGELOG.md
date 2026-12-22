@@ -4,6 +4,130 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-22
+
+loadmaster grows from "does this model fit and how do I launch it" into the layer that
+manages local models day to day: it gets the files, serves several models under load, and
+measures what they really use. Everything below is tested end to end against fake backends
+(a fake Hub, a fake Ollama registry, a fake runtime). None of it is validated under real
+load on a GPU yet.
+
+### Changes that affect scripts and clients
+- `status`: the text output has new sections after the model table (`GROUP`, `TRAFFIC`,
+  `RESOURCES`, `QUEUE`). A script that reads the text to the end must stop at the first
+  blank line, or use `--json`. In `status --json` and `/loadmaster/status` each model gains
+  `traffic`, `resources`, `queue`, `group` and `slots`; no field was removed or renamed.
+- The proxy holds a request that needs a load, a free slot or a swap in a queue, for up to
+  `proxy.queue_timeout_s` (default: `load_timeout_s`). Then it answers 503 with what the
+  request waited for and a `Retry-After` header. A client with a short timeout of its own
+  now sees that timeout where it saw a fast 503 before.
+- The proxy answers 400 `context_length_exceeded` for a prompt that is longer than the
+  model's context, where the runtime truncated or refused it before. The estimate is 4
+  bytes per token. `context_fit = "off"` under `[proxy]` in `models.lock` turns the check
+  off.
+- `scan` lists every Ollama tag, also when two tags share one model file. `scan --json` can
+  have more entries than before: the second tag has `same_file_as` and `size_bytes` 0, so a
+  sum of the sizes stays right.
+- `plan` accepts more than one model. `plan A B`, an error before, now plans the set; its
+  `--json` is `{"result": "fits" | "cannot_fit", "set": {...}}`, and the exit code is 1 when
+  the set does not fit.
+- `/metrics` has new families (traffic, resources, queue). The families of 0.3.0 are
+  byte-identical for the same events.
+- `models.lock` has new optional keys: `queue_timeout_s` and `context_fit` under `[proxy]`,
+  `parallel` per model, and `[[group]]`. A 0.3.0 lockfile loads unchanged.
+- `bench --json` gives times and speeds with one decimal.
+- New files: the state database `~/.loadmaster/state.db` (`$LOADMASTER_STATE_DB` or
+  `--state-db` moves it) and bench logs in `~/.loadmaster/bench/`.
+
+### Added (measure)
+- `loadmaster bench <model>`: starts the planned llama-server command once per context size
+  (two or more), sends a fixed, checked-in prompt set, and prints load time, time to first
+  token, prompt tok/s and generation tok/s next to the `plan` estimate. `--json`, `--repeat`,
+  `--no-store`. Results go to the state database by prompt id (ADR 0018, `docs/bench.md`).
+- Live traffic per model: requests in flight, live generation tok/s (over the last 5
+  seconds), last and average speed, time to first token and token totals, read from a copy
+  of each response as the proxy forwards it. In `status` (`TRAFFIC`), `status --json`,
+  `/loadmaster/status` and ten new `/metrics` families (ADR 0019).
+- Measured resources per loaded model: memory and CPU of the runtime's process tree
+  (`/proc` on Linux, `ps` on macOS), GPU memory and GPU use from NVML, next to the planned
+  footprint, with a total and the machine split into the models and other processes. In
+  `status` (`RESOURCES`), the status JSON and `/metrics`. A number that the platform cannot
+  give is `unknown` (`null` in JSON), never a guess (ADR 0020). Windows has no per-process
+  numbers: `up` and `status` say so.
+- `loadmaster history [MODEL] [--since] [--until] [--json] [--samples]`: usage (time loaded,
+  loads, evictions, requests, tokens) and a resource fingerprint (peak and mean memory, CPU
+  and GPU, load time, speed, and the measured peak against the plan) per model and in
+  total. `up` records it every 10 seconds; it survives a restart. Samples are kept 24
+  hours, hourly totals and events 90 days (ADR 0021, `docs/history.md`).
+- A state database for measured numbers, in the new `loadmaster-state` crate: one SQLite
+  file in WAL mode with numbered migrations. It holds names, counts, sizes and times, and
+  no prompt text or model output (ADR 0017).
+
+### Added (get and keep model files)
+- `loadmaster pull hf://org/repo`: lists every GGUF quant with size, fit on this machine,
+  estimated tok/s, the recommended one and the ones on disk, then asks which to download.
+  `--list` only lists; `--quant`, a file name or `--yes` download with no question;
+  `--all-repos` covers every GGUF repo of the base model. Files go into the Hugging Face
+  hub cache in its own layout, with resume, a sha256 check, every part of a split model and
+  the projector (ADR 0022, `docs/pull.md`).
+- `loadmaster pull ollama://name[:tag]`: the same from the Ollama registry, into Ollama's
+  own store, with no daemon. A name with no tag lists the tags. A model that stock
+  llama-server cannot load is reported, and confirmed, before the download (ADR 0023).
+- `loadmaster plan ollama://name:tag`: plans from the registry with no download, and notes
+  what Ollama's template and parameter layers do that llama-server does not.
+- `loadmaster gc`: finds model files with the same sha256 in more than one store (HF cache,
+  Ollama, LM Studio, `--path` directories) and the bytes each extra copy wastes. `--link`
+  replaces extra copies with hard links, `--delete` removes them; both ask first. `--keep`,
+  `--json` (ADR 0024, `docs/lifecycle.md`).
+- `loadmaster outdated [names]`: compares each `hf://` and `ollama://` model in
+  `models.lock` with its source by sha256, with no download, and shows a short diff when the
+  chat template changed with the file. Exit 0 unchanged, 1 changed, 3 when a check failed.
+  `--json` (ADR 0025, `docs/lockfile.md`).
+
+### Added (serve under load)
+- A request queue in the supervisor: every request takes its turn in arrival order, a swap
+  starts only when the outgoing model has no request in flight, and a request past
+  `proxy.queue_timeout_s` gets a 503 that says what it waited for. Queue depth and wait
+  times are in `status` (`QUEUE`), the status JSON and `/metrics` (ADR 0026).
+- `plan --parallel N|auto`: N llama-server slots, each with the full context; `auto` takes
+  the most that fit with the same context, KV type and placement. The KV cache counts once
+  per slot, `models.lock` records `parallel`, and `up` starts the runtime with it (ADR 0027).
+- Context fit at request time: a prompt over the model's context goes to a larger-context
+  entry of the same model, or gets a 400 that names the prompt size, the loaded context and
+  the largest context that fits this machine. `proxy.context_fit` is `route` (default),
+  `reject` or `off` (ADR 0028).
+- `plan A B ...`: one combined budget for models that stay in memory together, with the
+  context, KV type, layers and GPU of each, on one GPU, several, or unified memory. A set
+  that does not fit gets alternatives: a shorter context, a smaller quant, or `--offload`.
+  `--group NAME` writes the set to `models.lock` (ADR 0029, `docs/co-residency.md`).
+- `up --group NAME`: loads every model of the group and keeps them loaded together. They do
+  not evict each other or unload when idle; a request for another model still works, and
+  the group returns after it. `status` shows the group and which members are ready.
+
+### Changed
+- `proxy.rs` and `metrics.rs` in `loadmaster-serve` are now `proxy/` (precheck, admit,
+  observe) and `metrics/` (one source per kind of number). The `status` text is built from
+  one file per section.
+- `report` and `bench` share the function that starts a runtime.
+- A backend that crashes counts as unloaded until its restart is ready.
+- README: a section per new capability with a real command and its output. A test checks
+  every command and flag that the docs name against the help text.
+- Packaging: the PKGBUILD is at 0.4.0, the Docker image ships `lm`, and the systemd unit
+  and the Dockerfile document where the state database is kept.
+
+### Fixed
+- `scan`: two Ollama tags on one model file were listed as one model, so the second tag did
+  not resolve by name in `plan`, `add` and `outdated`.
+- `Cargo.lock`: `serde_json` 1.0.157 (RUSTSEC-2026-0649, -0650, -0659) and `url` 2.5.9
+  (RUSTSEC-2026-0592), and `serde` 1.0.230 and `pin-project-lite` 0.2.19 in place of yanked
+  versions. This matters for the release binaries; `cargo install` resolves its own.
+
+### Known limits
+- The memory budget of several models loaded together is not validated: the headroom
+  covers the driver and one CUDA context, but each model is a process with its own
+  (`plan` prints this warning; ADR 0029).
+- On Windows, `gc` counts two hard links to one file as duplicates.
+
 ## [0.3.0] - 2026-11-06
 
 ### Added (planning without the hardware)

@@ -60,95 +60,7 @@ pub fn run(args: PlanArgs) -> anyhow::Result<ExitCode> {
     }
 }
 
-/// One quant in a Hub repo: its file (first part if split), label and total size.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RepoQuant {
-    pub(crate) file: String,
-    pub(crate) label: String,
-    pub(crate) size: u64,
-}
-
-/// The quant in a GGUF file name: `Qwen3-30B-A3B-UD-Q4_K_XL-00001-of-00002.gguf` is
-/// `UD-Q4_K_XL`. Falls back to the file stem.
-fn quant_label(file: &str) -> String {
-    let name = file.rsplit('/').next().unwrap_or(file);
-    let stem = name.strip_suffix(".gguf").unwrap_or(name);
-    let tokens: Vec<&str> = stem.split(['-', '.']).collect();
-    let is_quant = |t: &str| {
-        let u = t.to_ascii_uppercase();
-        let digit_after = |p: &str| {
-            u.strip_prefix(p)
-                .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()))
-        };
-        digit_after("Q")
-            || digit_after("IQ")
-            || digit_after("TQ")
-            || ["BF16", "F16", "F32", "FP16", "FP32", "MXFP4"].contains(&u.as_str())
-    };
-    match tokens.iter().position(|t| is_quant(t)) {
-        Some(i) => {
-            let start = if i > 0 && tokens[i - 1].eq_ignore_ascii_case("ud") {
-                i - 1
-            } else {
-                i
-            };
-            let end = tokens[i..]
-                .iter()
-                .position(|t| t.len() == 5 && t.bytes().all(|b| b.is_ascii_digit()))
-                .map_or(tokens.len(), |j| i + j);
-            tokens[start..end].join("-")
-        }
-        None => stem.to_owned(),
-    }
-}
-
-/// GGUF files in model repos that are not the model: importance matrices
-/// (`imatrix_unsloth.gguf`) and multi-token-prediction draft heads (`MTP/mtp-*.gguf`).
-fn is_auxiliary(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
-    let name = lower.rsplit('/').next().unwrap_or(&lower);
-    name.contains("imatrix") || name.starts_with("mtp-") || lower.starts_with("mtp/")
-}
-
-/// The GGUF quants in a repo listing, smallest first; split parts are summed into their
-/// first part, projectors and non-GGUF files skipped.
-pub(crate) fn repo_quants(files: &[loadmaster_store::remote::RemoteFile]) -> Vec<RepoQuant> {
-    let mut quants: Vec<RepoQuant> = Vec::new();
-    let projectors = loadmaster_model::mmproj_candidates(files.iter().map(|f| f.path.as_str()));
-    for f in files {
-        if !f.path.ends_with(".gguf")
-            || projectors.contains(&f.path.as_str())
-            || is_auxiliary(&f.path)
-        {
-            continue;
-        }
-        // `name-00002-of-00003.gguf` belongs to `name-00001-of-00003.gguf`.
-        let first = match f
-            .path
-            .strip_suffix(".gguf")
-            .and_then(|s| s.rsplit_once("-of-"))
-        {
-            Some((head, count))
-                if count.len() == 5
-                    && head.len() > 6
-                    && head.as_bytes()[head.len() - 6] == b'-' =>
-            {
-                format!("{}00001-of-{count}.gguf", &head[..head.len() - 5])
-            }
-            _ => f.path.clone(),
-        };
-        match quants.iter_mut().find(|q| q.file == first) {
-            Some(q) => q.size += f.size,
-            None => quants.push(RepoQuant {
-                label: quant_label(&first),
-                file: first,
-                size: f.size,
-            }),
-        }
-    }
-    quants.sort_by_key(|q| (q.size, q.file.clone()));
-    quants
-}
+pub(crate) use loadmaster_store::quants::{RepoQuant, repo_quants};
 
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct RepoRow {
@@ -171,6 +83,9 @@ pub(crate) struct RepoRow {
     /// [`best_fit`] judges.
     #[serde(skip)]
     pub(crate) short_tok_s_x10: Option<(u32, u32)>,
+    /// `gpu` or `host`: the budget that is exceeded when it does not fit.
+    #[serde(skip)]
+    pub(crate) limit: Option<&'static str>,
 }
 
 /// Every GGUF quant of a Hub repo planned on this hardware: the base quant (Q4_K_M, else
@@ -240,7 +155,7 @@ pub(crate) fn plan_repo_quants(
                 let ratio = q.size.saturating_sub(header) as f64 / base_weights;
                 loadmaster_plan::alternatives::requantized(&model, &q.label, ratio)
             };
-            let row = |fit, ctx, kv, gpu_bytes, short_by, speed: Option<&Speed>| RepoRow {
+            let row = |fit, ctx, kv, gpu_bytes, short_by, speed: Option<&Speed>, limit| RepoRow {
                 quant: q.label.clone(),
                 file: q.file.clone(),
                 size_bytes: q.size,
@@ -252,6 +167,7 @@ pub(crate) fn plan_repo_quants(
                 exact,
                 tok_s_x10: speed.and_then(|s| s.at.last()).map(|a| a.tok_s_x10),
                 short_tok_s_x10: speed.and_then(|s| s.at.first()).map(|a| a.tok_s_x10),
+                limit,
             };
             Ok(match loadmaster_plan::plan(&m, snap, gpu, req) {
                 Ok(p) => {
@@ -269,6 +185,7 @@ pub(crate) fn plan_repo_quants(
                         p.footprint.gpu_bytes,
                         None,
                         p.speed.as_ref(),
+                        None,
                     )
                 }
                 Err(Error::CannotFit(n)) => row(
@@ -278,6 +195,7 @@ pub(crate) fn plan_repo_quants(
                     n.closest.gpu_bytes,
                     Some(n.short_by),
                     None,
+                    Some(n.limit),
                 ),
                 Err(e) => return Err(e.into()),
             })
@@ -453,7 +371,6 @@ fn repo_table(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use loadmaster_store::remote::RemoteFile;
 
     #[test]
     fn best_fit_skips_quants_that_fit_but_crawl() {
@@ -470,6 +387,7 @@ mod tests {
             // At the planned context every quant may crawl; only the 4k speed is judged.
             tok_s_x10: Some((10, 20)),
             short_tok_s_x10,
+            limit: None,
         };
         // Llama-3.3-70B-like on 192 GB at 256 GB/s: f16 fits but crawls.
         let rows = [
@@ -501,60 +419,5 @@ mod tests {
             row("Q8_0", "offload", Some((60, 70))),
         ];
         assert_eq!(best_fit(&rows), Some(1));
-    }
-
-    #[test]
-    fn quant_labels_from_file_names() {
-        for (file, label) in [
-            ("Llama-3.2-1B-Instruct-Q4_K_M.gguf", "Q4_K_M"),
-            ("Qwen3-30B-A3B-UD-Q4_K_XL.gguf", "UD-Q4_K_XL"),
-            (
-                "Q4_K_M/Qwen3-235B-A22B-Q4_K_M-00001-of-00003.gguf",
-                "Q4_K_M",
-            ),
-            ("gpt-oss-20b-mxfp4.gguf", "mxfp4"),
-            ("BF16/Qwen3-30B-A3B-BF16-00001-of-00002.gguf", "BF16"),
-            ("Llama-3.2-1B-Instruct-IQ4_XS.gguf", "IQ4_XS"),
-            // Qwen's own naming: lower case, `fp16`.
-            ("qwen2.5-coder-7b-instruct-q4_k_m.gguf", "q4_k_m"),
-            ("qwen2.5-coder-7b-instruct-fp16-00001-of-00004.gguf", "fp16"),
-            ("model.gguf", "model"),
-        ] {
-            assert_eq!(quant_label(file), label, "{file}");
-        }
-    }
-
-    #[test]
-    fn split_parts_are_summed_and_projectors_skipped() {
-        let f = |path: &str, size| RemoteFile {
-            path: path.into(),
-            size,
-        };
-        let q = repo_quants(&[
-            f("BF16/M-BF16-00001-of-00002.gguf", 30),
-            f("BF16/M-BF16-00002-of-00002.gguf", 20),
-            f("M-Q4_K_M.gguf", 10),
-            f("mmproj-F16.gguf", 1),
-            f("README.md", 1),
-            // Not models: an importance matrix and multi-token-prediction heads.
-            f("imatrix_unsloth.gguf", 1),
-            f("MTP/mtp-M-Q4_K_M.gguf", 2),
-            f("mtp-M-BF16.gguf", 3),
-        ]);
-        assert_eq!(
-            q,
-            [
-                RepoQuant {
-                    file: "M-Q4_K_M.gguf".into(),
-                    label: "Q4_K_M".into(),
-                    size: 10
-                },
-                RepoQuant {
-                    file: "BF16/M-BF16-00001-of-00002.gguf".into(),
-                    label: "BF16".into(),
-                    size: 50
-                },
-            ]
-        );
     }
 }

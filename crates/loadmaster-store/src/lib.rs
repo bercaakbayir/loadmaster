@@ -4,11 +4,15 @@
 //! The scanners write nothing and follow nothing outside the roots they are given.
 //! Environment variables are read by the caller and passed in as [`Roots`]. [`remote`]
 //! fetches headers from the Hugging Face Hub and writes only into the cache it is given.
+//! [`pull`] is the one part that writes model files: it downloads into the store the caller
+//! names.
 
 mod hf;
 mod lmstudio;
 mod loose;
 mod ollama;
+pub mod pull;
+pub mod quants;
 pub mod remote;
 pub mod remote_ollama;
 

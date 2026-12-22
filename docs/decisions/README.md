@@ -38,7 +38,7 @@ feature, and its row gets a link then. A new decision outside this list starts a
 | 0019 | Traffic metrics |
 | 0020 | Resource sampling |
 | 0021 | History |
-| 0022 | Pull from Hugging Face |
+| [0022](0022-pull-hugging-face.md) | Pull from Hugging Face (written) |
 | 0023 | Ollama registry |
 | 0024 | gc |
 | 0025 | Outdated |

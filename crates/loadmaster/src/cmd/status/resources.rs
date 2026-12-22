@@ -26,6 +26,11 @@ fn sum<T: std::iter::Sum<T>>(parts: impl Iterator<Item = Option<T>>) -> Option<T
 }
 
 pub(super) fn render(cx: &Context) -> String {
+    render_on(cx, loadmaster_hw::sample::unsupported())
+}
+
+/// `unsupported`: why this platform has no sampler, when it has none.
+fn render_on(cx: &Context, unsupported: Option<&str>) -> String {
     let rows: Vec<(&str, &Value, u64)> = cx
         .models
         .iter()
@@ -39,7 +44,12 @@ pub(super) fn render(cx: &Context) -> String {
         })
         .collect();
     if rows.is_empty() {
-        return String::new();
+        // With a model loaded and no sampler, say why the section is not there.
+        let loaded = cx.models.iter().any(|m| m["state"] == "ready");
+        return match unsupported {
+            Some(why) if loaded => format!("\nRESOURCES  not measured: {why}\n"),
+            _ => String::new(),
+        };
     }
     let mut out = String::from("\n");
     let line = |out: &mut String, cells: [&str; 6]| {
@@ -135,17 +145,41 @@ mod tests {
     use super::*;
 
     fn text(models: &Value) -> String {
+        text_on(models, None)
+    }
+
+    fn text_on(models: &Value, unsupported: Option<&str>) -> String {
         let lock: loadmaster_lock::Lockfile =
             toml::from_str("version = 1\n[host]\ngpu = \"g\"\nvram_gb = 24.0\nheadroom_gb = 1.0\n")
                 .unwrap();
         let rt = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
-        render(&Context {
+        let cx = Context {
             models: models.as_array().unwrap(),
             lock: &lock,
             rt: &rt,
-        })
+        };
+        render_on(&cx, unsupported)
+    }
+
+    #[test]
+    fn a_platform_with_no_sampler_says_so_once_a_model_is_loaded() {
+        let why = Some("no sampler here");
+        let loaded = serde_json::json!([
+            {"name": "a", "state": "ready", "resources": {"sampled": false}},
+            {"name": "b", "state": "stopped", "resources": {"sampled": false}},
+        ]);
+        assert_eq!(
+            text_on(&loaded, why),
+            "\nRESOURCES  not measured: no sampler here\n"
+        );
+        // Nothing loaded: nothing to measure, on any platform.
+        let stopped = serde_json::json!([{"name": "b", "state": "stopped"}]);
+        assert_eq!(text_on(&stopped, why), "");
+        // Where the sampler works, the first sample is just not there yet.
+        assert_eq!(text(&loaded), "");
+        assert_eq!(loadmaster_hw::sample::unsupported().is_none(), cfg!(unix));
     }
 
     #[test]

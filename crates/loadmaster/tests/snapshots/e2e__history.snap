@@ -1,0 +1,97 @@
+---
+source: crates/loadmaster/tests/e2e.rs
+expression: "w.shape(&history, HISTORY_MEASURED)"
+---
+{
+  "history": 1,
+  "models": [
+    {
+      "fingerprint": {
+        "cpu": "[measured]",
+        "gpu": "[measured]",
+        "gpu_memory": "[measured]",
+        "load_seconds": "[measured]",
+        "memory": "[measured]",
+        "peak_basis": "[measured]",
+        "peak_of_planned_percent": "[measured]",
+        "planned_bytes": 8654359101,
+        "samples": "[measured]",
+        "tok_s": 50.0,
+        "ttft_ms": "[measured]"
+      },
+      "first_hour": "[measured]",
+      "last_hour": "[measured]",
+      "name": "gemma-3-12b-it-q4_k_m",
+      "usage": {
+        "evictions": 0,
+        "gen_tokens": 600,
+        "loaded_seconds": "[measured]",
+        "loads": 1,
+        "prompt_tokens": 24,
+        "requests": 6,
+        "tok_s": 50.0,
+        "ttft_ms": "[measured]",
+        "unloads": 1
+      }
+    },
+    {
+      "fingerprint": {
+        "cpu": "[measured]",
+        "gpu": "[measured]",
+        "gpu_memory": "[measured]",
+        "load_seconds": "[measured]",
+        "memory": "[measured]",
+        "peak_basis": "[measured]",
+        "peak_of_planned_percent": "[measured]",
+        "planned_bytes": 6259914834,
+        "samples": "[measured]",
+        "tok_s": 50.0,
+        "ttft_ms": "[measured]"
+      },
+      "first_hour": "[measured]",
+      "last_hour": "[measured]",
+      "name": "qwen3-8b-q4_k_m",
+      "usage": {
+        "evictions": 0,
+        "gen_tokens": 600,
+        "loaded_seconds": "[measured]",
+        "loads": 1,
+        "prompt_tokens": 24,
+        "requests": 6,
+        "tok_s": 50.0,
+        "ttft_ms": "[measured]",
+        "unloads": 1
+      }
+    }
+  ],
+  "since": "[measured]",
+  "total": {
+    "fingerprint": {
+      "cpu": "[measured]",
+      "gpu": "[measured]",
+      "gpu_memory": "[measured]",
+      "load_seconds": "[measured]",
+      "memory": "[measured]",
+      "peak_basis": "[measured]",
+      "peak_of_planned_percent": "[measured]",
+      "planned_bytes": 14914273935,
+      "samples": "[measured]",
+      "tok_s": 50.0,
+      "ttft_ms": "[measured]"
+    },
+    "first_hour": "[measured]",
+    "last_hour": "[measured]",
+    "usage": {
+      "evictions": 0,
+      "gen_tokens": 1200,
+      "loaded_seconds": "[measured]",
+      "loads": 2,
+      "prompt_tokens": 48,
+      "requests": 12,
+      "tok_s": 50.0,
+      "ttft_ms": "[measured]",
+      "unloads": 2
+    }
+  },
+  "until": "[measured]"
+}

@@ -217,6 +217,15 @@ fn table() -> Option<Vec<Proc>> {
     None
 }
 
+/// Why this platform gives no per-process numbers, for a command to say at run time.
+/// `None` where the sampler works (Linux and macOS).
+pub fn unsupported() -> Option<&'static str> {
+    (!cfg!(unix)).then_some(
+        "the memory and CPU of each model are not measured on this platform (it needs Linux \
+         or macOS): `status` has no resource numbers and `history` has no resource fingerprint",
+    )
+}
+
 /// What NVML says: GPU memory and GPU use by pid, and use by GPU index.
 #[derive(Default)]
 struct Nvidia {

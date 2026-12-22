@@ -224,9 +224,13 @@ fn median(mut v: Vec<f64>) -> Option<f64> {
     })
 }
 
-/// The median of each number over `samples` (which is not empty).
+/// The median of each number over `samples` (which is not empty). Times and speeds are
+/// rounded to one decimal, as `status` and `history` give them: a wall clock measures no
+/// finer, and `37.398208000000004` in `--json` says otherwise.
 pub fn summarize(prompt: &str, samples: &[Sample]) -> PromptResult {
-    let of = |f: fn(&Sample) -> Option<f64>| median(samples.iter().filter_map(f).collect());
+    let of = |f: fn(&Sample) -> Option<f64>| {
+        median(samples.iter().filter_map(f).collect()).map(|x| (x * 10.0).round() / 10.0)
+    };
     PromptResult {
         prompt: prompt.to_owned(),
         runs: samples.len(),
@@ -353,5 +357,7 @@ mod tests {
             (20.0, Some(50.0), None)
         );
         assert_eq!(median(vec![1.0, 2.0, 3.0, 10.0]), Some(2.5));
+        let r = summarize("short", &[s(37.398208000000004, 41.23456)]);
+        assert_eq!((r.ttft_ms, r.gen_tok_s), (37.4, Some(41.2)));
     }
 }

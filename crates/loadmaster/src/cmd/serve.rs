@@ -306,6 +306,9 @@ pub fn up(args: UpArgs) -> anyhow::Result<ExitCode> {
             gpu.name,
             logs.display()
         );
+        if let Some(why) = loadmaster_hw::sample::unsupported() {
+            eprintln!("note: {why}");
+        }
         if verify {
             tokio::spawn(super::verify::run(
                 std::sync::Arc::clone(&sup),

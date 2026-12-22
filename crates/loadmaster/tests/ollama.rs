@@ -157,6 +157,15 @@ fn pull_writes_ollamas_store_layout_and_scan_lists_the_model() {
     let (code, out, err) = run(&url, h, &args);
     assert_eq!(code, Some(0), "{out}{err}");
     let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    // The stable machine format, with this test's home directory named.
+    let real = h.canonicalize().unwrap();
+    insta::assert_snapshot!(
+        "pull_ollama",
+        serde_json::to_string_pretty(&v)
+            .unwrap()
+            .replace(real.to_str().unwrap(), "[HOME]")
+            .replace(h.to_str().unwrap(), "[HOME]")
+    );
     let model = fixture("qwen3-8b/Qwen3-8B-Q4_K_M.gguf");
     assert_eq!(
         (&v["result"], &v["source"], &v["name"], &v["fit"]),
@@ -340,6 +349,10 @@ fn list_shows_the_tags_with_size_and_fit() {
     let (code, out, err) = run(&url, h, &[&list[..], &["--json"]].concat());
     assert_eq!(code, Some(0), "{out}{err}");
     let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    insta::assert_snapshot!(
+        "pull_ollama_list",
+        serde_json::to_string_pretty(&v).unwrap()
+    );
     assert_eq!(v["quants"].as_array().unwrap().len(), 4);
     assert_eq!(v["quants"][0]["file"], "8b");
     assert_eq!(v["quants"][0]["quant"], "q4_K_M");

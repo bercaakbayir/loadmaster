@@ -1,0 +1,320 @@
+---
+source: crates/loadmaster/tests/e2e.rs
+expression: "w.shape(&plan, &[])"
+---
+{
+  "result": "fits",
+  "set": {
+    "budget": 25232932864,
+    "ctx": 8192,
+    "ctx_reason": "requested with --ctx",
+    "gpu_bytes": 15773428246,
+    "gpus": [
+      {
+        "bytes": 15773428246,
+        "gpu": {
+          "bandwidth_bytes_s": 1008000000000,
+          "index": 0,
+          "memory": "dedicated",
+          "name": "NVIDIA GeForce RTX 4090",
+          "total_bytes": 25757220864,
+          "usable_basis": "NVML free",
+          "usable_bytes": 25232932864,
+          "vendor": "nvidia"
+        },
+        "headroom": 838860800,
+        "headroom_basis": "NVIDIA driver and CUDA context (default 800 MiB)",
+        "models": [
+          [
+            0,
+            6258589696
+          ],
+          [
+            1,
+            8654502912
+          ]
+        ],
+        "rounding": 21474838
+      }
+    ],
+    "host_basis": "fake: 3/4 of RAM",
+    "host_budget": 51539607552,
+    "host_need": 998080512,
+    "members": [
+      {
+        "added_bytes": 6258589696,
+        "name": "qwen3-8b-q4_k_m",
+        "on": [
+          0
+        ],
+        "plan": {
+          "alternatives": [],
+          "argv": [
+            "llama-server",
+            "-m",
+            "[HOME]/.cache/huggingface/hub/models--fx--qwen3-8b-GGUF/snapshots/c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00/Qwen3-8B-Q4_K_M.gguf",
+            "-c",
+            "8192",
+            "-ngl",
+            "37",
+            "-fa",
+            "on",
+            "-np",
+            "1",
+            "--jinja"
+          ],
+          "budget": 25232932864,
+          "config_file": null,
+          "ctx": 8192,
+          "ctx_reason": "requested with --ctx",
+          "flash_attn": true,
+          "footprint": {
+            "gpu": [
+              {
+                "bytes": 4924801024,
+                "detail": "36/36 layers + output head 0.48 GiB; token embeddings 0.33 GiB stay on CPU",
+                "key": "weights"
+              },
+              {
+                "bytes": 1207959552,
+                "detail": "f16: 36 layers x 8192 cells x (K 1024 + V 1024) x 2 B",
+                "key": "kv"
+              },
+              {
+                "bytes": 125829120,
+                "detail": "16 MiB + mask 2 B x n_ubatch 512 x ctx 8192 + peak of FFN 16 B x n_ubatch 512 x ffn 12288; flash attention",
+                "key": "compute"
+              },
+              {
+                "bytes": 838860800,
+                "detail": "NVIDIA driver and CUDA context (default 800 MiB)",
+                "key": "headroom"
+              }
+            ],
+            "gpu_bytes": 7097450496,
+            "host": [
+              {
+                "bytes": 350060544,
+                "detail": "token embeddings",
+                "key": "weights_cpu"
+              },
+              {
+                "bytes": 41943040,
+                "detail": "mask 2 B x n_ubatch 512 x ctx 8192 + 16 B x n_ubatch x n_embd 4096",
+                "key": "compute_cpu"
+              }
+            ],
+            "host_bytes": 392003584
+          },
+          "gpu": {
+            "bandwidth_bytes_s": 1008000000000,
+            "index": 0,
+            "memory": "dedicated",
+            "name": "NVIDIA GeForce RTX 4090",
+            "total_bytes": 25757220864,
+            "usable_basis": "NVML free",
+            "usable_bytes": 25232932864,
+            "vendor": "nvidia"
+          },
+          "host_basis": "fake: 3/4 of RAM",
+          "host_budget": 51539607552,
+          "host_need": 392003584,
+          "kv": "f16",
+          "kv_reason": "chosen for the set",
+          "model": {
+            "arch": "qwen3",
+            "chat_template_blake3": "b726b61131c363d8971280697b6649f1431afe59fc70f380dfa6539b1b3b1ebf",
+            "hf_repo": "fx/qwen3-8b-GGUF",
+            "mmproj": null,
+            "moe": false,
+            "n_ctx_train": 40960,
+            "n_layer": 36,
+            "name": "Qwen3 8B",
+            "path": "[HOME]/.cache/huggingface/hub/models--fx--qwen3-8b-GGUF/snapshots/c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00/Qwen3-8B-Q4_K_M.gguf",
+            "quant": "Q4_K_M",
+            "weight_bytes": 5274861568
+          },
+          "n_ubatch": 512,
+          "placement": {
+            "n_cpu_moe": 0,
+            "n_gpu_layers": 37
+          },
+          "runtime": "llama_cpp",
+          "speed": {
+            "at": [
+              {
+                "cpu_bytes": 0,
+                "fill": 4096,
+                "gpu_bytes": 5528780800,
+                "tok_s_x10": [
+                  1027,
+                  1444
+                ]
+              },
+              {
+                "cpu_bytes": 0,
+                "fill": 8192,
+                "gpu_bytes": 6132760576,
+                "tok_s_x10": [
+                  965,
+                  1329
+                ]
+              }
+            ],
+            "backend": "CUDA",
+            "bandwidth_basis": "",
+            "bandwidth_bytes_s": 1008000000000,
+            "host_basis": null
+          },
+          "trials": [],
+          "warnings": [
+            "incomplete download?: the model file is shorter than its tensor table"
+          ]
+        }
+      },
+      {
+        "added_bytes": 8654502912,
+        "name": "gemma-3-12b-it-q4_k_m",
+        "on": [
+          0
+        ],
+        "plan": {
+          "alternatives": [],
+          "argv": [
+            "llama-server",
+            "-m",
+            "[HOME]/.cache/huggingface/hub/models--fx--gemma-3-12b-GGUF/snapshots/c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00/gemma-3-12b-it-Q4_K_M.gguf",
+            "-c",
+            "8192",
+            "-ngl",
+            "49",
+            "-fa",
+            "on",
+            "-np",
+            "1",
+            "--jinja"
+          ],
+          "budget": 25232932864,
+          "config_file": null,
+          "ctx": 8192,
+          "ctx_reason": "requested with --ctx",
+          "flash_attn": true,
+          "footprint": {
+            "gpu": [
+              {
+                "bytes": 7448116224,
+                "detail": "48/48 layers + output head 0.53 GiB (tied: second copy of token embeddings); token embeddings 0.53 GiB stay on CPU",
+                "key": "weights"
+              },
+              {
+                "bytes": 1040187392,
+                "detail": "f16: 8 global layers x 8192 cells x (K 2048 + V 2048) + 40 sliding-window layers x 1536 cells (window 1024) x (K 2048 + V 2048), x 2 B",
+                "key": "kv"
+              },
+              {
+                "bytes": 166199296,
+                "detail": "16 MiB + mask 2 B x n_ubatch 512 x ctx 8192 + peak of attention 12 B x n_ubatch 512 x (n_embd 3840 + q 4096 + k 2048 + v 2048) + 2 B x ctx 8192 x (k + v); flash attention",
+                "key": "compute"
+              },
+              {
+                "bytes": 838860800,
+                "detail": "NVIDIA driver and CUDA context (default 800 MiB)",
+                "key": "headroom"
+              }
+            ],
+            "gpu_bytes": 9493363712,
+            "host": [
+              {
+                "bytes": 566231040,
+                "detail": "token embeddings",
+                "key": "weights_cpu"
+              },
+              {
+                "bytes": 39845888,
+                "detail": "mask 2 B x n_ubatch 512 x ctx 8192 + 16 B x n_ubatch x n_embd 3840",
+                "key": "compute_cpu"
+              }
+            ],
+            "host_bytes": 606076928
+          },
+          "gpu": {
+            "bandwidth_bytes_s": 1008000000000,
+            "index": 0,
+            "memory": "dedicated",
+            "name": "NVIDIA GeForce RTX 4090",
+            "total_bytes": 25757220864,
+            "usable_basis": "NVML free",
+            "usable_bytes": 25232932864,
+            "vendor": "nvidia"
+          },
+          "host_basis": "fake: 3/4 of RAM",
+          "host_budget": 51539607552,
+          "host_need": 606076928,
+          "kv": "f16",
+          "kv_reason": "chosen for the set",
+          "model": {
+            "arch": "gemma3",
+            "chat_template_blake3": "2bb606f0472d18f0eb35d4c0af12373fa057ba83556bdad4d4c52d80d2f7bc8d",
+            "hf_repo": "fx/gemma-3-12b-GGUF",
+            "mmproj": null,
+            "moe": false,
+            "n_ctx_train": 131072,
+            "n_layer": 48,
+            "name": "Gemma 3 12B It",
+            "path": "[HOME]/.cache/huggingface/hub/models--fx--gemma-3-12b-GGUF/snapshots/c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00/gemma-3-12b-it-Q4_K_M.gguf",
+            "quant": "Q4_K_M",
+            "weight_bytes": 7448116224
+          },
+          "n_ubatch": 512,
+          "placement": {
+            "n_cpu_moe": 0,
+            "n_gpu_layers": 49
+          },
+          "runtime": "llama_cpp",
+          "speed": {
+            "at": [
+              {
+                "cpu_bytes": 0,
+                "fill": 4096,
+                "gpu_bytes": 8052096000,
+                "tok_s_x10": [
+                  731,
+                  1009
+                ]
+              },
+              {
+                "cpu_bytes": 0,
+                "fill": 8192,
+                "gpu_bytes": 8320531456,
+                "tok_s_x10": [
+                  716,
+                  983
+                ]
+              }
+            ],
+            "backend": "CUDA",
+            "bandwidth_basis": "",
+            "bandwidth_bytes_s": 1008000000000,
+            "host_basis": null
+          },
+          "trials": [],
+          "warnings": [
+            "incomplete download?: the model file is shorter than its tensor table"
+          ]
+        }
+      }
+    ],
+    "trials": [
+      {
+        "fits": true,
+        "gpu_bytes": 15773428246,
+        "host_bytes": 998080512,
+        "label": "ctx 8192, f16 KV: qwen3-8b-q4_k_m gemma-3-12b-it-q4_k_m"
+      }
+    ],
+    "warnings": [
+      "incomplete download?: the model file is shorter than its tensor table",
+      "several models together: not validated yet: the headroom covers the driver and one CUDA context, but each model is a process with its own; no measurement backs the sum yet (ADR 0029)"
+    ]
+  }
+}

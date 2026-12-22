@@ -667,6 +667,8 @@ fn status_shows_measured_resources_per_loaded_model() {
     let section: Vec<&str> = text
         .lines()
         .skip_while(|l| !l.starts_with("RESOURCES"))
+        // The section ends at the first blank line: the queue section prints after it.
+        .take_while(|l| !l.trim().is_empty())
         .collect();
     assert!(
         section[0].contains("MEMORY") && section[0].contains("PLANNED"),

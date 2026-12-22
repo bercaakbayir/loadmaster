@@ -1,0 +1,87 @@
+---
+source: crates/loadmaster/tests/ollama.rs
+expression: "serde_json::to_string_pretty(&v).unwrap()"
+---
+{
+  "hardware": "RTX 4090 (pretend), 23.5 GiB usable",
+  "quants": [
+    {
+      "exact": true,
+      "file": "8b",
+      "fit": "gpu",
+      "on_disk": false,
+      "quant": "q4_K_M",
+      "recommended": false,
+      "repo": "qwen3",
+      "revision": "sha256:074dde013c612ae9231da7d9030f64489f4e6325ac3de74e16d539eab8e71573",
+      "size_bytes": 24452,
+      "tags": [
+        "8b",
+        "8b-instruct-q4_K_M"
+      ],
+      "tok_s_x10": [
+        649,
+        812
+      ]
+    },
+    {
+      "exact": false,
+      "file": "8b-instruct-q8_0",
+      "fit": "gpu",
+      "on_disk": false,
+      "quant": "q8_0",
+      "recommended": true,
+      "repo": "qwen3",
+      "revision": "sha256:12b04262072b4b08c8e171576f78744ef4f6cf1bfd06d544706af1b5517c3c22",
+      "size_bytes": 41243,
+      "tags": [
+        "8b-instruct-q8_0"
+      ],
+      "tok_s_x10": [
+        526,
+        635
+      ]
+    },
+    {
+      "exact": true,
+      "file": "8b-text-q8_0",
+      "fit": "gpu",
+      "on_disk": false,
+      "quant": "q8_0",
+      "recommended": false,
+      "repo": "qwen3",
+      "revision": "sha256:2e556de7dea7c263b0a3326a928b62d5206c38a8a19b1d654fee1493ad04a32e",
+      "size_bytes": 43662,
+      "tags": [
+        "8b-text-q8_0"
+      ],
+      "tok_s_x10": [
+        649,
+        812
+      ]
+    },
+    {
+      "exact": false,
+      "file": "8b-instruct-fp16",
+      "fit": "no",
+      "on_disk": false,
+      "quant": "fp16",
+      "reason": "needs 161.0 GiB more GPU memory",
+      "recommended": false,
+      "repo": "qwen3",
+      "revision": "sha256:8da3655a4b79911f05c8e4b23cb2735bee19e3a5375b4b7fa00e22a39074d85e",
+      "size_bytes": 969023,
+      "tags": [
+        "8b-instruct-fp16"
+      ]
+    }
+  ],
+  "repo": "ollama://qwen3",
+  "skipped": [
+    {
+      "reason": "no GGUF model layer; only Ollama runs it",
+      "repo": "cloud"
+    }
+  ],
+  "warnings": []
+}

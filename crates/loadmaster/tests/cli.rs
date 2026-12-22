@@ -554,18 +554,9 @@ fn gpu_selection_splits_by_default_and_pins_one() {
 }
 
 #[test]
-fn commands_not_built_yet_exit_3_and_say_so() {
-    for name in ["pull", "gc", "outdated"] {
-        let o = run(&[name]);
-        let err = String::from_utf8_lossy(&o.stderr);
-        assert_eq!(o.status.code(), Some(3), "{name}: {err}");
-        assert!(
-            err.contains(&format!("`loadmaster {name}` is not built yet")),
-            "{name}: {err}"
-        );
-        assert!(o.stdout.is_empty(), "{name}");
-        // Each has a one-line help text in the command list.
-        let help = stdout(&run(&["--help"]));
+fn every_0_4_command_has_a_one_line_help_text() {
+    let help = stdout(&run(&["--help"]));
+    for name in ["bench", "pull", "gc", "outdated", "history"] {
         let line = help
             .lines()
             .find(|l| l.trim_start().starts_with(&format!("{name} ")))
@@ -605,15 +596,4 @@ fn plan_with_two_models_goes_to_the_set_planner() {
     // One model: the help does not offer a second one yet.
     let help = stdout(&run(&["plan", "--help"]));
     assert!(help.contains("plan [OPTIONS] <MODEL>\n"), "{help}");
-}
-
-#[test]
-fn ollama_registry_specs_parse_and_say_not_built() {
-    let o = run(&["plan", "ollama://llama3.2:1b"]);
-    assert_eq!(o.status.code(), Some(3));
-    let err = String::from_utf8_lossy(&o.stderr);
-    assert!(
-        err.contains("ollama://llama3.2:1b") && err.contains("not built yet"),
-        "{err}"
-    );
 }

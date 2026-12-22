@@ -106,14 +106,19 @@ pub enum Target {
 /// An `ollama://name:tag` spec goes to the Ollama registry.
 pub fn open_target(arg: &str, offline: bool, gguf: bool) -> anyhow::Result<Target> {
     use loadmaster_store::remote::Spec;
-    let local = open_model(arg);
+    let ollama = loadmaster_store::remote_ollama::Spec::parse(arg);
+    // A model `ollama pull` already downloaded is planned from the file on disk.
+    let local = match &ollama {
+        Some(spec) => open_model(&spec.display()),
+        None => open_model(arg),
+    };
     let spec = match (local, Spec::parse(arg)) {
         (Ok(m), _) => return Ok(Target::Model(Box::new(m))),
-        (Err(e), None) => match loadmaster_store::remote_ollama::Spec::parse(arg) {
+        (Err(e), None) => match ollama {
             Some(spec) => {
-                return Ok(Target::Model(Box::new(
-                    loadmaster_store::remote_ollama::open(&spec)?,
-                )));
+                let remote = ollama_registry(offline).open(&spec, false)?;
+                ollama_notes(&remote);
+                return Ok(Target::Model(Box::new(remote.info)));
             }
             None => return Err(e),
         },
@@ -143,6 +148,34 @@ pub fn open_target(arg: &str, offline: bool, gguf: bool) -> anyhow::Result<Targe
                 ),
             }
         }
+    }
+}
+
+/// The Ollama registry client: `$LOADMASTER_OLLAMA_REGISTRY` (for a mirror, and for
+/// tests), manifests and headers cached under the state directory, and Ollama's own models
+/// directory as the place a pull writes to.
+pub fn ollama_registry(offline: bool) -> loadmaster_store::remote_ollama::Registry {
+    use loadmaster_store::remote_ollama::{DEFAULT_REGISTRY, Registry};
+    let endpoint = std::env::var("LOADMASTER_OLLAMA_REGISTRY")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| DEFAULT_REGISTRY.into());
+    Registry::new(&endpoint, state_dir().join("ollama"), offline)
+        .with_store(roots(Vec::new()).ollama)
+}
+
+/// What differs between Ollama and `llama-server` for a registry model, on stderr so that
+/// `--json` and `--command` output stay clean.
+pub fn ollama_notes(remote: &loadmaster_store::remote_ollama::Remote) {
+    let style = crate::ui::style();
+    if let Some(why) = &remote.unloadable {
+        anstream::eprintln!(
+            "{} stock llama-server cannot load this model: {why}. The plan is the memory estimate only; run the model with Ollama",
+            style.yellow("warning:")
+        );
+    }
+    for note in &remote.notes {
+        anstream::eprintln!("{} {note}", style.yellow("note:"));
     }
 }
 

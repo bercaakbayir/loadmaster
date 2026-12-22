@@ -304,3 +304,42 @@ fn diffusion_models_are_unsupported_not_errors() {
             .all(|e| e.info.is_ok())
     );
 }
+
+#[test]
+fn two_ollama_tags_on_one_blob_both_resolve_and_the_bytes_count_once() {
+    let t = machine();
+    let before: u64 = scan(&roots(t.path()))
+        .entries
+        .iter()
+        .map(|e| e.size_bytes)
+        .sum();
+    let tags = t
+        .path()
+        .join("ollama/manifests/registry.ollama.ai/library/gemma3");
+    std::fs::copy(tags.join("12b"), tags.join("latest")).unwrap();
+    // The blob seen through a loose directory is still not a model of its own.
+    symlink(
+        t.path().join("ollama/blobs/sha256-1111"),
+        t.path().join("loose/linked.gguf"),
+    )
+    .unwrap();
+
+    let s = scan(&roots(t.path()));
+    for name in ["gemma3:12b", "gemma3:latest"] {
+        let e = resolve(&s.entries, name).unwrap();
+        assert!(
+            matches!(&e.source, Source::Ollama { name: n, .. } if n == name),
+            "{:?}",
+            e.source
+        );
+    }
+    assert_eq!(
+        resolve(&s.entries, "sha256-1111").unwrap().name,
+        "gemma3:12b"
+    );
+    let latest = resolve(&s.entries, "gemma3:latest").unwrap();
+    assert_eq!(latest.same_file_as.as_deref(), Some("gemma3:12b"));
+    let after: u64 = s.entries.iter().map(|e| e.size_bytes).sum();
+    assert_eq!(after, before);
+    assert!(!s.entries.iter().any(|e| e.name.contains("linked")));
+}

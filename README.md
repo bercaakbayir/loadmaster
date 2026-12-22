@@ -229,6 +229,189 @@ review and submit it here (loadmaster sends nothing):
   https://github.com/bercaakbayir/loadmaster/issues/new?template=validation.yml&...
 ```
 
+## Managing models day to day
+
+New in 0.4.0: get model files, keep several models loaded together, serve them under load,
+and measure what they really do. The `pull` and `plan` outputs below are real runs against
+the Hub and the Ollama registry with `--pretend` hardware, trimmed. The others come from
+loadmaster's fake runtime on a fake RTX 4090, as the tests run it: the layout is real, the
+speeds are the fake's, and its processes hold no weights, so their measured memory is small.
+
+**Get a model.** `pull` lists every quant of a repo with its fit on this machine, then
+downloads the one you pick into the Hugging Face cache ([docs/pull.md](docs/pull.md)):
+
+```console
+$ lm pull hf://unsloth/Qwen3-8B-GGUF --list --pretend "rtx 3060"
+Qwen3-8B  ·  25 quants  ·  RTX 3060 12GB (pretend), 11.5 GiB usable
+
+ #  FILE                           SIZE  FIT           TOK/S
+...
+15  Qwen3-8B-Q4_K_M.gguf        4.7 GiB  ✓ gpu        ~28-32
+...
+23  Qwen3-8B-Q8_0.gguf          8.1 GiB  ✓ ~gpu       ~29-32
+24  Qwen3-8B-UD-Q8_K_XL.gguf   10.1 GiB  ✓ ~gpu       ~27-30  ← recommended
+25  Qwen3-8B-BF16.gguf         15.3 GiB  ✓ ~offload  ~7.0-13
+
+~ = planned from the Q4_K_M header, scaled to that file's size
+```
+
+Without `--list` it asks which quant to download. `--quant Q4_K_M` or `--yes` (the
+recommended one) skip the question. Downloads resume and are checked against the Hub's sha256.
+
+**Ollama models, without the daemon.** The same command reads the Ollama registry and writes
+Ollama's own store, so `ollama run` finds the model too:
+
+```console
+$ lm pull ollama://qwen3 --list --pretend "rtx 3060"
+qwen3  ·  58 tags, 41 models  ·  RTX 3060 12GB (pretend), 11.5 GiB usable
+
+ #  TAG                                                                  SIZE  FIT                             TOK/S
+...
+13  8b, latest, 8b-q4_K_M                                             4.9 GiB  ✓ gpu                          ~28-32
+17  8b-q8_0                                                           8.2 GiB  ✓ ~gpu                         ~28-32
+18  14b, 14b-q4_K_M                                                   8.6 GiB  ✓ gpu                          ~29-33  ← recommended
+20  8b-fp16                                                          15.3 GiB  ✓ ~offload                    ~6.9-12
+...
+```
+
+**Keep several models loaded together.** Give `plan` two or more models and it works out one
+budget for the set ([docs/co-residency.md](docs/co-residency.md)):
+
+```console
+$ lm plan hf://unsloth/Qwen3-8B-GGUF/Qwen3-8B-Q4_K_M.gguf hf://ggml-org/gemma-3-4b-it-GGUF/gemma-3-4b-it-Q4_K_M.gguf --pretend "rtx 3060" --ctx 16384
+qwen3-8b-q4_k_m + gemma-3-4b-it-q4_k_m  ·  ctx 16384
+
+✓ Fit together on RTX 3060 12GB (pretend)
+  memory     10.5 of 11.5 GiB
+
+  MODEL                 QUANT        CTX  KV        MEMORY  ON       LAYERS
+  qwen3-8b-q4_k_m       Q4_K_M     16384  q8_0    5.70 GiB  GPU0     all 36 on GPU
+  gemma-3-4b-it-q4_k_m  Q4_K_M     16384  f16     4.03 GiB  GPU0     all 34 on GPU
+
+! several models together: not validated yet
+```
+
+On your own hardware, `--group desk` writes the set to `models.lock`, and `lm up --group desk`
+loads all of it and keeps it loaded.
+
+**Serve under load, and see it live.** Requests for a busy model wait in one queue, in
+arrival order. `status` shows what each model does now: live tok/s, measured memory next to
+the planned footprint, and the queue:
+
+```console
+$ lm status
+NAME                         STATE         PID   PORT   RESIDENT RESTARTS  VERIFY
+qwen3-8b-q4_k_m              ready       62167  54702   6.99 GiB        0  -
+gemma-3-12b-it-q4_k_m        ready       62166  54703   8.63 GiB        0  -
+
+GROUP desk is active, 2 of 2 ready: qwen3-8b-q4_k_m, gemma-3-12b-it-q4_k_m
+
+TRAFFIC                      REQUESTS        TOK/S  AVG TOK/S  FIRST TOKEN  TOKENS OUT
+qwen3-8b-q4_k_m                     1    37.5 live       41.2        36 ms         320
+gemma-3-12b-it-q4_k_m               1    38.0 live       41.2        36 ms         240
+total                               2    75.5 live                                 560
+
+RESOURCES                        MEMORY    GPU MEM    PLANNED      CPU      GPU
+qwen3-8b-q4_k_m                0.02 GiB    unknown   6.99 GiB       0%  unknown
+gemma-3-12b-it-q4_k_m          0.02 GiB    unknown   8.63 GiB       0%  unknown
+total                          0.03 GiB    unknown  15.62 GiB       1%  unknown
+machine                      memory 11.04 GiB of 24.00 GiB in use (models 0.03 GiB, other processes 11.01 GiB), 15 CPUs
+gpu 0                        Apple M5 Pro: memory is shared with the system, use unknown
+
+QUEUE                        WAITING   OLDEST IN FLIGHT SLOTS MEAN WAIT MAX WAIT TIMEOUTS
+qwen3-8b-q4_k_m                    1    9.00s         1     1     3.64s    8.86s        0
+gemma-3-12b-it-q4_k_m              1    9.00s         1     1     2.86s    6.79s        0
+```
+
+`unknown` is a number the platform does not give for one process; it is never a guess. The
+same numbers are in `status --json` and on `/metrics`. `plan --parallel N` gives a model more
+slots, and `queue_timeout_s` in `models.lock` sets the longest wait
+([docs/lockfile.md](docs/lockfile.md)).
+
+**A prompt that is too long gets an answer that says so.** With several entries of one model,
+the request goes to the entry with a context that holds it. With one entry, the client gets
+a 400 with the sizes, before the runtime truncates the prompt without a word:
+
+```console
+$ curl -s http://127.0.0.1:8080/v1/chat/completions -d @long-prompt.json
+{"error":{"code":"context_length_exceeded","message":"the prompt is about 37500 tokens (estimated from 150000 bytes of text at 4 bytes per token), but `qwen3-8b-q4_k_m` is loaded with a context of 16384 tokens. The largest context that fits this machine for this model is 40960 tokens: shorten the prompt, or raise the context with `loadmaster plan qwen3-8b-q4_k_m --update --ctx N`","type":"loadmaster_error"}}
+```
+
+**Measure the real speed.** `bench` loads the model at two or more context sizes, sends a
+fixed prompt set, and prints the measured numbers next to the `plan` estimate
+([docs/bench.md](docs/bench.md)):
+
+```console
+$ lm bench unsloth/Qwen3-8B-GGUF/Qwen3-8B-Q4_K_M.gguf --ctx 4096,16384
+loadmaster bench · Qwen3 8B Q4_K_M · RTX 4090 · llama.cpp b6700-abc1234 · prompt set 1 · median of 3
+    ctx  prompt  tokens in/out   load  first token  prompt tok/s  gen tok/s  plan estimate
+   4096  short          22/128  0.1 s        41 ms          1830       41.2  103-144 tok/s  below
+   4096  long          846/128  0.1 s       491 ms          1830       41.2  103-144 tok/s  below
+  16384  short          22/128  0.1 s        41 ms          1830       41.2  103-144 tok/s  below
+  16384  long          846/128  0.1 s       492 ms          1830       41.2  103-144 tok/s  below
+  ctx 4096: plan 6.0 GiB on the GPU, 37 layers, KV f16
+  ctx 16384: plan 7.8 GiB on the GPU, 37 layers, KV f16
+  the estimate is for generation; below, within or above says where gen tok/s is
+stored in /home/you/.loadmaster/state.db
+```
+
+**See what each model did and what it cost.** `up` records usage and resources in a local
+database; `history` shows them, whether `up` runs or not ([docs/history.md](docs/history.md)):
+
+```console
+$ lm history --since 1h
+loadmaster history · 2026-12-22 19:45 to 2026-12-22 20:45 UTC
+
+USAGE                  LOADED  LOADS  EVICTED  REQUESTS  TOKENS IN  TOKENS OUT     LAST ACTIVE
+gemma-3-12b-it-q4_k_m      4m      2        0         8        104         960  2026-12-22 20h
+qwen3-8b-q4_k_m            4m      2        0         8        104        1280  2026-12-22 20h
+total                      9m      4        0        16        208        2240  2026-12-22 20h
+
+FINGERPRINT                       MEMORY  GPU MEM   PLANNED  OF PLAN      CPU      GPU   LOAD  TOK/S  FIRST TOKEN
+gemma-3-12b-it-q4_k_m  0.0 GiB / 0.0 GiB  unknown   8.6 GiB       0%  0% / 0%  unknown  0.3 s   41.2        36 ms
+qwen3-8b-q4_k_m        0.0 GiB / 0.0 GiB  unknown   7.0 GiB       0%  0% / 0%  unknown  0.3 s   41.2        37 ms
+total                  0.0 GiB / 0.0 GiB  unknown  15.6 GiB       0%  1% / 0%  unknown  0.3 s   41.2        37 ms
+memory, CPU and GPU: peak / mean while loaded. OF PLAN: peak GPU memory (else memory) against the planned footprint
+```
+
+The database holds names, counts, sizes and times. It holds no prompt text and no model
+output.
+
+**Free the disk space of duplicate files.** `gc` finds the same model file in several stores
+([docs/lifecycle.md](docs/lifecycle.md)). It changes nothing until you pass `--link` or
+`--delete`:
+
+```console
+$ lm gc --path ~/models
+unsloth/Qwen3-8B-GGUF/Qwen3-8B-Q4_K_M.gguf  ·  4.9 GiB each  ·  3 copies  ·  9.8 GiB wasted
+  keep   hf        /home/you/.cache/huggingface/hub/models--unsloth--Qwen3-8B-GGUF/snapshots/1f2e3d4c5b6a79881f2e3d4c5b6a79881f2e3d4c/Qwen3-8B-Q4_K_M.gguf
+  extra  lmstudio  /home/you/.lmstudio/models/unsloth/Qwen3-8B-GGUF/Qwen3-8B-Q4_K_M.gguf
+  extra  loose     /home/you/models/copy-of-qwen.gguf
+  sha256 fdb7a5f968123ac221f262fe1cc83cc472d5330ffeb9e7998e0ed5423e741de5
+
+1 duplicate file(s), 9.8 GiB wasted
+nothing was changed. `loadmaster gc --link` keeps every store working and stores the bytes once; `--delete` removes the extra copies
+```
+
+**Know when a model changed upstream.** A repo can upload a quant again under the same file
+name, for example to fix its chat template. `outdated` compares each model in `models.lock`
+with its source and exits 1 when one changed ([docs/lockfile.md](docs/lockfile.md#outdated)):
+
+```console
+$ lm outdated
+MODEL                  STATUS            SOURCE
+qwen3-8b-q4_k_m        template changed  hf://unsloth/Qwen3-8B-GGUF/Qwen3-8B-Q4_K_M.gguf
+    file: sha256 fdb7a5f96812… is now 120307ba529e… (commit a6adef13)
+    chat template:
+      - {% for message in messages %}<|im_start|>{{ message.role }}
+      - {{ message.content }}<|im_end|>
+      + {%- if tools %}
+      +     {{- '<|im_start|>system\n' }}
+        … 91 more changed lines
+...
+2 of 2 model(s) changed upstream. To take a new file: `loadmaster pull <source>`, then `loadmaster plan --update <name>`
+```
+
 ## Why "loadmaster"?
 
 On a cargo aircraft the loadmaster decides whether the flight can happen at all: they weigh
@@ -256,19 +439,25 @@ same way tomorrow.
 | `loadmaster plan <model> <model>... [--ctx N] [--offload] [--group NAME]` | Plan models to stay in memory together ([guide](docs/co-residency.md)); `--group` writes them to `models.lock` |
 | `loadmaster plan hf://org/repo[/file.gguf] [--offline]` | The same from Hub headers only; a bare GGUF repo compares every quant |
 | `loadmaster suggest [QUERY] [--kind chat\|vision\|audio\|embed] [--runtime vllm]` | Hub models that run on this machine, best fit first |
+| `loadmaster pull hf://org/repo[/file.gguf] [--list] [--quant Q] [--yes] [--all-repos]` | The quants of a model with their fit on this machine, then a checked, resumable download into the HF cache ([docs/pull.md](docs/pull.md)) |
+| `loadmaster pull ollama://name[:tag] [--list]` | The same from the Ollama registry, into Ollama's store; no daemon needed |
 | `loadmaster init <names…\|--all>` / `add <model>` | Write `models.lock` with frozen flags and footprints |
 | `loadmaster plan <name> --update` | Re-plan one lockfile entry and show the diff |
-| `loadmaster up [--verify] [--group NAME]` / `down` / `swap <name>` / `status` | Serve every model on one OpenAI-compatible port, evicting by footprint; `--group` keeps a planned set loaded together |
+| `loadmaster up [--verify] [--group NAME]` / `down` / `swap <name>` | Serve every model on one OpenAI-compatible port, with one request queue, evicting by footprint; `--group` keeps a planned set loaded together |
+| `loadmaster status [--json]` | What is loaded, live tok/s, measured memory, CPU and GPU next to the plan, and the queue |
 | `loadmaster import llama-swap <config.yaml>` | Convert a llama-swap config into `models.lock` |
 | `loadmaster probe <url> --model <name> [--embeddings] [--json]` | Tool-call and structured-output conformance (or embedding checks); exit 0 pass, 1 partial, 2 fail |
 | `loadmaster report <model> [--ctx N]` | Run once, record real buffers and speed next to the prediction, get a prefilled issue to share |
 | `loadmaster bench <model> [--ctx N,N] [--json]` | Measure load time, time to first token, prompt and generation tok/s at two or more context sizes, next to the `plan` estimate ([docs/bench.md](docs/bench.md)) |
 | `loadmaster history [name] [--since 24h] [--json]` | What each model served and used over time, with its resource fingerprint against the plan ([docs/history.md](docs/history.md)) |
+| `loadmaster gc [--path DIR] [--link\|--delete] [--keep STORE] [--yes] [--json]` | Find model files that are on disk more than once, and free the space ([docs/lifecycle.md](docs/lifecycle.md)) |
+| `loadmaster outdated [name…] [--json]` | Which models in `models.lock` changed upstream: the file, or its chat template; exit 1 when one did ([docs/lockfile.md](docs/lockfile.md#outdated)) |
 | `loadmaster probe eval <prompts.jsonl> --model a --model b` / `probe compare <run> <run>` | Your prompts, deterministic sampling, SQLite results, significance-tested diffs |
 
 `<model>` is a `.gguf` file, a Hugging Face model directory, a name from `scan`
 (`llama3.2:1b`, `org/repo`), or `hf://org/repo[/file]`: from the local cache when it is there,
-else from the Hub's headers. `--pretend HW` works on `plan`, `scan`, `gpu`, `init` and `add`.
+else from the Hub's headers. `--pretend HW` works on `plan`, `pull`, `suggest`, `scan`, `gpu`,
+`init` and `add`. `up` and `bench` need the real machine.
 `lm` is installed as a short alias. `--color auto|always|never` works everywhere (`NO_COLOR`
 is honoured). Errors exit 3.
 
@@ -292,6 +481,16 @@ is honoured). Errors exit 3.
   says why and when to retry. A prompt longer than the model's context goes to a
   larger-context entry of the same model, or gets a 400 that names the sizes. On Apple Silicon the budget
   is also capped by free RAM.
+- **Measure.** While `up` serves, it counts tokens and times per model from the responses
+  it forwards, and samples each runtime's process tree every 10 seconds: memory, CPU, and
+  GPU memory and use where the platform gives them per process. `status` and `/metrics` show
+  the live numbers. Hourly totals and the samples go to a local SQLite database
+  (`~/.loadmaster/state.db`), which `history` reads. `bench` stores its results there too.
+  The database holds no prompt text and no model output.
+- **Files.** `pull` writes the Hugging Face cache and the Ollama store in their own layouts,
+  so the other tools find the files. `gc` compares files by sha256 and replaces extra copies
+  with hard links only when you ask. `outdated` compares hashes with the source and downloads
+  no model file.
 - **Probe.** Ten declarative fixtures (tool calls single, parallel, nested, round-trip;
   strict, union and enum/pattern schemas; streamed tool calls; reasoning leaks; the chat
   template) run three times each against any OpenAI-compatible endpoint; failures are
@@ -314,7 +513,9 @@ fake OpenAI server, fake hardware). What is and is not validated against real ru
 | vLLM, exl3 plans | unit-tested | real runs |
 | Probe | every failure class reproduced on the fake runtime | [`RESULTS.md`](RESULTS.md) for 20 models (needs a 24 GB GPU) |
 | AMD GPUs | `--pretend` catalog (Radeon, Ryzen AI Max) | detection on a real AMD machine (ROCm) |
-| Docker, systemd, AUR, Windows | files written | built and run |
+| `bench`, live `status`, `history`, the request queue, co-residency groups | end to end against fake backends, in one test | a real GPU under real load; the summed headroom of several models (ADR 0029) |
+| `pull`, `gc`, `outdated` | fake Hub and fake Ollama registry; `--list` against the real ones | large real downloads on every platform |
+| Docker, systemd, AUR, Windows | files written; Windows builds and runs its unit tests in CI (no per-process resource numbers there) | built and run |
 
 Help close these with one command: `loadmaster report model.gguf --ctx 32768` runs the model
 once, writes what it really used next to the prediction, and gives you a prefilled issue to
@@ -355,6 +556,11 @@ cargo xtask fetch-headers && cargo xtask validate
 ## Docs
 
 [finding models](docs/suggest.md) ·
+[getting models: pull](docs/pull.md) ·
+[duplicate files and upstream changes: gc, outdated](docs/lifecycle.md) ·
+[models that stay loaded together](docs/co-residency.md) ·
+[measured speed: bench](docs/bench.md) ·
+[usage history](docs/history.md) ·
 [speed estimates](docs/speed.md) ·
 [several GPUs](docs/multi-gpu.md) ·
 [vision, audio and embedding models](docs/multimodal.md) ·

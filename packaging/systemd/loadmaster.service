@@ -9,6 +9,10 @@ Wants=network-online.target
 [Service]
 User=loadmaster
 Group=loadmaster
+# State: the usage history and bench results (state.db) and the runtime logs. systemd
+# creates /var/lib/loadmaster for the service user (StateDirectory below) and keeps it over
+# restarts and upgrades. To read the history as another user:
+#   sudo -u loadmaster env LOADMASTER_HOME=/var/lib/loadmaster loadmaster history
 Environment=LOADMASTER_HOME=/var/lib/loadmaster
 # The Hugging Face cache and Ollama store the lockfile's sources resolve against.
 Environment=HF_HOME=/var/lib/loadmaster/huggingface

@@ -115,8 +115,20 @@ impl Db {
         // WAL: readers do not block the writer, and the writer does not block readers.
         // NORMAL is the usual pair for WAL: safe against a crash of loadmaster, and a power
         // cut can lose only the last transactions, never corrupt the file.
-        conn.pragma_update(None, "journal_mode", "WAL")
-            .map_err(sqlite)?;
+        // SQLite does not wait on the busy timeout when two processes switch a new file to
+        // WAL at once: the loser gets SQLITE_BUSY at once. So wait here.
+        let start = std::time::Instant::now();
+        loop {
+            match conn.pragma_update(None, "journal_mode", "WAL") {
+                Err(e)
+                    if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)
+                        && start.elapsed() < BUSY_TIMEOUT =>
+                {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                r => break r.map_err(sqlite)?,
+            }
+        }
         conn.pragma_update(None, "synchronous", "NORMAL")
             .map_err(sqlite)?;
         conn.pragma_update(None, "foreign_keys", true)

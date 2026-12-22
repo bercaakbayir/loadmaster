@@ -40,8 +40,6 @@ pub struct StateArgs {
 
 impl StateArgs {
     /// Open the state database, creating it if needed.
-    // The stubs do not open it; the first command that stores numbers does.
-    #[allow(dead_code)]
     pub fn open(&self) -> anyhow::Result<loadmaster_state::Db> {
         let path = loadmaster_state::locate(self.state_db.as_deref(), |k| std::env::var(k).ok())?;
         Ok(loadmaster_state::Db::open(&path)?)

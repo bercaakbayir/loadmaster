@@ -555,7 +555,7 @@ fn gpu_selection_splits_by_default_and_pins_one() {
 
 #[test]
 fn commands_not_built_yet_exit_3_and_say_so() {
-    for name in ["bench", "pull", "gc", "outdated", "history"] {
+    for name in ["pull", "gc", "outdated", "history"] {
         let o = run(&[name]);
         let err = String::from_utf8_lossy(&o.stderr);
         assert_eq!(o.status.code(), Some(3), "{name}: {err}");
@@ -578,12 +578,10 @@ fn commands_not_built_yet_exit_3_and_say_so() {
 fn state_db_flag_parses_and_a_stub_creates_no_file() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("state.db");
-    for name in ["bench", "history"] {
-        let o = run(&[name, "--state-db", db.to_str().unwrap()]);
-        let err = String::from_utf8_lossy(&o.stderr);
-        assert_eq!(o.status.code(), Some(3), "{name}: {err}");
-        assert!(err.contains("not built yet"), "{name}: {err}");
-    }
+    let o = run(&["history", "--state-db", db.to_str().unwrap()]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(3), "{err}");
+    assert!(err.contains("not built yet"), "{err}");
     assert!(!db.exists());
 }
 

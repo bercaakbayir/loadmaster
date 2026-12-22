@@ -611,3 +611,108 @@ fn ollama_registry_specs_parse_and_say_not_built() {
         "{err}"
     );
 }
+
+/// ADR 0027: `--parallel` on `plan`, `add` and `plan --update`.
+#[test]
+fn parallel_slots_reach_the_command_and_the_lockfile() {
+    let o = run(&[
+        "plan",
+        QWEN3_8B,
+        "--ctx",
+        "8192",
+        "--parallel",
+        "3",
+        "--pretend",
+        "rtx 4090",
+        "--command",
+    ]);
+    let cmd = stdout(&o);
+    assert!(
+        cmd.contains(" -c 24576 ") && cmd.contains(" -np 3 "),
+        "{cmd}"
+    );
+    // Without the flag the command is the one-slot command, as before.
+    let o = run(&[
+        "plan",
+        QWEN3_8B,
+        "--ctx",
+        "8192",
+        "--pretend",
+        "rtx 4090",
+        "--command",
+    ]);
+    let cmd = stdout(&o);
+    assert!(
+        cmd.contains(" -c 8192 ") && cmd.contains(" -np 1 "),
+        "{cmd}"
+    );
+
+    let home = ollama_home();
+    let hw = hw_file(&home, FakeHw::rtx_4090());
+    let hw = hw.to_str().unwrap();
+    let lock = home.path().join("models.lock");
+    let lock_s = lock.to_str().unwrap();
+    let ok = |args: &[&str]| {
+        let o = run_in(args, home.path());
+        assert_eq!(
+            o.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        stdout(&o)
+    };
+    ok(&[
+        "init",
+        "qwen3:8b",
+        "--ctx",
+        "8192",
+        "--lock",
+        lock_s,
+        "--hw-file",
+        hw,
+    ]);
+    ok(&[
+        "add",
+        "qwen3:8b",
+        "--as",
+        "busy",
+        "--ctx",
+        "8192",
+        "--parallel",
+        "auto",
+        "--lock",
+        lock_s,
+        "--hw-file",
+        hw,
+    ]);
+    let text = std::fs::read_to_string(&lock).unwrap();
+    assert_eq!(text.matches("parallel = ").count(), 1, "{text}");
+    assert!(text.contains("ctx = 8192\nparallel = 8\n"), "{text}");
+
+    // `plan --update` keeps the slots of an entry, and `--parallel` changes them.
+    let out = ok(&[
+        "plan",
+        "busy",
+        "--update",
+        "--lock",
+        lock_s,
+        "--hw-file",
+        hw,
+    ]);
+    assert!(out.contains("up to date"), "{out}");
+    let out = ok(&[
+        "plan",
+        "busy",
+        "--update",
+        "--parallel",
+        "2",
+        "--lock",
+        lock_s,
+        "--hw-file",
+        hw,
+    ]);
+    assert!(out.contains("parallel"), "{out}");
+    let text = std::fs::read_to_string(&lock).unwrap();
+    assert!(text.contains("ctx = 8192\nparallel = 2\n"), "{text}");
+}

@@ -97,7 +97,13 @@ pub struct Model {
     pub runtime: String,
     /// Resolved on `PATH`, or absolute.
     pub runtime_bin: String,
+    /// The context of one request. With `parallel`, each slot has this much.
     pub ctx: u32,
+    /// Parallel slots (llama.cpp, ADR 0027): the supervisor starts the runtime with
+    /// `-c ctx x parallel -np parallel`, and sends it that many requests at once. Without
+    /// it, `ctx` is the whole `-c` and `flags` may carry `-np`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parallel: Option<u32>,
     /// Derived and frozen. Absent for imported entries whose model file was not found;
     /// `loadmaster plan --update <name>` fills it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -256,7 +262,21 @@ impl Lockfile {
             if let Some(e) = m.env.iter().find(|e| !e.contains('=')) {
                 out.push(format!("{id}: env entry `{e}` is not KEY=VALUE"));
             }
+            if m.parallel == Some(0) {
+                out.push(format!("{id}: parallel must be at least 1"));
+            }
+            if m.parallel.is_some() && m.runtime != "llama.cpp" {
+                out.push(format!(
+                    "{id}: parallel is for llama.cpp; {} batches requests on its own",
+                    m.runtime
+                ));
+            }
             for f in &m.flags {
+                if m.parallel.is_some() && ["-np", "--parallel"].contains(&f.as_str()) {
+                    out.push(format!(
+                        "{id}: flags must not contain `{f}` beside `parallel`; the supervisor sets it"
+                    ));
+                }
                 if ["--port", "--host", "-m", "--model"].contains(&f.as_str()) {
                     out.push(format!(
                         "{id}: flags must not contain `{f}`; the supervisor sets it"
@@ -359,6 +379,27 @@ pub fn source_string(source: &Source, path: &Path) -> String {
 }
 
 impl Model {
+    /// How many requests the runtime serves at once, when the entry says so: `parallel`,
+    /// else the llama-server slot flag (`-np N`) among `flags`. `None`: no limit known
+    /// (vLLM and exl3 batch on their own).
+    pub fn slots(&self) -> Option<u32> {
+        if self.runtime != "llama.cpp" {
+            return None;
+        }
+        self.parallel.or_else(|| {
+            let at = self
+                .flags
+                .iter()
+                .rposition(|f| f == "-np" || f == "--parallel")?;
+            self.flags.get(at + 1)?.parse().ok().filter(|&n| n > 0)
+        })
+    }
+
+    /// The context the runtime is started with: `ctx` for each slot of `parallel`.
+    pub fn launch_ctx(&self) -> u64 {
+        u64::from(self.ctx) * u64::from(self.parallel.unwrap_or(1))
+    }
+
     /// A lockfile entry from a plan. Flags are the plan's argv without the binary, model,
     /// projector, context, host and port.
     pub fn from_plan(name: &str, source: String, sha256: Option<String>, plan: &Plan) -> Model {
@@ -370,6 +411,7 @@ impl Model {
             runtime: plan.runtime.name().to_owned(),
             runtime_bin,
             ctx: plan.ctx,
+            parallel: plan.slots.as_ref().map(|s| s.n),
             footprint_gb: Some(gb(plan.footprint.gpu_bytes)),
             flags,
             mmproj: plan.model.mmproj.clone(),
@@ -404,7 +446,8 @@ fn launch_flags(plan: &Plan) -> (String, Vec<String>) {
             "--port",
             "--host",
         ];
-        if takes_value.contains(&a) {
+        // With slots, the count is the entry's `parallel`, not a flag.
+        if takes_value.contains(&a) || (plan.slots.is_some() && a == "-np") {
             i += 2;
             continue;
         }

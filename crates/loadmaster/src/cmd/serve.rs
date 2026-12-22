@@ -52,25 +52,14 @@ fn launch_argv(m: &Model, path: &Path, mmproj: Option<PathBuf>) -> Vec<String> {
             if let Some(mm) = mmproj {
                 a.extend(["--mmproj".into(), mm.display().to_string()]);
             }
-            a.extend(["-c".into(), m.ctx.to_string()]);
+            a.extend(["-c".into(), m.launch_ctx().to_string()]);
             a.extend(m.flags.iter().cloned());
+            if let Some(n) = m.parallel {
+                a.extend(["-np".into(), n.to_string()]);
+            }
         }
     }
     a
-}
-
-/// How many requests the model's backend serves at once, when its flags say so: the
-/// llama-server slot count (`-np N`). The proxy sends it no more than that, and the rest
-/// wait in the queue (ADR 0026). Other runtimes batch on their own: no limit.
-fn parallel_slots(m: &Model) -> Option<u32> {
-    if matches!(m.runtime.as_str(), "vllm" | "exl3") {
-        return None;
-    }
-    let at = m
-        .flags
-        .iter()
-        .rposition(|f| f == "-np" || f == "--parallel")?;
-    m.flags.get(at + 1)?.parse().ok().filter(|&n| n > 0)
 }
 
 pub fn up(args: UpArgs) -> anyhow::Result<ExitCode> {
@@ -190,7 +179,8 @@ pub fn up(args: UpArgs) -> anyhow::Result<ExitCode> {
         slots: lock
             .models
             .iter()
-            .filter_map(|m| Some((m.name.clone(), parallel_slots(m)?)))
+            // The proxy sends a backend no more requests than it has slots (ADR 0026).
+            .filter_map(|m| Some((m.name.clone(), m.slots()?)))
             .collect(),
     };
     let preload: Vec<String> = lock
@@ -276,4 +266,53 @@ pub fn swap(lock_path: &Path, name: &str) -> anyhow::Result<ExitCode> {
     ))?;
     println!("{} is ready", v["ready"].as_str().unwrap_or(name));
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(toml: &str) -> Model {
+        let text = format!(
+            "version = 1\n[host]\ngpu = \"g\"\nvram_gb = 24.0\nheadroom_gb = 1.0\n[[model]]\nname = \"m\"\nsource = \"m.gguf\"\nruntime = \"llama.cpp\"\nruntime_bin = \"llama-server\"\nctx = 8192\n{toml}\n"
+        );
+        let lock: Lockfile = toml::from_str(&text).unwrap();
+        lock.models[0].clone()
+    }
+
+    /// ADR 0027: an entry with `parallel` starts llama-server with the context of every
+    /// slot and the slot count; an entry without it starts as before.
+    #[test]
+    fn a_backend_starts_with_the_slots_its_entry_records() {
+        let m = entry("parallel = 4\nflags = [\"-ngl\", \"37\"]");
+        assert_eq!(
+            launch_argv(&m, Path::new("m.gguf"), None),
+            [
+                "llama-server",
+                "-m",
+                "m.gguf",
+                "-c",
+                "32768",
+                "-ngl",
+                "37",
+                "-np",
+                "4"
+            ]
+        );
+        let m = entry("flags = [\"-ngl\", \"37\", \"-np\", \"1\"]");
+        assert_eq!(
+            launch_argv(&m, Path::new("m.gguf"), None),
+            [
+                "llama-server",
+                "-m",
+                "m.gguf",
+                "-c",
+                "8192",
+                "-ngl",
+                "37",
+                "-np",
+                "1"
+            ]
+        );
+    }
 }

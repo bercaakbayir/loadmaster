@@ -41,6 +41,9 @@ fn model(o: &mut String, m: &Model) {
     kv_str(o, "runtime", &m.runtime);
     kv_str(o, "runtime_bin", &m.runtime_bin);
     kv_raw(o, "ctx", &m.ctx.to_string());
+    if let Some(n) = m.parallel {
+        kv_raw(o, "parallel", &n.to_string());
+    }
     if let Some(f) = m.footprint_gb {
         kv_raw(o, "footprint_gb", &float(f));
     }

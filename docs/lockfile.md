@@ -27,9 +27,10 @@ source = "hf://unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF/Qwen3-Coder-30B-A3B-Ins
 sha256 = "..."                           # optional; from the store when it names files by hash
 runtime = "llama.cpp"                    # llama.cpp | vllm | exl3
 runtime_bin = "llama-server"             # on PATH, or absolute
-ctx = 65536                              # frozen
+ctx = 65536                              # frozen; with `parallel`, the context of each slot
+parallel = 2                             # optional, llama.cpp: slots; `up` starts with -c ctx x parallel -np parallel
 footprint_gb = 21.4                      # frozen; GPU GiB including headroom
-flags = ["-ngl", "49", "--n-cpu-moe", "12", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "-np", "1", "--jinja"]
+flags = ["-ngl", "49", "--n-cpu-moe", "12", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "--jinja"]  # without `parallel`: also "-np", "1"
 mmproj = "..."                           # optional vision projector (llama.cpp --mmproj)
 env = ["CUDA_VISIBLE_DEVICES=0"]         # optional KEY=VALUE for the runtime process
 keep_warm = true                         # preloaded, never idle-unloaded, evicted last

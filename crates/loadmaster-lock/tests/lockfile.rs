@@ -17,6 +17,7 @@ fn sample() -> Lockfile {
         runtime: "llama.cpp".into(),
         runtime_bin: "llama-server".into(),
         ctx: 65536,
+        parallel: None,
         footprint_gb: Some(21.4),
         flags: ["-ngl", "49", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "-np", "1", "--jinja"].map(String::from).to_vec(),
         mmproj: None,
@@ -335,4 +336,59 @@ fn entry_from_plan_strips_machine_specific_args() {
     }
     assert!(m.flags.contains(&"--jinja".to_owned()));
     assert!(m.footprint_gb.unwrap() > 1.0);
+}
+
+#[test]
+fn a_plan_with_slots_records_them_beside_the_context_of_one_slot() {
+    use loadmaster_hw::FakeHw;
+    use loadmaster_plan::{Parallel, PlanRequest, plan};
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/gguf/qwen3-8b/Qwen3-8B-Q4_K_M.gguf");
+    let info = loadmaster_model::ModelInfo::open(&root).unwrap();
+    let hw = FakeHw::rtx_4090();
+    let at = |parallel| {
+        let req = PlanRequest {
+            ctx: Some(8192),
+            parallel,
+            ..Default::default()
+        };
+        let p = plan(&info, &hw.0, &hw.0.gpus[0], &req).unwrap();
+        Model::from_plan("qwen", "qwen.gguf".into(), None, &p)
+    };
+
+    // Without slots the entry is what it always was: `-np 1` among the flags, no key.
+    let plain = at(Parallel::Unset);
+    assert_eq!(plain.parallel, None);
+    assert!(plain.flags.windows(2).any(|w| w == ["-np", "1"]));
+    assert_eq!((plain.slots(), plain.launch_ctx()), (Some(1), 8192));
+
+    let m = at(Parallel::Slots(4));
+    assert_eq!((m.ctx, m.parallel), (8192, Some(4)));
+    assert!(!m.flags.iter().any(|f| f == "-np"), "{:?}", m.flags);
+    assert_eq!((m.slots(), m.launch_ctx()), (Some(4), 32768));
+    assert!(m.footprint_gb.unwrap() > plain.footprint_gb.unwrap());
+
+    let mut l = sample();
+    l.models.push(m);
+    let text = l.to_toml();
+    assert!(
+        text.contains("ctx = 8192\nparallel = 4\nfootprint_gb"),
+        "{text}"
+    );
+    let back = parse(&text).unwrap();
+    assert_eq!(back.models[1].parallel, Some(4));
+    assert_eq!(back.to_toml(), text);
+
+    // The count has one home.
+    l.models[1].flags.extend(["-np".into(), "2".into()]);
+    l.models[1].parallel = Some(0);
+    let problems = l.problems().join("; ");
+    assert!(
+        problems.contains("parallel must be at least 1"),
+        "{problems}"
+    );
+    assert!(
+        problems.contains("flags must not contain `-np` beside `parallel`"),
+        "{problems}"
+    );
 }

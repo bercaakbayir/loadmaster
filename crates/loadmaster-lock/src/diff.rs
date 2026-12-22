@@ -42,6 +42,7 @@ fn fields(m: &Model) -> Vec<(&'static str, String)> {
         ("runtime", m.runtime.clone()),
         ("runtime_bin", m.runtime_bin.clone()),
         ("ctx", m.ctx.to_string()),
+        ("parallel", format!("{:?}", m.parallel)),
         ("footprint_gb", format!("{:?}", m.footprint_gb)),
         ("flags", m.flags.join(" ")),
         ("mmproj", format!("{:?}", m.mmproj)),

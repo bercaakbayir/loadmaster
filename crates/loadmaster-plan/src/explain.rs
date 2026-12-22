@@ -256,6 +256,13 @@ pub fn summary(p: &Plan, style: Style) -> String {
     if !is_encoder(p) {
         fact(&mut out, "KV cache", kv_label(p));
     }
+    if let Some(s) = &p.slots {
+        fact(
+            &mut out,
+            "slots",
+            &format!("{} x {} tokens, {} each", s.n, p.ctx, gib(s.per_slot_bytes)),
+        );
+    }
     if let Some(v) = projector_line(p) {
         fact(&mut out, "projector", &v);
     }
@@ -551,6 +558,27 @@ pub fn explain(p: &Plan, style: Style) -> String {
         .unwrap();
     } else {
         writeln!(out, "  KV cache {}: {}", kv_label(p), p.kv_reason).unwrap();
+    }
+    if let Some(s) = &p.slots {
+        writeln!(out, "  slots {}: {}", s.n, s.reason).unwrap();
+        writeln!(
+            out,
+            "    each slot holds ctx {}: {} of KV cache and state; {} slot{}: {}",
+            p.ctx,
+            gib(s.per_slot_bytes),
+            s.n,
+            if s.n == 1 { "" } else { "s" },
+            gib(s.all_slots_bytes)
+        )
+        .unwrap();
+        writeln!(
+            out,
+            "    {} more than one slot, compute buffers included; llama-server shares -c {} over -np {}",
+            gib(s.extra_bytes),
+            s.total_ctx,
+            s.n
+        )
+        .unwrap();
     }
     if p.runtime == crate::Runtime::LlamaCpp {
         writeln!(

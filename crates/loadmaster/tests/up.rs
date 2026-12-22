@@ -97,6 +97,16 @@ impl Env {
             .unwrap()
     }
 
+    /// For a command that takes no `--lock`.
+    fn cli_without_lock(&self, args: &[&str]) -> std::process::Output {
+        Command::new(BIN)
+            .args(args)
+            .env("LOADMASTER_HOME", self.dir.path())
+            .env_remove("LOADMASTER_STATE_DB")
+            .output()
+            .unwrap()
+    }
+
     fn up(&self) -> Guard {
         Guard(
             Command::new(BIN)
@@ -108,6 +118,7 @@ impl Env {
                     self.hw.to_str().unwrap(),
                 ])
                 .env("LOADMASTER_HOME", self.dir.path())
+                .env_remove("LOADMASTER_STATE_DB")
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
@@ -312,7 +323,7 @@ fn supervisor_end_to_end() {
         .unwrap()
         .json()
         .unwrap();
-    // Each model's status entry has a section per metric source, empty until built.
+    // Each model's status entry has a section per metric source.
     let v_status: serde_json::Value = http
         .get(format!("{}/loadmaster/status", env.base))
         .send()
@@ -321,7 +332,7 @@ fn supervisor_end_to_end() {
         .unwrap();
     for m in v_status.as_array().unwrap() {
         for section in ["traffic", "resources", "queue"] {
-            assert_eq!(m[section], serde_json::json!({}), "{m}");
+            assert!(m[section].is_object(), "{m}");
         }
     }
     let ids: Vec<&str> = v["data"]
@@ -382,5 +393,427 @@ fn supervisor_end_to_end() {
             "up did not exit after down"
         );
         std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// One model behind `loadmaster up` whose fake runtime takes real time: 2000 prompt
+/// tokens/s and 50 generated tokens/s, one token per streamed chunk.
+fn paced_env() -> Env {
+    let dir = tempfile::tempdir().unwrap();
+    let paced = script(
+        dir.path(),
+        "paced.sh",
+        &format!("exec {BIN} __fake-runtime --pace --speed 2000,50 \"$@\""),
+    );
+    let model = workspace().join("fixtures/gguf/qwen3-8b/Qwen3-8B-Q4_K_M.gguf");
+    let port = free_port();
+    let hw = dir.path().join("hw.json");
+    std::fs::write(&hw, serde_json::to_string(&FakeHw::rtx_4090().0).unwrap()).unwrap();
+    let mut text = format!(
+        "version = 1\n\n[host]\ngpu = \"NVIDIA GeForce RTX 4090\"\nvram_gb = 24.0\nheadroom_gb = 1.0\n\n[proxy]\nlisten = \"127.0.0.1:{port}\"\nidle_unload_s = 0\nload_timeout_s = 20\n\n"
+    );
+    for name in ["alpha", "beta"] {
+        text += &format!(
+            "[[model]]\nname = \"{name}\"\nsource = \"{}\"\nruntime = \"llama.cpp\"\nruntime_bin = \"{}\"\nctx = 4096\nfootprint_gb = 5.0\nflags = [\"--name\", \"{name}\"]\n\n",
+            model.display(),
+            paced.display()
+        );
+    }
+    let lock = dir.path().join("models.lock");
+    std::fs::write(&lock, text).unwrap();
+    Env {
+        dir,
+        lock,
+        hw,
+        base: format!("http://127.0.0.1:{port}"),
+    }
+}
+
+fn traffic(env: &Env, model: &str) -> serde_json::Value {
+    let v: serde_json::Value = client()
+        .get(format!("{}/loadmaster/status", env.base))
+        .send()
+        .unwrap()
+        .json()
+        .unwrap();
+    v.as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["name"] == model)
+        .unwrap_or_else(|| panic!("no {model} in {v}"))["traffic"]
+        .clone()
+}
+
+#[test]
+fn status_shows_live_tok_s_while_a_response_streams() {
+    let env = paced_env();
+    let _up = env.up();
+    wait_for(&format!("{}/health", env.base));
+    let http = client();
+    let body = |model: &str, stream: bool, max_tokens: u32| {
+        serde_json::json!({ "model": model, "stream": stream, "max_tokens": max_tokens,
+            "messages": [{ "role": "user", "content": "one two three four" }] })
+    };
+    let url = format!("{}/v1/chat/completions", env.base);
+
+    // Nothing ran yet: no traffic, and `status` has no traffic section.
+    let t = traffic(&env, "alpha");
+    assert_eq!(
+        (&t["live"], &t["requests"]),
+        (&false.into(), &0.into()),
+        "{t}"
+    );
+    let out = env.cli(&["status"]);
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("TRAFFIC"));
+
+    // Two streams to alpha at once, 4 s each at 50 tok/s. Read them in the background and
+    // keep the bytes, to compare with what the backend sent.
+    let streams: Vec<_> = (0..2)
+        .map(|_| {
+            let (http, url, body) = (http.clone(), url.clone(), body("alpha", true, 200));
+            std::thread::spawn(move || http.post(url).json(&body).send().unwrap().bytes().unwrap())
+        })
+        .collect();
+
+    // While they stream: live, two requests, and about 2 x 50 tok/s.
+    let start = Instant::now();
+    let live = loop {
+        let t = traffic(&env, "alpha");
+        if t["live"] == true && t["requests"] == 2 && t["tok_s"].as_f64().unwrap_or(0.0) > 60.0 {
+            break t;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(15),
+            "alpha never showed two live streams: {t}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let tok_s = live["tok_s"].as_f64().unwrap();
+    assert!((60.0..=140.0).contains(&tok_s), "{live}");
+    // The other model is idle and says so.
+    let t = traffic(&env, "beta");
+    assert_eq!(
+        (&t["live"], &t["tok_s"]),
+        (&false.into(), &serde_json::Value::Null),
+        "{t}"
+    );
+
+    // `status` prints the live number per model and the total; `--json` has the same.
+    let text = String::from_utf8_lossy(&env.cli(&["status"]).stdout).into_owned();
+    let row = |name: &str| {
+        text.lines()
+            .skip_while(|l| !l.starts_with("TRAFFIC"))
+            .find(|l| l.starts_with(name))
+            .unwrap_or_else(|| panic!("no {name} traffic row in:\n{text}"))
+            .to_owned()
+    };
+    assert!(row("alpha").contains(" live"), "{text}");
+    assert!(row("total").contains(" live"), "{text}");
+    assert_eq!(row("alpha").split_whitespace().nth(1), Some("2"), "{text}");
+    let json: serde_json::Value =
+        serde_json::from_slice(&env.cli(&["status", "--json"]).stdout).unwrap();
+    assert_eq!(json[0]["traffic"]["requests"], 2, "{json}");
+    // `/metrics` has the live gauge too.
+    let metrics = http
+        .get(format!("{}/metrics", env.base))
+        .send()
+        .unwrap()
+        .text()
+        .unwrap();
+    let gauge = |name: &str, model: &str| -> f64 {
+        let prefix = format!("{name}{{model=\"{model}\"}} ");
+        metrics
+            .lines()
+            .find_map(|l| l.strip_prefix(&prefix))
+            .unwrap_or_else(|| panic!("no {prefix} in:\n{metrics}"))
+            .parse()
+            .unwrap()
+    };
+    assert_eq!(gauge("loadmaster_model_requests_in_flight", "alpha"), 2.0);
+    assert!(gauge("loadmaster_model_generation_tokens_per_second", "alpha") > 30.0);
+
+    // The proxy forwarded the stream as it was: 200 one-token chunks and the end marker.
+    for s in streams {
+        let bytes = s.join().unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert_eq!(text.matches("\"content\":\"tok \"").count(), 200);
+        assert!(text.ends_with("data: [DONE]\n\n"));
+    }
+
+    // Afterwards: not live, and the last and average speed are the backend's own 50 tok/s.
+    let start = Instant::now();
+    let idle = loop {
+        let t = traffic(&env, "alpha");
+        if t["requests"] == 0 {
+            break t;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "{t}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(idle["live"], false, "{idle}");
+    assert_eq!(idle["tok_s"], serde_json::Value::Null, "{idle}");
+    assert_eq!(idle["last_tok_s"], 50.0, "{idle}");
+    assert_eq!(idle["avg_tok_s"], 50.0, "{idle}");
+    assert_eq!(idle["requests_total"], 2, "{idle}");
+    assert_eq!(idle["gen_tokens_total"], 400, "{idle}");
+    assert_eq!(idle["prompt_tokens_total"], 8, "{idle}");
+    // The first token came after the prompt (4 tokens at 2000/s) and one token (20 ms).
+    let ttft = idle["last_ttft_ms"].as_f64().unwrap();
+    assert!((15.0..2000.0).contains(&ttft), "{idle}");
+    let text = String::from_utf8_lossy(&env.cli(&["status"]).stdout).into_owned();
+    assert!(
+        text.lines()
+            .any(|l| l.starts_with("alpha") && l.contains("50.0 last")),
+        "{text}"
+    );
+
+    // A response that is not streamed is measured too: tokens and speed, no first token.
+    let r = http
+        .post(&url)
+        .json(&body("beta", false, 20))
+        .send()
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let t = traffic(&env, "beta");
+    assert_eq!(t["gen_tokens_total"], 20, "{t}");
+    assert_eq!(t["last_tok_s"], 50.0, "{t}");
+    assert_eq!(t["last_ttft_ms"], serde_json::Value::Null, "{t}");
+    let metrics = http
+        .get(format!("{}/metrics", env.base))
+        .send()
+        .unwrap()
+        .text()
+        .unwrap();
+    for line in [
+        "loadmaster_model_generated_tokens_total{model=\"alpha\"} 400",
+        "loadmaster_model_generated_tokens_total{model=\"beta\"} 20",
+        "loadmaster_model_time_to_first_token_seconds_count{model=\"alpha\"} 2",
+        "loadmaster_model_last_generation_tokens_per_second{model=\"alpha\"} 50.0",
+    ] {
+        assert!(
+            metrics.lines().any(|l| l == line),
+            "no `{line}` in:\n{metrics}"
+        );
+    }
+}
+
+#[test]
+fn status_shows_measured_resources_per_loaded_model() {
+    let env = paced_env();
+    let _up = env.up();
+    wait_for(&format!("{}/health", env.base));
+    let http = client();
+    let resources = |model: &str| -> serde_json::Value {
+        let v: serde_json::Value = http
+            .get(format!("{}/loadmaster/status", env.base))
+            .send()
+            .unwrap()
+            .json()
+            .unwrap();
+        v.as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["name"] == model)
+            .unwrap()["resources"]
+            .clone()
+    };
+    // Nothing is loaded: nothing is sampled, and `status` has no resources section.
+    assert_eq!(resources("alpha"), serde_json::json!({ "sampled": false }));
+    assert!(!String::from_utf8_lossy(&env.cli(&["status"]).stdout).contains("RESOURCES"));
+
+    // Load alpha. The sampler reads its process within a few seconds; the second sample
+    // has a CPU percent.
+    let r = http
+        .post(format!("{}/loadmaster/swap/alpha", env.base))
+        .send()
+        .unwrap();
+    assert!(r.status().is_success());
+    let start = Instant::now();
+    let sampled = loop {
+        let r = resources("alpha");
+        if r["sampled"] == true && r["cpu_percent"].is_number() {
+            break r;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(20),
+            "alpha was never sampled twice: {r}"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    // The fake runtime is a real process: its memory is measured, and it is not the
+    // planned 5 GiB.
+    let memory = sampled["memory_bytes"].as_u64().expect("measured memory");
+    assert!(memory > 1 << 20 && memory < 1 << 30, "{sampled}");
+    assert!(sampled["processes"].as_u64().unwrap() >= 1, "{sampled}");
+    // The GPU numbers are a number where the platform gives them, else null. Never a guess.
+    for key in ["gpu_memory_bytes", "gpu_percent"] {
+        assert!(
+            sampled[key].is_null() || sampled[key].is_number(),
+            "{sampled}"
+        );
+    }
+    let machine = &sampled["machine"];
+    assert!(
+        machine["memory_total_bytes"].as_u64().unwrap()
+            >= machine["memory_used_bytes"].as_u64().unwrap(),
+        "{sampled}"
+    );
+    // The model that is not loaded has no numbers.
+    assert_eq!(resources("beta"), serde_json::json!({ "sampled": false }));
+
+    // `status`: a row for alpha with the measured memory next to the planned footprint,
+    // a total row and the machine.
+    let text = String::from_utf8_lossy(&env.cli(&["status"]).stdout).into_owned();
+    let section: Vec<&str> = text
+        .lines()
+        .skip_while(|l| !l.starts_with("RESOURCES"))
+        .collect();
+    assert!(
+        section[0].contains("MEMORY") && section[0].contains("PLANNED"),
+        "{text}"
+    );
+    assert!(
+        section[1].starts_with("alpha") && section[1].contains("4.00 GiB"),
+        "{text}"
+    );
+    assert!(section[2].starts_with("total"), "{text}");
+    assert!(
+        section[3].starts_with("machine") && section[3].contains("other processes"),
+        "{text}"
+    );
+    assert!(!section.iter().any(|l| l.starts_with("beta")), "{text}");
+
+    // `/metrics`: the measured memory of alpha, no sample for beta, and the machine.
+    let metrics = http
+        .get(format!("{}/metrics", env.base))
+        .send()
+        .unwrap()
+        .text()
+        .unwrap();
+    assert!(
+        metrics.contains("loadmaster_model_memory_bytes{model=\"alpha\"} "),
+        "{metrics}"
+    );
+    assert!(
+        !metrics.contains("loadmaster_model_memory_bytes{model=\"beta\"}"),
+        "{metrics}"
+    );
+    assert!(
+        metrics.contains("loadmaster_host_memory_total_bytes "),
+        "{metrics}"
+    );
+
+    // After an unload the numbers go away.
+    let r = http
+        .post(format!("{}/loadmaster/unload/alpha", env.base))
+        .send()
+        .unwrap();
+    assert!(r.status().is_success());
+    let start = Instant::now();
+    while resources("alpha")["sampled"] == true {
+        assert!(start.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+#[test]
+fn history_survives_a_restart_and_holds_no_text() {
+    let env = paced_env();
+    let http = client();
+    let history = |args: &[&str]| -> serde_json::Value {
+        let o = env.cli_without_lock(&[&["history", "--json"], args].concat());
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        serde_json::from_slice(&o.stdout).unwrap()
+    };
+    // Two runs of `up`. Each serves one request with alpha and stops in the normal way.
+    for run in 1..=2 {
+        let mut up = env.up();
+        wait_for(&format!("{}/health", env.base));
+        let r = http
+            .post(format!("{}/v1/chat/completions", env.base))
+            .json(
+                &serde_json::json!({ "model": "alpha", "stream": true, "max_tokens": 20,
+                "messages": [{ "role": "user", "content": "zebracorn umbrella sentence" }] }),
+            )
+            .send()
+            .unwrap();
+        assert!(r.bytes().unwrap().ends_with(b"data: [DONE]\n\n"));
+        // Wait for a resource sample, so the last write has one.
+        let start = Instant::now();
+        loop {
+            let v: serde_json::Value = http
+                .get(format!("{}/loadmaster/status", env.base))
+                .send()
+                .unwrap()
+                .json()
+                .unwrap();
+            if v[0]["resources"]["cpu_percent"].is_number() {
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "{v}");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        assert!(env.cli(&["down"]).status.success());
+        assert!(up.0.wait().unwrap().success());
+
+        // With `up` stopped, the history has this run and the runs before it.
+        let v = history(&[]);
+        assert_eq!(v["history"], 1);
+        assert_eq!(v["models"].as_array().unwrap().len(), 1, "{v}");
+        for s in [&v["models"][0], &v["total"]] {
+            let u = &s["usage"];
+            assert_eq!(u["requests"], run, "{v}");
+            assert_eq!(u["gen_tokens"], 20 * run, "{v}");
+            assert_eq!(u["prompt_tokens"], 3 * run, "{v}");
+            assert_eq!((&u["loads"], &u["unloads"]), (&run.into(), &run.into()));
+            assert!(u["loaded_seconds"].as_f64().unwrap() > 1.0, "{v}");
+        }
+    }
+    let v = history(&["alpha", "--since", "24h", "--samples"]);
+    let alpha = &v["models"][0];
+    let f = &alpha["fingerprint"];
+    assert_eq!(f["samples"], 2, "{v}");
+    assert_eq!(f["tok_s"], 50.0, "{v}");
+    assert!(f["load_seconds"].as_f64().unwrap() > 0.0, "{v}");
+    assert!(f["cpu"]["typical_percent"].is_number(), "{v}");
+    let (peak, steady) = (
+        f["memory"]["peak_bytes"].as_u64().unwrap(),
+        f["memory"]["steady_bytes"].as_u64().unwrap(),
+    );
+    assert!(peak >= steady && steady > 1 << 20, "{v}");
+    // Planned: 5 GiB less the 1 GiB of shared headroom.
+    assert_eq!(f["planned_bytes"], 4 * GIB, "{v}");
+    assert!(f["peak_of_planned_percent"].is_number(), "{v}");
+    assert_eq!(alpha["samples"].as_array().unwrap().len(), 2, "{v}");
+    let kinds: Vec<&str> = alpha["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["load", "unload", "load", "unload"]);
+
+    // The text output, and a range with nothing in it.
+    let o = env.cli_without_lock(&["history"]);
+    let text = String::from_utf8_lossy(&o.stdout).into_owned();
+    for want in ["USAGE", "FINGERPRINT", "OF PLAN", "alpha", "total"] {
+        assert!(text.contains(want), "no `{want}` in:\n{text}");
+    }
+    assert_eq!(
+        history(&["--since", "2020-01-01", "--until", "2020-02-01"])["models"],
+        serde_json::json!([])
+    );
+    let o = env.cli_without_lock(&["history", "nope"]);
+    assert_eq!(o.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("there is some for: alpha"));
+
+    // The file holds no word of the prompt and none of the answer (`tok tok ...`).
+    for f in ["state.db", "state.db-wal"] {
+        let bytes = std::fs::read(env.dir.path().join(f)).unwrap_or_default();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(
+            !text.contains("zebracorn") && !text.contains("tok tok"),
+            "{f}"
+        );
     }
 }

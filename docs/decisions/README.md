@@ -34,10 +34,10 @@ feature, and its row gets a link then. A new decision outside this list starts a
 | ADR | Reserved for |
 |---|---|
 | [0017](0017-state-database.md) | State database (written) |
-| 0018 | Bench |
-| 0019 | Traffic metrics |
-| 0020 | Resource sampling |
-| 0021 | History |
+| [0018](0018-bench.md) | Bench (written) |
+| [0019](0019-traffic-metrics.md) | Traffic metrics (written) |
+| [0020](0020-resource-sampling.md) | Resource sampling (written) |
+| [0021](0021-history.md) | History (written) |
 | 0022 | Pull from Hugging Face |
 | 0023 | Ollama registry |
 | 0024 | gc |

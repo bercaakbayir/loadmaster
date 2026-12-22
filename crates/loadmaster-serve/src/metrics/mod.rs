@@ -4,7 +4,8 @@
 //! Both are built from metric sources, in the order of [`Metrics::sources`]. Each source
 //! has its own file and keeps its own numbers. A feature that measures something fills in
 //! its source file and edits nothing else: [`lifecycle`] holds the load and eviction
-//! counters, and [`traffic`], [`resources`] and [`queue`] are empty until they are built.
+//! counters, [`traffic`] the live speed, and [`resources`] and [`queue`] are empty until they
+//! are built.
 
 pub mod lifecycle;
 pub mod queue;
@@ -109,21 +110,29 @@ mod tests {
     }
 
     /// `lifecycle.expected.txt` is what `/metrics` printed for these events before the
-    /// split into sources (loadmaster 0.3.0). The empty sources add nothing to it.
+    /// split into sources (loadmaster 0.3.0). The other sources add their families after
+    /// it and change nothing in it.
     #[test]
-    fn metrics_text_is_byte_identical_to_0_3_0() {
-        assert_eq!(
-            after_some_events().render(),
-            include_str!("lifecycle.expected.txt")
-        );
+    fn metrics_text_starts_with_the_0_3_0_text_byte_for_byte() {
+        let text = after_some_events().render();
+        let expected = include_str!("lifecycle.expected.txt");
+        assert!(text.starts_with(expected), "{text}");
+        // Every family after it is announced, and no family is there twice.
+        let mut families: Vec<&str> = text
+            .lines()
+            .filter_map(|l| l.strip_prefix("# TYPE "))
+            .map(|l| l.split(' ').next().unwrap())
+            .collect();
+        let n = families.len();
+        families.sort_unstable();
+        families.dedup();
+        assert_eq!(families.len(), n);
     }
 
     #[test]
-    fn each_model_has_empty_traffic_resources_and_queue_sections() {
+    fn each_model_has_traffic_resources_and_queue_sections() {
         let sections = after_some_events().status("alpha");
-        assert_eq!(
-            Value::Object(sections),
-            serde_json::json!({ "traffic": {}, "resources": {}, "queue": {} })
-        );
+        let keys: Vec<&str> = sections.keys().map(String::as_str).collect();
+        assert_eq!(keys, ["queue", "resources", "traffic"]);
     }
 }

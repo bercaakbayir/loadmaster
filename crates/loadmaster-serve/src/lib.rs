@@ -5,6 +5,8 @@ pub mod evict;
 pub mod metrics;
 pub mod process;
 pub mod proxy;
+pub mod recorder;
+pub mod sampler;
 pub mod supervisor;
 
 use std::sync::Arc;
@@ -21,6 +23,17 @@ pub async fn serve(
     routes: Routes,
     preload: Vec<String>,
 ) -> std::io::Result<()> {
+    serve_recording(listener, sup, routes, preload, None).await
+}
+
+/// [`serve`], and with a state database, record the history of the models in it.
+pub async fn serve_recording(
+    listener: tokio::net::TcpListener,
+    sup: Arc<Supervisor>,
+    routes: Routes,
+    preload: Vec<String>,
+    history: Option<loadmaster_state::Db>,
+) -> std::io::Result<()> {
     let shutdown = Arc::new(Notify::new());
     let app = proxy::router(Arc::clone(&sup), routes, Arc::clone(&shutdown));
 
@@ -33,6 +46,24 @@ pub async fn serve(
             }
         })
     };
+    let sampler = tokio::spawn(sampler::run(
+        Arc::clone(&sup),
+        Arc::new(loadmaster_hw::sample::SystemSampler::new()),
+    ));
+    let recorder = history.map(|db| {
+        Arc::new(tokio::sync::Mutex::new(recorder::Recorder::start(
+            Arc::clone(&sup),
+            db,
+        )))
+    });
+    let recording = recorder.clone().map(|recorder| {
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(recorder::RECORD_EVERY).await;
+                recorder.lock().await.tick();
+            }
+        })
+    });
     for name in preload {
         let sup = Arc::clone(&sup);
         tokio::spawn(async move {
@@ -56,7 +87,21 @@ pub async fn serve(
         .with_graceful_shutdown(signal)
         .await;
     reaper.abort();
+    sampler.abort();
+    if let Some(recording) = recording {
+        recording.abort();
+    }
+    // Once while the models are still loaded, for their last numbers.
+    if let Some(recorder) = &recorder {
+        recorder.lock().await.tick();
+    }
     sup.shutdown().await;
+    // And once after, for the unloads. Then wait for the database.
+    if let Some(recorder) = recorder {
+        let mut recorder = recorder.lock().await;
+        recorder.tick();
+        recorder.finish().await;
+    }
     result
 }
 

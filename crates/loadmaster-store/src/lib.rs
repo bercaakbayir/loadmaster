@@ -10,6 +10,7 @@ mod lmstudio;
 mod loose;
 mod ollama;
 pub mod remote;
+pub mod remote_ollama;
 
 use std::path::{Path, PathBuf};
 

@@ -1,12 +1,19 @@
+pub mod bench;
 pub mod fake;
+pub mod gc;
 pub mod gpu;
+pub mod history;
 pub mod import;
 pub mod lock;
+pub mod outdated;
 pub mod plan;
+pub mod plan_set;
 pub mod probe;
+pub mod pull;
 pub mod report;
 pub mod scan;
 pub mod serve;
+pub mod status;
 pub mod suggest;
 pub mod verify;
 
@@ -14,6 +21,12 @@ use std::path::Path;
 
 use anyhow::Context;
 use loadmaster_hw::{HwProvider, HwSnapshot, SystemHw};
+
+/// The error of a command that is registered but has no code yet. `main` prints it and
+/// exits with 3.
+pub fn not_built(what: &str) -> anyhow::Error {
+    anyhow::anyhow!("`loadmaster {what}` is not built yet; it is planned for loadmaster 0.4.0")
+}
 
 /// The hardware snapshot: `--pretend`, replayed from `--hw-file`, or detected.
 pub fn snapshot(hw: &crate::HwArgs) -> anyhow::Result<HwSnapshot> {
@@ -72,12 +85,20 @@ pub enum Target {
 /// A model on disk or in a local store, else, for `hf://` specs only, from the Hugging Face
 /// Hub (headers only; `offline` uses the header cache alone). A repo with no file named is
 /// a GGUF repo to compare when planning for llama.cpp (`gguf`), else a safetensors model.
+/// An `ollama://name:tag` spec goes to the Ollama registry.
 pub fn open_target(arg: &str, offline: bool, gguf: bool) -> anyhow::Result<Target> {
     use loadmaster_store::remote::Spec;
     let local = open_model(arg);
     let spec = match (local, Spec::parse(arg)) {
         (Ok(m), _) => return Ok(Target::Model(Box::new(m))),
-        (Err(e), None) => return Err(e),
+        (Err(e), None) => match loadmaster_store::remote_ollama::Spec::parse(arg) {
+            Some(spec) => {
+                return Ok(Target::Model(Box::new(
+                    loadmaster_store::remote_ollama::open(&spec)?,
+                )));
+            }
+            None => return Err(e),
+        },
         (Err(_), Some(spec)) => spec,
     };
     let hub = hub(offline);

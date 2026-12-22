@@ -552,3 +552,49 @@ fn gpu_selection_splits_by_default_and_pins_one() {
     ]);
     assert!(stdout(&both).contains("--device CUDA0,CUDA1"));
 }
+
+#[test]
+fn commands_not_built_yet_exit_3_and_say_so() {
+    for name in ["bench", "pull", "gc", "outdated", "history"] {
+        let o = run(&[name]);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(3), "{name}: {err}");
+        assert!(
+            err.contains(&format!("`loadmaster {name}` is not built yet")),
+            "{name}: {err}"
+        );
+        assert!(o.stdout.is_empty(), "{name}");
+        // Each has a one-line help text in the command list.
+        let help = stdout(&run(&["--help"]));
+        let line = help
+            .lines()
+            .find(|l| l.trim_start().starts_with(&format!("{name} ")))
+            .unwrap_or_else(|| panic!("{name} not in:\n{help}"));
+        assert!(line.trim().len() > name.len() + 10, "{line}");
+    }
+}
+
+#[test]
+fn plan_with_two_models_goes_to_the_set_planner() {
+    let o = run(&["plan", QWEN3_8B, QWEN3_30B]);
+    assert_eq!(o.status.code(), Some(3));
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        err.contains("plan with two or more models") && err.contains("not built yet"),
+        "{err}"
+    );
+    // One model: the help does not offer a second one yet.
+    let help = stdout(&run(&["plan", "--help"]));
+    assert!(help.contains("plan [OPTIONS] <MODEL>\n"), "{help}");
+}
+
+#[test]
+fn ollama_registry_specs_parse_and_say_not_built() {
+    let o = run(&["plan", "ollama://llama3.2:1b"]);
+    assert_eq!(o.status.code(), Some(3));
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        err.contains("ollama://llama3.2:1b") && err.contains("not built yet"),
+        "{err}"
+    );
+}

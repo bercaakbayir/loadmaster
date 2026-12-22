@@ -17,6 +17,7 @@ pub mod pull;
 pub mod quants;
 pub mod remote;
 pub mod remote_ollama;
+pub mod upstream;
 
 use std::path::{Path, PathBuf};
 

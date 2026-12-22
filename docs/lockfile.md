@@ -69,3 +69,61 @@ Each model may use `footprint_gb - headroom_gb`; the sum of resident models stay
 GPU's usable memory minus one `headroom_gb` (on Apple Silicon, also within free RAM). When a
 request needs a model that does not fit, the least recently used idle model is unloaded
 first, `keep_warm` models last, and models serving a request never.
+
+## Outdated
+
+Community GGUF repos often upload a quant again, for example to fix its chat template. The
+file name stays the same, so nothing on your machine shows the change. `loadmaster outdated`
+compares each model in `models.lock` with its source:
+
+```console
+$ lm outdated
+MODEL        STATUS            SOURCE
+qwen3-coder  unchanged         hf://unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF/Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf
+gemma        template changed  hf://unsloth/gemma-3-12b-it-GGUF/gemma-3-12b-it-Q4_K_M.gguf
+    file: sha256 2b969ef8b53d… is now 0a71d9545c24… (commit c0ffee00)
+    chat template:
+      - {{ m.content }}<|im_end|>
+      + {{ m.content | trim }}<|im_end|>
+mine         not checkable     /models/mine.gguf
+    no remote source: a file path has no upstream to compare with
+
+1 of 3 model(s) changed upstream. To take a new file: `loadmaster pull <source>`, then `loadmaster plan --update <name>`
+```
+
+(The layout is real; the names and hashes are an example.)
+
+| Status | Meaning |
+|---|---|
+| `unchanged` | The file upstream has the sha256 that is locked |
+| `file changed` | The bytes changed. The chat template is the same, or could not be compared (the reason is printed) |
+| `template changed` | The bytes changed and the chat template with them. A short diff follows |
+| `gone upstream` | The file, the tag or the repo is no longer there |
+| `not checkable` | Nothing to compare: a file path, or no hash on one side |
+| `check failed` | The check did not run (network, a gated repo with no token) |
+
+How it compares:
+
+- **The locked hash** is the entry's `sha256`. When the entry has none, it is the hash of
+  the file on disk, taken from the name of its blob in the Hugging Face cache or the Ollama
+  store.
+- **The upstream hash** comes from the Hub's file list at the commit the branch points to
+  now, or from the Ollama registry's manifest. No model file is downloaded.
+- **The chat template** is read only when the file changed: from the header of the new
+  file (a range request of a few MB), and compared with the header of the file on disk.
+- A split GGUF is compared part by part. A safetensors repo (`hf://org/repo`) is compared
+  shard by shard.
+- For `ollama://` models the file and the GGUF's chat template are compared, not Ollama's
+  own template layer.
+
+`loadmaster outdated qwen3-coder gemma` checks only those models. `--lock` names another
+lockfile. `--json` prints the report: per model `name`, `source`, `status`, `reason`,
+`locked_sha256`, `upstream_sha256`, `revision` and `template_diff`.
+
+**Exit codes, for CI:** `0` nothing changed, `1` something changed, `3` a model could not be
+checked or the lockfile could not be read.
+
+`outdated` changes nothing. To take a new file, run `loadmaster pull <source>`
+([pull.md](pull.md)), then `loadmaster plan --update <name>`, then `loadmaster up --verify`
+to probe the new template. The decisions are in
+[ADR 0025](decisions/0025-outdated.md).

@@ -1,7 +1,7 @@
 # 0023 — Models from the Ollama registry, without the Ollama daemon
 
-Status: accepted · 2026-12-22 · protocol as written below from Ollama's client and its
-on-disk store; not checked against the live registry by a test (tests use a fake registry)
+Status: accepted · 2026-12-22 · protocol checked by hand against the live registry on that
+date (tests use a fake registry)
 
 ## Context
 
@@ -84,8 +84,30 @@ has one. The parameter layer's `num_ctx`, `stop` and sampling values are printed
 the launch command does not carry them. Notes go to stderr, so `--json` and `--command`
 stay clean.
 
+**`pull ollama://name:tag`** asks for the manifest fresh and downloads every layer and the
+config into Ollama's store with the engine of ADR 0022 (resume, retries, sha256 per blob):
+`blobs/sha256-<hex>`, then `manifests/registry.ollama.ai/<repository>/<tag>` with the bytes
+the registry sent. The manifest is written last, by rename, so neither tool sees half a
+model. A model of the second kind above is reported before the download, and `pull` asks;
+`--yes` goes on. Checked by hand on 2026-12-22 with Ollama 0.21.0 and `smollm:135m`, in a
+temporary store: `ollama list` shows the model.
+
+**The tag list** (`pull ollama://name`, `--list`). The registry has none: OCI's
+`/v2/<repository>/tags/list` answers 404 (checked 2026-12-22). The tags are read from the
+links on the website's tags page, `https://ollama.com/<repository>/tags`
+(`href="/library/llama3.2:1b"`). This is the weakest part of the design. When the page has no
+such links, the command fails and points at the page; a pull of a named tag does not use it.
+
+One manifest is read per tag, eight at a time. Tags on the same model digest are one row.
+Tags that differ only in the quant (`3b-instruct-q4_K_M`, `3b-instruct-q8_0`) are one family:
+one header is read, and the others are scaled to their size, as in the Hub quant table. Tags
+named `text` or `base`, and models that only Ollama loads, are never recommended.
+
+**A name with no tag** means "list the tags" for `pull` and `latest` for `plan`. `pull` asks
+because `hf://org/repo` does too.
+
 **Endpoint override.** `LOADMASTER_OLLAMA_REGISTRY` points the client at a mirror. The
-tests use it for the fake registry.
+tests use it for the fake registry. The tags page is then looked for on the same host.
 
 **Dependencies.** None added.
 

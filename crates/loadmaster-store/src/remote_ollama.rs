@@ -16,6 +16,9 @@ use serde::Serialize;
 use crate::remote;
 
 pub const DEFAULT_REGISTRY: &str = "https://registry.ollama.ai";
+/// The website. The registry has no tag list (`/v2/.../tags/list` answers 404, checked
+/// 2026-12-22); the site's tags page is the only place the tags of a model are listed.
+const DEFAULT_SITE: &str = "https://ollama.com";
 /// The only manifest shape this client reads.
 const MANIFEST_TYPE: &str = "application/vnd.docker.distribution.manifest.v2+json";
 pub const MODEL: &str = "application/vnd.ollama.image.model";
@@ -56,6 +59,14 @@ pub enum Error {
         "ollama://{0}: only registry.ollama.ai models are supported (`name:tag` or `user/name:tag`)"
     )]
     OtherRegistry(String),
+    #[error(
+        "{url}: could not read the tag list ({reason}). ollama.com has no API for tags, and the page may have changed; look at {url} and name a tag: ollama://{name}:<tag>"
+    )]
+    Tags {
+        name: String,
+        url: String,
+        reason: String,
+    },
     #[error("ollama://{0}: not in the local cache and --offline was given")]
     Offline(String),
     #[error("cache {}: {reason}", path.display())]
@@ -80,9 +91,21 @@ impl Spec {
             Some(_) => return None,
             None => (rest, "latest"),
         };
-        if name.is_empty() || name.split('/').any(str::is_empty) {
+        // The parts become directories in the cache and in Ollama's store: no `..`.
+        let part = |p: &str| {
+            !p.is_empty()
+                && !p.starts_with('.')
+                && p.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        };
+        if !part(tag) || !name.split('/').all(part) {
             return None;
         }
+        // `library/llama3.2` is `llama3.2`, as `ollama list` shows it.
+        let name = match name.strip_prefix("library/") {
+            Some(n) if !n.contains('/') => n,
+            _ => name,
+        };
         Some(Spec {
             name: name.to_owned(),
             tag: tag.to_owned(),
@@ -227,6 +250,8 @@ pub struct Registry {
     /// For model blobs: no total timeout.
     download: reqwest::blocking::Client,
     endpoint: String,
+    /// Where the tags page is: ollama.com for the real registry, else the endpoint itself.
+    site: String,
     cache: PathBuf,
     offline: bool,
     /// Ollama's models directory. When given, a planned model's path is where a pull puts
@@ -249,6 +274,11 @@ impl Registry {
         Registry {
             http: client(Some(Duration::from_secs(60))),
             download: client(None),
+            site: if endpoint.trim_end_matches('/') == DEFAULT_REGISTRY {
+                DEFAULT_SITE.to_owned()
+            } else {
+                endpoint.trim_end_matches('/').to_owned()
+            },
             endpoint: endpoint.trim_end_matches('/').to_owned(),
             cache,
             offline,
@@ -357,6 +387,63 @@ impl Registry {
         let manifest = Manifest::parse(&spec.display(), &raw)?;
         Self::write_cache(&cached, &raw)?;
         Ok(manifest)
+    }
+
+    /// The tags of a model, in the order the site lists them, read from the links of its
+    /// tags page (`href="/library/<model>:<tag>"`). Cached for a day.
+    pub fn tags(&self, name: &str) -> Result<Vec<String>, Error> {
+        let spec = Spec {
+            name: name.to_owned(),
+            tag: "latest".into(),
+        };
+        let repo = spec.repository()?;
+        let cached = self.cache.join("tags").join(format!("{repo}.json"));
+        let ttl = if self.offline {
+            None
+        } else {
+            Some(MANIFEST_TTL)
+        };
+        if let Some(raw) = Self::read_cache(&cached, ttl)
+            && let Ok(tags) = serde_json::from_slice::<Vec<String>>(&raw)
+        {
+            return Ok(tags);
+        }
+        if self.offline {
+            return Err(Error::Offline(name.to_owned()));
+        }
+        let url = format!("{}/{repo}/tags", self.site);
+        let bad = |reason: String| Error::Tags {
+            name: name.to_owned(),
+            url: url.clone(),
+            reason,
+        };
+        let page = self
+            .send(&self.http, &spec, &url, None)
+            .map_err(|e| match e {
+                Error::NotFound(n) => Error::NotFound(n.trim_end_matches(":latest").to_owned()),
+                Error::Status { status, .. } => bad(format!("HTTP {status}")),
+                e => e,
+            })?
+            .text()
+            .map_err(|e| bad(e.to_string()))?;
+        let tags = tags_in_page(&page, &repo);
+        if tags.is_empty() {
+            return Err(bad("the page lists no tags".into()));
+        }
+        Self::write_cache(&cached, &serde_json::to_vec(&tags).expect("serialisable"))?;
+        Ok(tags)
+    }
+
+    /// Whether a tag is in the local Ollama store (its manifest is there).
+    pub fn in_store(&self, spec: &Spec) -> bool {
+        match (&self.store, spec.repository()) {
+            (Some(root), Ok(repo)) => root
+                .join("manifests/registry.ollama.ai")
+                .join(repo)
+                .join(&spec.tag)
+                .is_file(),
+            _ => false,
+        }
     }
 
     /// The first `n` bytes of a blob (fewer if it is shorter).
@@ -558,6 +645,26 @@ impl Registry {
     }
 }
 
+/// The tags linked from a tags page: `href="/<repository>:<tag>"`, each once, in page order.
+fn tags_in_page(page: &str, repo: &str) -> Vec<String> {
+    let needle = format!("href=\"/{repo}:");
+    let mut out: Vec<String> = Vec::new();
+    for (i, _) in page.match_indices(&needle) {
+        let rest = &page[i + needle.len()..];
+        let Some(end) = rest.find('"') else { continue };
+        let tag = &rest[..end];
+        let ok = !tag.is_empty()
+            && tag.len() <= 128
+            && tag
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+        if ok && !out.iter().any(|t| t == tag) {
+            out.push(tag.to_owned());
+        }
+    }
+    out
+}
+
 /// Models built for Ollama's own engine keep the vision or audio encoder inside the model
 /// file (`v.*`, `mm.*` or `a.*` tensors next to the language model's). llama.cpp reads the
 /// encoder from a separate projector file and rejects the extra tensors.
@@ -690,6 +797,13 @@ mod tests {
         }
         assert_eq!(Spec::parse("ollama://name:"), None);
         assert_eq!(Spec::parse("ollama://user//model"), None);
+        assert_eq!(
+            Spec::parse("ollama://library/llama3.2:1b"),
+            spec("llama3.2", "1b")
+        );
+        for bad in ["ollama://m:..", "ollama://../m:1b", "ollama://m:a b"] {
+            assert_eq!(Spec::parse(bad), None, "{bad}");
+        }
     }
 
     #[test]
@@ -774,6 +888,21 @@ mod tests {
         let note = template_difference("{{ .Prompt }}", Some(jinja)).unwrap();
         assert!(note.contains("no chat format"), "{note}");
         assert_eq!(template_difference("{{ .Prompt }}", None), None);
+    }
+
+    #[test]
+    fn tags_come_from_the_links_of_the_tags_page() {
+        let page = r#"<a href="/library/llama3.2:1b" class="x">1b</a>
+            <a href="/library/llama3.2:1b">again</a>
+            <a href="/library/llama3.2:3b-instruct-q4_K_M">..</a>
+            <a href="/library/llama3.2">no tag</a>
+            <a href="/library/llama3.2:bad tag">..</a>
+            <a href="/library/other:7b">another model</a>"#;
+        assert_eq!(
+            tags_in_page(page, "library/llama3.2"),
+            ["1b", "3b-instruct-q4_K_M"]
+        );
+        assert!(tags_in_page("<html></html>", "library/llama3.2").is_empty());
     }
 
     #[test]

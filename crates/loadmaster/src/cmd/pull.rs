@@ -1,5 +1,6 @@
 //! `pull`: show the quants a model exists in and which of them fit this machine, then
-//! download one. Hugging Face files go into the hub cache (ADR 0022).
+//! download one. Hugging Face files go into the hub cache (ADR 0022), Ollama models into
+//! Ollama's store (`pull_ollama.rs`, ADR 0023).
 
 use std::io::{IsTerminal, Write};
 use std::path::Path;
@@ -13,28 +14,35 @@ use serde::Serialize;
 
 use super::plan::{RepoRow, best_fit, plan_repo_quants};
 
+#[path = "pull_ollama.rs"]
+mod ollama;
+
 /// Show the quants of a model and which fit this machine, then download one.
 ///
 /// `lm pull hf://org/repo` lists every GGUF quant in the repo and asks which one to
 /// download. `lm pull hf://org/repo/file.gguf` or `--quant Q4_K_M` downloads that one with
 /// no question. Files go into the Hugging Face hub cache, where `loadmaster scan`,
-/// `llama-server -hf` and `hf download` find them. A download that broke resumes when the
-/// same command runs again, and every file's sha256 is checked.
+/// `llama-server -hf` and `hf download` find them. `lm pull ollama://name` lists the tags of
+/// an Ollama model, and `lm pull ollama://name:tag` downloads one into Ollama's store with
+/// no Ollama daemon running. A download that broke resumes when the same command runs
+/// again, and every file's sha256 is checked.
 #[derive(clap::Args)]
 pub struct Args {
-    /// `hf://org/repo[@rev]` (a repo: list its quants) or `hf://org/repo/file.gguf` (one
-    /// quant; any part of a split model).
+    /// `hf://org/repo[@rev]` (a repo: list its quants), `hf://org/repo/file.gguf` (one
+    /// quant; any part of a split model), `ollama://name` (list its tags) or
+    /// `ollama://name:tag`.
     model: String,
     /// Print the quant list and download nothing.
     #[arg(long)]
     list: bool,
-    /// The quant to download, by label (`Q4_K_M`) or file name.
+    /// The quant to download, by label (`Q4_K_M`) or file name; for Ollama, the tag.
     #[arg(long, value_name = "QUANT")]
     quant: Option<String>,
     /// List the quants of every GGUF repo of the same base model, not just this repo.
     #[arg(long)]
     all_repos: bool,
-    /// Download the recommended quant without asking.
+    /// Download the recommended quant without asking; and answer yes when a model that only
+    /// Ollama can run would be downloaded.
     #[arg(long, short)]
     yes: bool,
     /// GPUs to check the fit on, as for `plan`.
@@ -74,13 +82,23 @@ struct QuantRow {
     tok_s_x10: Option<(u32, u32)>,
     recommended: bool,
     on_disk: bool,
+    /// Ollama: every tag that names this model (`file` is the first).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tags: Vec<String>,
 }
 
 struct Listing {
     title: String,
+    /// `3 quants`, `3 quants in 2 repos`, `12 tags`.
+    count: String,
+    /// The heading of the name column, and its cell for each row.
+    column: &'static str,
+    names: Vec<String>,
     hw: String,
     rows: Vec<QuantRow>,
-    /// The quant whose header the estimates come from, per repo.
+    /// Printed under the table, each on a `!` line.
+    warnings: Vec<String>,
+    /// The quant whose header the estimates come from.
     estimated_from: Option<String>,
     /// Repos that could not be listed, with the reason.
     skipped: Vec<(String, String)>,
@@ -132,15 +150,12 @@ fn hint(hub: &Hub, err: anyhow::Error) -> anyhow::Error {
 }
 
 pub fn run(args: Args) -> anyhow::Result<ExitCode> {
-    if loadmaster_store::remote_ollama::Spec::parse(&args.model).is_some() {
-        anyhow::bail!(
-            "{}: pull from the Ollama registry is not built yet; it is planned for loadmaster 0.4.0",
-            args.model
-        );
+    if let Some(spec) = loadmaster_store::remote_ollama::Spec::parse(&args.model) {
+        return ollama::run(&args, &spec);
     }
     let Some(spec) = Spec::parse(&args.model) else {
         anyhow::bail!(
-            "`{}` is not a model to pull; pass hf://org/repo (to list its quants) or hf://org/repo/file.gguf",
+            "`{}` is not a model to pull; pass hf://org/repo (to list its quants), hf://org/repo/file.gguf, or ollama://name[:tag]",
             args.model
         );
     };
@@ -197,26 +212,11 @@ fn run_hf(args: &Args, hub: &Hub, spec: &Spec) -> anyhow::Result<ExitCode> {
                 }))?
             );
         } else {
-            crate::ui::print(&table(&listing, args.all_repos));
+            crate::ui::print(&table(&listing));
         }
         return Ok(ExitCode::SUCCESS);
     }
-    let recommended = listing.rows.iter().position(|r| r.recommended);
-    let pick = if args.yes {
-        recommended.ok_or_else(|| {
-            anyhow::anyhow!(
-                "hf://{}: no quant fits this machine, so none is recommended; name one with --quant",
-                spec.repo
-            )
-        })?
-    } else if args.json {
-        anyhow::bail!(
-            "--json cannot ask which quant to download; add --list, --quant <QUANT> or --yes"
-        );
-    } else {
-        crate::ui::print(&table(&listing, args.all_repos));
-        ask(listing.rows.len(), recommended)?
-    };
+    let pick = pick(args, &listing, &format!("hf://{}", spec.repo))?;
     let row = &listing.rows[pick];
     // Another repo of the base model is pulled from its default branch.
     let rev = if row.repo == spec.repo {
@@ -225,6 +225,25 @@ fn run_hf(args: &Args, hub: &Hub, spec: &Spec) -> anyhow::Result<ExitCode> {
         "main"
     };
     download(args, hub, &cache, &row.repo, rev, &row.revision, &row.file)
+}
+
+/// The row to download: the recommended one with `--yes`, else the answer on the terminal.
+fn pick(args: &Args, listing: &Listing, model: &str) -> anyhow::Result<usize> {
+    let recommended = listing.rows.iter().position(|r| r.recommended);
+    if args.yes {
+        return recommended.ok_or_else(|| {
+            anyhow::anyhow!(
+                "{model}: no quant fits this machine, so none is recommended; name one with --quant"
+            )
+        });
+    }
+    if args.json {
+        anyhow::bail!(
+            "--json cannot ask which quant to download; add --list, --quant <QUANT> or --yes"
+        );
+    }
+    crate::ui::print(&table(listing));
+    ask(listing.rows.len(), recommended)
 }
 
 fn no_gguf(repo: &str) -> String {
@@ -312,6 +331,7 @@ fn list(
                     tok_s_x10: r.tok_s_x10,
                     recommended: false,
                     on_disk: on_disk(cache, repo, &r.file),
+                    tags: Vec::new(),
                 },
             )
         }));
@@ -324,9 +344,33 @@ fn list(
     if let Some(best) = best_fit(&planned) {
         rows[best].recommended = true;
     }
+    let repos = {
+        let mut r: Vec<&str> = rows.iter().map(|r| r.repo.as_str()).collect();
+        r.sort_unstable();
+        r.dedup();
+        r.len()
+    };
     Ok(Listing {
         title: title.unwrap_or_else(|| spec.repo.clone()),
+        count: if args.all_repos {
+            format!("{} quants in {repos} repos", rows.len())
+        } else {
+            format!("{} quants", rows.len())
+        },
+        column: "FILE",
+        // Which repo a file is in matters once there are several.
+        names: rows
+            .iter()
+            .map(|r| {
+                if args.all_repos {
+                    format!("{}/{}", r.repo, r.file)
+                } else {
+                    r.file.clone()
+                }
+            })
+            .collect(),
         hw: hw.label.clone(),
+        warnings: Vec::new(),
         rows,
         estimated_from,
         skipped,
@@ -342,10 +386,12 @@ fn reason(r: &RepoRow) -> Option<String> {
     })
 }
 
-/// A file size: GiB as everywhere else, MiB for a file under 1 GiB (a projector).
+/// A file size: GiB as everywhere else, smaller units for a projector or a template.
 fn size(bytes: u64) -> String {
     if bytes >= 1 << 30 {
         explain::gib1(bytes)
+    } else if bytes < 1 << 20 {
+        format!("{:.1} KiB", bytes as f64 / 1024.0)
     } else {
         format!("{:.1} MiB", bytes as f64 / f64::from(1u32 << 20))
     }
@@ -358,15 +404,8 @@ fn on_disk(cache: &Path, repo: &str, file: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn table(l: &Listing, with_repo: bool) -> String {
+fn table(l: &Listing) -> String {
     let style = crate::ui::style();
-    let name = |r: &QuantRow| {
-        if with_repo {
-            format!("{}/{}", r.repo, r.file)
-        } else {
-            r.file.clone()
-        }
-    };
     let fit = |r: &QuantRow| {
         let est = if r.exact { "" } else { "~" };
         match &r.reason {
@@ -389,29 +428,20 @@ fn table(l: &Listing, with_repo: bool) -> String {
             .unwrap_or(0)
             .max(min)
     };
-    let (nw, fw, tw) = (width(&name, 4), width(&fit, 3), width(&tok_s, 5));
+    let nw = l
+        .names
+        .iter()
+        .map(|n| n.chars().count())
+        .max()
+        .unwrap_or(0)
+        .max(4);
+    let (fw, tw) = (width(&fit, 3), width(&tok_s, 5));
     let iw = l.rows.len().to_string().len();
-    let repos = {
-        let mut r: Vec<&str> = l.rows.iter().map(|r| r.repo.as_str()).collect();
-        r.sort_unstable();
-        r.dedup();
-        r.len()
-    };
-    let mut out = format!(
-        "{}  ·  {} quants{}  ·  {}\n\n",
-        style.bold(&l.title),
-        l.rows.len(),
-        if with_repo {
-            format!(" in {repos} repos")
-        } else {
-            String::new()
-        },
-        l.hw
-    );
+    let mut out = format!("{}  ·  {}  ·  {}\n\n", style.bold(&l.title), l.count, l.hw);
     out.push_str(
         format!(
             "{:>iw$}  {:<nw$}  {:>9}  {:<fw$}  {:>tw$}",
-            "#", "FILE", "SIZE", "FIT", "TOK/S"
+            "#", l.column, "SIZE", "FIT", "TOK/S"
         )
         .trim_end(),
     );
@@ -420,7 +450,7 @@ fn table(l: &Listing, with_repo: bool) -> String {
         let line = format!(
             "{:>iw$}  {:<nw$}  {:>9}  {:<fw$}  {:>tw$}",
             i + 1,
-            name(r),
+            l.names[i],
             size(r.size_bytes),
             fit(r),
             tok_s(r)
@@ -446,6 +476,9 @@ fn table(l: &Listing, with_repo: bool) -> String {
         out.push_str(&style.dim(&format!(
             "~ = planned from the {base} header, scaled to that file's size\n"
         )));
+    }
+    for w in &l.warnings {
+        out.push_str(&format!("{} {w}\n", style.yellow("!")));
     }
     for (repo, why) in &l.skipped {
         out.push_str(&format!("{} skipped {repo}: {why}\n", style.yellow("!")));
@@ -496,23 +529,13 @@ struct PullOut<'a> {
     files: &'a [hf::Pulled],
 }
 
-/// Check the fit from the header, warn when it does not, then download every file of the
-/// quant into the hub cache.
-fn download(
-    args: &Args,
-    hub: &Hub,
-    cache: &Path,
-    repo: &str,
-    rev: &str,
-    commit: &str,
-    file: &str,
-) -> anyhow::Result<ExitCode> {
-    let files = hub.list(repo, commit)?;
-    let sel = hf::select(hub, repo, commit, file, &files)?;
+/// Whether the model fits, from its header: `gpu`, `offload`, `no` (with a warning), or
+/// `unknown` when there is no hardware to check against.
+fn check_fit(args: &Args, info: &loadmaster_model::ModelInfo) -> anyhow::Result<&'static str> {
     let style = crate::ui::style();
-    let fit = match hardware(args) {
-        Ok(hw) => match loadmaster_plan::plan(&sel.info, &hw.snap, &hw.gpu, &hw.req) {
-            Ok(p) if p.placement.is_full(sel.info.n_layer) => "gpu",
+    Ok(match hardware(args) {
+        Ok(hw) => match loadmaster_plan::plan(info, &hw.snap, &hw.gpu, &hw.req) {
+            Ok(p) if p.placement.is_full(info.n_layer) => "gpu",
             Ok(_) => "offload",
             Err(e @ loadmaster_plan::Error::CannotFit(_)) => {
                 anstream::eprintln!(
@@ -528,7 +551,24 @@ fn download(
             anstream::eprintln!("{} fit not checked: {e:#}", style.yellow("warning:"));
             "unknown"
         }
-    };
+    })
+}
+
+/// Check the fit from the header, warn when it does not, then download every file of the
+/// quant into the hub cache.
+fn download(
+    args: &Args,
+    hub: &Hub,
+    cache: &Path,
+    repo: &str,
+    rev: &str,
+    commit: &str,
+    file: &str,
+) -> anyhow::Result<ExitCode> {
+    let files = hub.list(repo, commit)?;
+    let sel = hf::select(hub, repo, commit, file, &files)?;
+    let style = crate::ui::style();
+    let fit = check_fit(args, &sel.info)?;
     let total = sel.total_bytes();
     eprintln!(
         "pulling hf://{repo}/{file}: {} file{}, {} into {}",
@@ -537,7 +577,7 @@ fn download(
         size(total),
         hf::repo_dir(cache, repo).display()
     );
-    let mut meter = Meter::new(&sel.files);
+    let mut meter = Meter::new(sel.files.iter().map(|f| f.size).collect());
     let pulled = hf::pull(hub, cache, repo, rev, commit, &sel.files, &mut |i, done| {
         meter.update(i, done)
     });
@@ -563,11 +603,7 @@ fn download(
     }
     let mut out = String::new();
     for p in &pulled {
-        let how = match p.status {
-            pull::Status::Downloaded => "downloaded",
-            pull::Status::Resumed => "resumed and finished",
-            pull::Status::AlreadyOnDisk => "already on disk",
-        };
+        let how = how(p.status);
         let check = match (&p.sha256, p.status) {
             (_, pull::Status::AlreadyOnDisk) => "",
             (Some(_), _) => ", sha256 ok",
@@ -590,6 +626,14 @@ fn download(
     Ok(ExitCode::SUCCESS)
 }
 
+fn how(status: pull::Status) -> &'static str {
+    match status {
+        pull::Status::Downloaded => "downloaded",
+        pull::Status::Resumed => "resumed and finished",
+        pull::Status::AlreadyOnDisk => "already on disk",
+    }
+}
+
 /// Download progress on stderr: one line redrawn in place on a terminal, nothing otherwise.
 struct Meter {
     sizes: Vec<u64>,
@@ -602,11 +646,11 @@ struct Meter {
 }
 
 impl Meter {
-    fn new(files: &[remote::RemoteFile]) -> Self {
+    fn new(sizes: Vec<u64>) -> Self {
         let now = std::time::Instant::now();
         Meter {
-            sizes: files.iter().map(|f| f.size).collect(),
-            done: vec![0; files.len()],
+            done: vec![0; sizes.len()],
+            sizes,
             live: std::io::stderr().is_terminal(),
             drawn: now,
             started: now,

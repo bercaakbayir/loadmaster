@@ -115,6 +115,66 @@ pub(crate) fn best_fit(rows: &[RepoRow]) -> Option<usize> {
         .or_else(|| rows.iter().position(|r| r.fit != "no"))
 }
 
+/// One row of a quant table: `m` planned on this hardware. Also the plan's warnings, when
+/// it fits. Shared by the Hub quant table and `pull`'s list of Ollama tags.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn plan_row(
+    m: &loadmaster_model::ModelInfo,
+    quant: &str,
+    file: &str,
+    size_bytes: u64,
+    exact: bool,
+    snap: &loadmaster_hw::HwSnapshot,
+    gpu: &loadmaster_hw::Gpu,
+    req: &PlanRequest,
+) -> anyhow::Result<(RepoRow, Option<Vec<loadmaster_plan::Warning>>)> {
+    let row = |fit, ctx, kv, gpu_bytes, short_by, speed: Option<&Speed>, limit| RepoRow {
+        quant: quant.to_owned(),
+        file: file.to_owned(),
+        size_bytes,
+        fit,
+        ctx,
+        kv,
+        gpu_bytes,
+        short_by,
+        exact,
+        tok_s_x10: speed.and_then(|s| s.at.last()).map(|a| a.tok_s_x10),
+        short_tok_s_x10: speed.and_then(|s| s.at.first()).map(|a| a.tok_s_x10),
+        limit,
+    };
+    Ok(match loadmaster_plan::plan(m, snap, gpu, req) {
+        Ok(p) => (
+            row(
+                if p.placement.is_full(m.n_layer) {
+                    "gpu"
+                } else {
+                    "offload"
+                },
+                p.ctx,
+                Some(p.kv.flag()),
+                p.footprint.gpu_bytes,
+                None,
+                p.speed.as_ref(),
+                None,
+            ),
+            Some(p.warnings),
+        ),
+        Err(Error::CannotFit(n)) => (
+            row(
+                "no",
+                n.ctx,
+                None,
+                n.closest.gpu_bytes,
+                Some(n.short_by),
+                None,
+                Some(n.limit),
+            ),
+            None,
+        ),
+        Err(e) => return Err(e.into()),
+    })
+}
+
 /// Plan every quant in `files` (one header fetch). Shared by `plan hf://org/repo` and
 /// `suggest`.
 pub(crate) fn plan_repo_quants(
@@ -155,50 +215,12 @@ pub(crate) fn plan_repo_quants(
                 let ratio = q.size.saturating_sub(header) as f64 / base_weights;
                 loadmaster_plan::alternatives::requantized(&model, &q.label, ratio)
             };
-            let row = |fit, ctx, kv, gpu_bytes, short_by, speed: Option<&Speed>, limit| RepoRow {
-                quant: q.label.clone(),
-                file: q.file.clone(),
-                size_bytes: q.size,
-                fit,
-                ctx,
-                kv,
-                gpu_bytes,
-                short_by,
-                exact,
-                tok_s_x10: speed.and_then(|s| s.at.last()).map(|a| a.tok_s_x10),
-                short_tok_s_x10: speed.and_then(|s| s.at.first()).map(|a| a.tok_s_x10),
-                limit,
-            };
-            Ok(match loadmaster_plan::plan(&m, snap, gpu, req) {
-                Ok(p) => {
-                    if exact {
-                        warnings = p.warnings.clone();
-                    }
-                    row(
-                        if p.placement.is_full(m.n_layer) {
-                            "gpu"
-                        } else {
-                            "offload"
-                        },
-                        p.ctx,
-                        Some(p.kv.flag()),
-                        p.footprint.gpu_bytes,
-                        None,
-                        p.speed.as_ref(),
-                        None,
-                    )
-                }
-                Err(Error::CannotFit(n)) => row(
-                    "no",
-                    n.ctx,
-                    None,
-                    n.closest.gpu_bytes,
-                    Some(n.short_by),
-                    None,
-                    Some(n.limit),
-                ),
-                Err(e) => return Err(e.into()),
-            })
+            let (row, plan_warnings) =
+                plan_row(&m, &q.label, &q.file, q.size, exact, snap, gpu, req)?;
+            if exact && let Some(w) = plan_warnings {
+                warnings = w;
+            }
+            Ok(row)
         })
         .collect::<anyhow::Result<_>>()?;
     Ok(RepoPlan {

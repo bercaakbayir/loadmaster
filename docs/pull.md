@@ -115,11 +115,75 @@ A finished pull prints the result:
 `status` is `downloaded`, `resumed` or `already_on_disk`. `fit` is `gpu`, `offload`, `no`,
 or `unknown` when no GPU was found to check against. Progress and warnings go to stderr.
 
+## Ollama models
+
+`pull` also downloads from the Ollama registry. The Ollama daemon does not have to run.
+
+| You want | Run |
+|---|---|
+| See the tags of a model and pick one | `lm pull ollama://llama3.2` |
+| Only the list | `lm pull ollama://llama3.2 --list` |
+| One tag, no question | `lm pull ollama://llama3.2:3b` or `lm pull ollama://llama3.2 --quant 3b` |
+| A user's model | `lm pull ollama://user/model:tag` |
+| The fit, no download | `lm plan ollama://llama3.2:3b` |
+
+A name with no tag lists the tags. It does not mean `latest`, as it does in Ollama: write
+`ollama://llama3.2:latest` for that.
+
+```console
+$ lm pull ollama://llama3.2 --list --pretend "rtx 4090"
+llama3.2  ·  63 tags, 60 models  ·  RTX 4090 (pretend), 23.5 GiB usable
+
+ #  TAG                                  SIZE  FIT        TOK/S
+41  3b-text-q4_K_M                    1.9 GiB  ✓ gpu     ~48-56
+42  3b, latest, 3b-instruct-q4_K_M    1.9 GiB  ✓ gpu     ~48-56
+60  3b-instruct-fp16                  6.0 GiB  ✓ ~gpu    ~39-45  ← recommended
+```
+
+(Captured 2026-12-22, cut to three rows.)
+
+- **Tags on the same model file are one row.** `3b` and `3b-instruct-q4_K_M` above are one
+  download.
+- **`~`** marks an estimate, as above. `pull` reads one header per group of tags that differ
+  only in the quant.
+- **`← recommended`** is the largest that runs on the GPU at a usable speed. A `text` or
+  `base` tag (it completes text, it does not chat) and a model that only Ollama runs are
+  never recommended.
+- A tag with no GGUF file (a cloud model, or Ollama's own format) is named under the table.
+- A model with many tags takes some seconds the first time: about 20 for the 63 tags above.
+  The list is then cached for a day.
+
+**Where the files go.** Into Ollama's store: `$OLLAMA_MODELS`, else `~/.ollama/models`. The
+layout is Ollama's own: `blobs/sha256-<hex>` per layer, and the manifest, which is written
+last. So `lm scan`, `lm plan llama3.2:3b` and `ollama run llama3.2:3b` all find the model. On
+Linux, an Ollama that runs as a system service keeps its store elsewhere (usually
+`/usr/share/ollama/.ollama/models`). Set `OLLAMA_MODELS` to that directory and make sure that
+you can write to it.
+
+**Resume and checks** work as above. Each layer is checked against the sha256 in its digest.
+A layer that is already in the store is not downloaded again.
+
+**Models that stock `llama-server` cannot load.** Ollama runs some models that llama.cpp
+does not. `pull` says so before the download and asks if you want to go on. With `--yes` it
+goes on; with `--json`, or with no answer, it stops. A model that has no GGUF file at all is
+refused: get it with `ollama pull`.
+
+**Notes.** `pull` and `plan` print what Ollama does and `llama-server` does not: its own
+prompt template and its default parameters.
+
+`--json` has the same shape as above, with `"source": "ollama"`. A list row also has `tags`.
+A pull result also has `llama_server_loads` and `notes`, and its `files` have `digest` and
+`media_type`.
+
+The registry is not a documented public API ([ADR 0023](decisions/0023-ollama-registry.md)).
+The tag list is read from the tags page on ollama.com. If that page changes, `--list` fails
+with a clear error, and a pull of a named tag still works.
+
 ## Exit codes
 
 `0`: the list was printed, or the pull finished. `3`: anything else (no such repo or quant,
 no token for a gated repo, a wrong hash, a download that stopped, no answer to the
-question).
+question, or a "no").
 
 ## Limits
 

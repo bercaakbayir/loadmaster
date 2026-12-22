@@ -259,6 +259,26 @@ fn respond(mut stream: std::net::TcpStream, reg: &Registry, base: &str) {
         };
         return send(status, "", body, sent);
     }
+    // The site's tags page: `/<namespace>/<model>/tags`, with a link per tag.
+    if let Some(repo) = target
+        .strip_suffix("/tags")
+        .map(|t| t.trim_start_matches('/'))
+    {
+        let mut tags: Vec<&String> = reg
+            .tags
+            .keys()
+            .filter(|t| t.rsplit_once(':').is_some_and(|(r, _)| r == repo))
+            .collect();
+        tags.sort();
+        if tags.is_empty() {
+            return send("404 Not Found", "", b"", 0);
+        }
+        let page: String = tags
+            .iter()
+            .map(|t| format!("<a href=\"/{t}\">x</a>\n"))
+            .collect();
+        return send("200 OK", "", page.as_bytes(), page.len());
+    }
     // `/v2/<namespace>/<model>/<manifests|blobs>/<tag or digest>`.
     let parts: Vec<&str> = target.trim_start_matches("/v2/").split('/').collect();
     let [ns, model, kind, last] = parts[..] else {

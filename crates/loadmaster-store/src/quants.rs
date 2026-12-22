@@ -19,6 +19,12 @@ pub struct RepoQuant {
 pub fn quant_label(file: &str) -> String {
     let name = file.rsplit('/').next().unwrap_or(file);
     let stem = name.strip_suffix(".gguf").unwrap_or(name);
+    quant_in(stem).unwrap_or_else(|| stem.to_owned())
+}
+
+/// The quant in a file stem or an Ollama tag (`3b-instruct-q4_K_M` is `q4_K_M`), when it
+/// names one.
+pub fn quant_in(stem: &str) -> Option<String> {
     let tokens: Vec<&str> = stem.split(['-', '.']).collect();
     let is_quant = |t: &str| {
         let u = t.to_ascii_uppercase();
@@ -31,21 +37,18 @@ pub fn quant_label(file: &str) -> String {
             || digit_after("TQ")
             || ["BF16", "F16", "F32", "FP16", "FP32", "MXFP4"].contains(&u.as_str())
     };
-    match tokens.iter().position(|t| is_quant(t)) {
-        Some(i) => {
-            let start = if i > 0 && tokens[i - 1].eq_ignore_ascii_case("ud") {
-                i - 1
-            } else {
-                i
-            };
-            let end = tokens[i..]
-                .iter()
-                .position(|t| t.len() == 5 && t.bytes().all(|b| b.is_ascii_digit()))
-                .map_or(tokens.len(), |j| i + j);
-            tokens[start..end].join("-")
-        }
-        None => stem.to_owned(),
-    }
+    tokens.iter().position(|t| is_quant(t)).map(|i| {
+        let start = if i > 0 && tokens[i - 1].eq_ignore_ascii_case("ud") {
+            i - 1
+        } else {
+            i
+        };
+        let end = tokens[i..]
+            .iter()
+            .position(|t| t.len() == 5 && t.bytes().all(|b| b.is_ascii_digit()))
+            .map_or(tokens.len(), |j| i + j);
+        tokens[start..end].join("-")
+    })
 }
 
 /// GGUF files in model repos that are not the model: importance matrices

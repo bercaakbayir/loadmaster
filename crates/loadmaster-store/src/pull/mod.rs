@@ -1,9 +1,10 @@
 //! Downloads of model files. [`fetch_blob`] is the engine both sources use: it writes one
 //! content-addressed blob, resumes a partial file, retries a broken stream and checks the
 //! size and the sha256 before the blob gets its final name. [`hf`] lays blobs out as the
-//! Hugging Face hub cache does.
+//! Hugging Face hub cache does, [`ollama`] as Ollama's store does.
 
 pub mod hf;
+pub mod ollama;
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -21,6 +22,8 @@ const RETRIES: u32 = 4;
 pub enum Error {
     #[error(transparent)]
     Remote(#[from] remote::Error),
+    #[error(transparent)]
+    Ollama(#[from] crate::remote_ollama::Error),
     #[error("{}: {reason}", path.display())]
     Io { path: PathBuf, reason: String },
     #[error(
@@ -88,7 +91,7 @@ pub fn incomplete(dest: &Path) -> PathBuf {
 /// is left alone: both stores name a blob by its content hash.
 pub fn fetch_blob(
     blob: &Blob,
-    open: &mut dyn FnMut(u64) -> Result<Body, remote::Error>,
+    open: &mut dyn FnMut(u64) -> Result<Body, Error>,
     progress: &mut dyn FnMut(u64),
 ) -> Result<Status, Error> {
     let Blob {
@@ -171,8 +174,9 @@ pub fn fetch_blob(
                 }
             }
             // A refused connection can pass; a 401 or a 404 will not.
-            Err(remote::Error::Http { reason, .. }) => reason,
-            Err(e) => return Err(e.into()),
+            Err(Error::Remote(remote::Error::Http { reason, .. }))
+            | Err(Error::Ollama(crate::remote_ollama::Error::Http { reason, .. })) => reason,
+            Err(e) => return Err(e),
         };
         if have < size {
             tries += 1;
@@ -234,7 +238,7 @@ mod tests {
         cut: usize,
         ranges: bool,
         asked: &mut Vec<u64>,
-    ) -> impl FnMut(u64) -> Result<Body, remote::Error> {
+    ) -> impl FnMut(u64) -> Result<Body, Error> {
         move |from| {
             asked.push(from);
             let start = if ranges { from as usize } else { 0 };

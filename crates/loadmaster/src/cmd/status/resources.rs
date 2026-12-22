@@ -44,8 +44,12 @@ fn render_on(cx: &Context, unsupported: Option<&str>) -> String {
         })
         .collect();
     if rows.is_empty() {
-        // With a model loaded and no sampler, say why the section is not there.
-        let loaded = cx.models.iter().any(|m| m["state"] == "ready");
+        // With a model loaded and no sampler, say why the section is not there. A server
+        // from before 0.4.0 sends no `resources` at all, and gets no note.
+        let loaded = cx
+            .models
+            .iter()
+            .any(|m| m["state"] == "ready" && m["resources"]["sampled"] == false);
         return match unsupported {
             Some(why) if loaded => format!("\nRESOURCES  not measured: {why}\n"),
             _ => String::new(),
@@ -175,8 +179,13 @@ mod tests {
             "\nRESOURCES  not measured: no sampler here\n"
         );
         // Nothing loaded: nothing to measure, on any platform.
-        let stopped = serde_json::json!([{"name": "b", "state": "stopped"}]);
+        let stopped = serde_json::json!([
+            {"name": "b", "state": "stopped", "resources": {"sampled": false}},
+        ]);
         assert_eq!(text_on(&stopped, why), "");
+        // An older server, which samples nothing on any platform.
+        let old = serde_json::json!([{"name": "a", "state": "ready"}]);
+        assert_eq!(text_on(&old, why), "");
         // Where the sampler works, the first sample is just not there yet.
         assert_eq!(text(&loaded), "");
         assert_eq!(loadmaster_hw::sample::unsupported().is_none(), cfg!(unix));

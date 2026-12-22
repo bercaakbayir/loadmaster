@@ -515,7 +515,7 @@ fn download(
             Ok(p) if p.placement.is_full(sel.info.n_layer) => "gpu",
             Ok(_) => "offload",
             Err(e @ loadmaster_plan::Error::CannotFit(_)) => {
-                eprintln!(
+                anstream::eprintln!(
                     "{} {e} ({}); downloading it anyway",
                     style.yellow("warning:"),
                     hw.label
@@ -525,7 +525,7 @@ fn download(
             Err(e) => return Err(e.into()),
         },
         Err(e) => {
-            eprintln!("{} fit not checked: {e:#}", style.yellow("warning:"));
+            anstream::eprintln!("{} fit not checked: {e:#}", style.yellow("warning:"));
             "unknown"
         }
     };

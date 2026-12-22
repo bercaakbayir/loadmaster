@@ -4,6 +4,7 @@
 //! The scanners write nothing and follow nothing outside the roots they are given.
 //! Environment variables are read by the caller and passed in as [`Roots`]. [`remote`]
 //! fetches headers from the Hugging Face Hub and writes only into the cache it is given.
+//! [`remote_ollama`] does the same for the Ollama registry.
 //! [`pull`] is the one part that writes model files: it downloads into the store the caller
 //! names.
 

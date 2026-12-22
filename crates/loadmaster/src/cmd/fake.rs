@@ -15,7 +15,8 @@ pub struct FakeArgs {
     /// `--impersonate llama.cpp|vllm|ollama|lmstudio|sglang|tabbyapi`, `--load-delay SECS`,
     /// `--log-fixture FILE` (printed to stderr while "loading", like llama-server's log),
     /// `--oom-after SECS` (print the fixture, then exit 1 as a failed load), `--speed PP,TG`
-    /// (tokens/s in `/completion` timings).
+    /// (tokens/s in `/completion` timings), `--reply-delay SECS` (a chat completion waits this
+    /// long before it answers, and a streamed one again before each event).
     /// `-m PATH` sets the reported chat template from that model file. Anything else
     /// (runtime flags such as `-c`) is ignored.
     #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -64,6 +65,9 @@ pub fn run(a: FakeArgs) -> anyhow::Result<ExitCode> {
             pp.parse().context("--speed")?,
             tg.parse().context("--speed")?,
         );
+    }
+    if let Some(s) = value("--reply-delay") {
+        cfg.reply_delay = std::time::Duration::from_secs_f64(s.parse().context("--reply-delay")?);
     }
     let log = match value("--log-fixture") {
         Some(p) => std::fs::read_to_string(p).with_context(|| format!("reading {p}"))?,

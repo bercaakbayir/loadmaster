@@ -121,6 +121,9 @@ pub struct Config {
     pub chat_template: String,
     /// Prompt and generation speed (tokens/s) reported in llama.cpp `/completion` timings.
     pub speed: (f64, f64),
+    /// A chat completion waits this long before it answers, and a streamed one again
+    /// before each event: a stand-in for generation time.
+    pub reply_delay: std::time::Duration,
 }
 
 impl Default for Config {
@@ -131,6 +134,7 @@ impl Default for Config {
             impersonate: Impersonate::LlamaCpp,
             chat_template: "{% for m in messages %}{{ m.content }}{% endfor %}".into(),
             speed: (1000.0, 50.0),
+            reply_delay: std::time::Duration::ZERO,
         }
     }
 }
@@ -509,6 +513,9 @@ async fn chat(State(f): St, axum::Json(req): axum::Json<Value>) -> Response {
     let n = f.requests.fetch_add(1, Ordering::SeqCst);
     let id = format!("chatcmpl-fake{n}");
     let stream = req["stream"].as_bool().unwrap_or(false);
+    if !f.cfg.reply_delay.is_zero() {
+        tokio::time::sleep(f.cfg.reply_delay).await;
+    }
     match decide(&f, &req) {
         // A server error after streaming began arrives as an SSE `error` event.
         reply @ Reply::Error(status, _) if stream && status.is_server_error() => {
@@ -610,9 +617,17 @@ fn sse(f: &Fake, id: &str, reply: Reply) -> Response {
     if !truncated {
         events.push("data: [DONE]\n\n".into());
     }
-    let body = Body::from_stream(futures_util::stream::iter(
-        events.into_iter().map(Ok::<_, std::io::Error>),
-    ));
+    let delay = f.cfg.reply_delay;
+    let events = futures_util::stream::iter(events.into_iter().map(Ok::<_, std::io::Error>));
+    let body = if delay.is_zero() {
+        Body::from_stream(events)
+    } else {
+        use futures_util::StreamExt;
+        Body::from_stream(events.then(move |event| async move {
+            tokio::time::sleep(delay).await;
+            event
+        }))
+    };
     Response::builder()
         .header(header::CONTENT_TYPE, "text/event-stream")
         .header(header::CACHE_CONTROL, "no-cache")

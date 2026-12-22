@@ -49,6 +49,23 @@ fn canonical_form_is_stable() {
 }
 
 #[test]
+fn the_queue_limit_is_written_only_when_set() {
+    let mut l = sample();
+    let before = l.to_toml();
+    assert!(!before.contains("queue_timeout_s"), "{before}");
+    assert_eq!(parse(&before).unwrap().proxy.queue_timeout_s, None);
+    l.proxy.queue_timeout_s = Some(45);
+    let text = l.to_toml();
+    assert!(
+        text.contains("load_timeout_s = 300\nqueue_timeout_s = 45\n"),
+        "{text}"
+    );
+    let back = parse(&text).unwrap();
+    assert_eq!(back.proxy.queue_timeout_s, Some(45));
+    assert_eq!(back.to_toml(), text);
+}
+
+#[test]
 fn the_spec_example_parses() {
     let spec = r#"
 version = 1

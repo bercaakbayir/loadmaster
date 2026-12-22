@@ -57,6 +57,11 @@ pub struct Proxy {
     /// How long a request waits for its model to load before a 503.
     #[serde(default = "default_load_timeout")]
     pub load_timeout_s: u64,
+    /// The longest a request waits in the queue for its model: for the load, for a free
+    /// parallel slot, or for other models to finish and make room (ADR 0026). Without it,
+    /// the limit is `load_timeout_s`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue_timeout_s: Option<u64>,
 }
 
 fn default_listen() -> String {
@@ -75,6 +80,7 @@ impl Default for Proxy {
             listen: default_listen(),
             idle_unload_s: DEFAULT_IDLE_UNLOAD_S,
             load_timeout_s: DEFAULT_LOAD_TIMEOUT_S,
+            queue_timeout_s: None,
         }
     }
 }

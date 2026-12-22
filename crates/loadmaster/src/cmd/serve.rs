@@ -9,7 +9,7 @@ use loadmaster_hw::MemoryKind;
 use loadmaster_lock::{Lockfile, Model, gb_to_bytes};
 use loadmaster_plan::gib;
 use loadmaster_serve::process::LaunchSpec;
-use loadmaster_serve::{ModelSpec, Options, Routes, Supervisor};
+use loadmaster_serve::{ModelSpec, Options, QueueOptions, Routes, Supervisor};
 use serde_json::Value;
 
 use super::lock::Stores;
@@ -57,6 +57,20 @@ fn launch_argv(m: &Model, path: &Path, mmproj: Option<PathBuf>) -> Vec<String> {
         }
     }
     a
+}
+
+/// How many requests the model's backend serves at once, when its flags say so: the
+/// llama-server slot count (`-np N`). The proxy sends it no more than that, and the rest
+/// wait in the queue (ADR 0026). Other runtimes batch on their own: no limit.
+fn parallel_slots(m: &Model) -> Option<u32> {
+    if matches!(m.runtime.as_str(), "vllm" | "exl3") {
+        return None;
+    }
+    let at = m
+        .flags
+        .iter()
+        .rposition(|f| f == "-np" || f == "--parallel")?;
+    m.flags.get(at + 1)?.parse().ok().filter(|&n| n > 0)
 }
 
 pub fn up(args: UpArgs) -> anyhow::Result<ExitCode> {
@@ -171,6 +185,14 @@ pub fn up(args: UpArgs) -> anyhow::Result<ExitCode> {
         backoff: Duration::from_secs(1),
         stop_grace: Duration::from_secs(10),
     };
+    let queue = QueueOptions {
+        timeout: lock.proxy.queue_timeout_s.map(Duration::from_secs),
+        slots: lock
+            .models
+            .iter()
+            .filter_map(|m| Some((m.name.clone(), parallel_slots(m)?)))
+            .collect(),
+    };
     let preload: Vec<String> = lock
         .models
         .iter()
@@ -185,7 +207,7 @@ pub fn up(args: UpArgs) -> anyhow::Result<ExitCode> {
         let listener = tokio::net::TcpListener::bind(&listen)
             .await
             .with_context(|| format!("binding {listen} (is another `loadmaster up` running?)"))?;
-        let sup = Supervisor::new(opts, specs);
+        let sup = Supervisor::with_queue(opts, queue, specs);
         eprintln!(
             "loadmaster: serving {} models on http://{listen} ({} budget on {}); logs in {}",
             lock.models.len(),

@@ -312,7 +312,7 @@ fn supervisor_end_to_end() {
         .unwrap()
         .json()
         .unwrap();
-    // Each model's status entry has a section per metric source, empty until built.
+    // Each model's status entry has a section per metric source.
     let v_status: serde_json::Value = http
         .get(format!("{}/loadmaster/status", env.base))
         .send()
@@ -321,7 +321,7 @@ fn supervisor_end_to_end() {
         .unwrap();
     for m in v_status.as_array().unwrap() {
         for section in ["traffic", "resources", "queue"] {
-            assert_eq!(m[section], serde_json::json!({}), "{m}");
+            assert!(m[section].is_object(), "{m}");
         }
     }
     let ids: Vec<&str> = v["data"]

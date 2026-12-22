@@ -66,6 +66,10 @@ pub fn diff(a: &Lockfile, b: &Lockfile) -> Vec<Change> {
             ("proxy.listen", l.proxy.listen.clone()),
             ("proxy.idle_unload_s", l.proxy.idle_unload_s.to_string()),
             ("proxy.load_timeout_s", l.proxy.load_timeout_s.to_string()),
+            (
+                "proxy.queue_timeout_s",
+                format!("{:?}", l.proxy.queue_timeout_s),
+            ),
         ]
     };
     for ((field, from), (_, to)) in host(a).into_iter().zip(host(b)) {

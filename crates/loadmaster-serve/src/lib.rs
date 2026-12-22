@@ -5,13 +5,14 @@ pub mod evict;
 pub mod metrics;
 pub mod process;
 pub mod proxy;
+pub mod queue;
 pub mod supervisor;
 
 use std::sync::Arc;
 use std::time::Duration;
 
 pub use proxy::Routes;
-pub use supervisor::{ModelSpec, Options, State, Status, Supervisor};
+pub use supervisor::{ModelSpec, Options, QueueOptions, State, Status, Supervisor};
 use tokio::sync::Notify;
 
 /// Serve until `/loadmaster/shutdown`, Ctrl-C or SIGTERM, then stop every model.

@@ -22,6 +22,9 @@ pub fn to_toml(l: &Lockfile) -> String {
         "load_timeout_s",
         &l.proxy.load_timeout_s.to_string(),
     );
+    if let Some(t) = l.proxy.queue_timeout_s {
+        kv_raw(&mut o, "queue_timeout_s", &t.to_string());
+    }
     for m in &l.models {
         model(&mut o, m);
     }

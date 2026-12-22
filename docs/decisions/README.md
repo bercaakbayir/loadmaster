@@ -42,7 +42,7 @@ feature, and its row gets a link then. A new decision outside this list starts a
 | 0023 | Ollama registry |
 | 0024 | gc |
 | 0025 | Outdated |
-| 0026 | Request queue |
+| [0026](0026-request-queue.md) | Request queue (written) |
 | 0027 | Parallel slots |
 | 0028 | Context fit at request time |
 | 0029 | Co-residency planning |

@@ -23,6 +23,7 @@ use axum::routing::{get, post};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 
+use crate::queue::RETRY_AFTER_S;
 use crate::supervisor::{Error, Supervisor};
 
 /// Requests carry images as base64; allow large bodies.
@@ -104,16 +105,22 @@ fn error(status: StatusCode, message: impl Into<String>, code: &str) -> Response
 fn sup_error(e: Error) -> Response {
     match &e {
         Error::Unknown(_) => error(StatusCode::NOT_FOUND, e.to_string(), "model_not_found"),
-        Error::Timeout(_) => {
-            let mut r = error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                format!("{e}; retry shortly"),
-                "model_loading",
-            );
+        Error::Timeout { loading, .. } => {
+            let code = if *loading {
+                "model_loading"
+            } else {
+                "queue_timeout"
+            };
+            let mut r = error(StatusCode::SERVICE_UNAVAILABLE, e.to_string(), code);
             r.headers_mut()
-                .insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
+                .insert(header::RETRY_AFTER, HeaderValue::from(RETRY_AFTER_S));
             r
         }
+        Error::Closed => error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            e.to_string(),
+            "shutting_down",
+        ),
         Error::CannotFit { .. } => error(
             StatusCode::SERVICE_UNAVAILABLE,
             e.to_string(),

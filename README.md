@@ -284,7 +284,9 @@ is honoured). Errors exit 3.
   largest `--max-model-len`; exl3 plans emit a tabbyAPI config. Same inputs, same bytes out.
 - **Serve.** `up` starts runtimes on demand behind one proxy port, unloads the least recently
   used idle model when a request needs room (`keep_warm` models last, models mid-request
-  never), restarts crashes with backoff, and exposes `/metrics`. On Apple Silicon the budget
+  never), restarts crashes with backoff, and exposes `/metrics`. Requests wait in one queue, in
+  arrival order, for a load, a free slot or a swap; one that waits too long gets a 503 that
+  says why and when to retry. On Apple Silicon the budget
   is also capped by free RAM.
 - **Probe.** Ten declarative fixtures (tool calls single, parallel, nested, round-trip;
   strict, union and enum/pattern schemas; streamed tool calls; reasoning leaks; the chat

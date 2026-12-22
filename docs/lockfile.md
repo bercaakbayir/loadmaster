@@ -19,6 +19,7 @@ headroom_gb = 0.78                       # shared reserve, counted once across m
 listen = "127.0.0.1:8080"                # one OpenAI-compatible port for every model
 idle_unload_s = 600                      # unload after this long without requests; 0 = never
 load_timeout_s = 300                     # a request waits this long for a load, then 503
+queue_timeout_s = 600                    # optional: the longest a request waits in the queue (default: load_timeout_s)
 
 [[model]]
 name = "qwen3-coder"                     # what clients send as `model`

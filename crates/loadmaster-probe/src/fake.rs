@@ -121,6 +121,9 @@ pub struct Config {
     pub chat_template: String,
     /// Prompt and generation speed (tokens/s) reported in llama.cpp `/completion` timings.
     pub speed: (f64, f64),
+    /// Take real time: a plain text answer is `max_tokens` tokens long, one token per
+    /// streamed chunk, and arrives at `speed`. For tests of live measurements.
+    pub pace: bool,
 }
 
 impl Default for Config {
@@ -131,6 +134,7 @@ impl Default for Config {
             impersonate: Impersonate::LlamaCpp,
             chat_template: "{% for m in messages %}{{ m.content }}{% endfor %}".into(),
             speed: (1000.0, 50.0),
+            pace: false,
         }
     }
 }
@@ -497,7 +501,11 @@ async fn chat(State(f): St, axum::Json(req): axum::Json<Value>) -> Response {
     let n = f.requests.fetch_add(1, Ordering::SeqCst);
     let id = format!("chatcmpl-fake{n}");
     let stream = req["stream"].as_bool().unwrap_or(false);
-    match decide(&f, &req) {
+    let reply = decide(&f, &req);
+    if f.cfg.pace && matches!(reply, Reply::Text { .. }) {
+        return paced(&f, &id, &req, stream).await;
+    }
+    match reply {
         // A server error after streaming began arrives as an SSE `error` event.
         reply @ Reply::Error(status, _) if stream && status.is_server_error() => {
             sse(&f, &id, reply, &req)
@@ -534,6 +542,62 @@ async fn chat(State(f): St, axum::Json(req): axum::Json<Value>) -> Response {
             axum::Json(completion(&f, &id, msg, "tool_calls", &req)).into_response()
         }
     }
+}
+
+/// A text answer that takes real time (see [`Config::pace`]): the prompt is processed at
+/// the prompt speed, then one token per chunk arrives at the generation speed.
+async fn paced(f: &Fake, id: &str, req: &Value, stream: bool) -> Response {
+    use futures_util::StreamExt;
+    let (prompt_n, predicted_n) = chat_counts(req);
+    let (pp, tg) = f.cfg.speed;
+    let prompt = std::time::Duration::from_secs_f64(prompt_n as f64 / pp);
+    let token = std::time::Duration::from_secs_f64(1.0 / tg);
+    let usage = json!({ "prompt_tokens": prompt_n, "completion_tokens": predicted_n,
+        "total_tokens": prompt_n + predicted_n });
+    if !stream {
+        tokio::time::sleep(prompt + token * predicted_n as u32).await;
+        let msg = json!({ "role": "assistant", "content": "tok ".repeat(predicted_n as usize) });
+        let mut c = completion(f, id, msg, "length", req);
+        c["usage"] = usage;
+        return axum::Json(c).into_response();
+    }
+    let chunk = |delta: Value, finish: Option<&str>| {
+        json!({ "id": id, "object": "chat.completion.chunk", "created": 0, "model": f.cfg.model,
+            "choices": [{ "index": 0, "delta": delta, "finish_reason": finish }] })
+    };
+    let event = |v: &Value| format!("data: {v}\n\n");
+    // Each event with the time to wait before it.
+    let mut events = vec![(
+        std::time::Duration::ZERO,
+        event(&chunk(json!({ "role": "assistant" }), None)),
+    )];
+    for i in 0..predicted_n {
+        let wait = if i == 0 { prompt + token } else { token };
+        events.push((wait, event(&chunk(json!({ "content": "tok " }), None))));
+    }
+    let mut last = chunk(json!({}), Some("length"));
+    if let Some(t) = chat_timings(f, req) {
+        last["timings"] = t;
+    }
+    events.push((std::time::Duration::ZERO, event(&last)));
+    if req["stream_options"]["include_usage"] == json!(true) {
+        let mut u = chunk(json!({}), None);
+        u["choices"] = json!([]);
+        u["usage"] = usage;
+        events.push((std::time::Duration::ZERO, event(&u)));
+    }
+    events.push((std::time::Duration::ZERO, "data: [DONE]\n\n".into()));
+    let body = Body::from_stream(
+        futures_util::stream::iter(events).then(|(wait, e)| async move {
+            tokio::time::sleep(wait).await;
+            Ok::<_, std::io::Error>(e)
+        }),
+    );
+    Response::builder()
+        .header(header::CONTENT_TYPE, "text/event-stream")
+        .header(header::CACHE_CONTROL, "no-cache")
+        .body(body)
+        .expect("static response")
 }
 
 fn completion(f: &Fake, id: &str, message: Value, finish: &str, req: &Value) -> Value {

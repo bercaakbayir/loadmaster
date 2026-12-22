@@ -221,6 +221,7 @@ async fn forward(
             backend = backend.header(k, v);
         }
     }
+    let watch = observe::start(&app, &req);
     let resp = match backend.send().await {
         Ok(r) => r,
         Err(e) => {
@@ -237,7 +238,7 @@ async fn forward(
             out = out.header(k, v);
         }
     }
-    let stream = observe::wrap(&app, &req, lease, resp.bytes_stream());
+    let stream = observe::wrap(watch, lease, resp.bytes_stream());
     out.body(Body::from_stream(stream)).unwrap_or_else(|e| {
         error(
             StatusCode::BAD_GATEWAY,

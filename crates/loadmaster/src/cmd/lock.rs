@@ -91,7 +91,7 @@ pub(crate) fn sha256(m: &ModelInfo, no_hash: bool) -> anyhow::Result<Option<Stri
 }
 
 /// A served name for a model: the Ollama name, the HF repo, or the file stem.
-fn default_name(m: &ModelInfo) -> String {
+pub(crate) fn default_name(m: &ModelInfo) -> String {
     let raw = match &m.source {
         Source::Ollama { name, .. } => name.clone(),
         Source::HfCache { repo, .. } if m.path.is_dir() => {
@@ -121,7 +121,7 @@ fn unique(lock: &Lockfile, base: String) -> String {
         .expect("some suffix is free")
 }
 
-fn host(gpu: &loadmaster_hw::Gpu) -> Host {
+pub(crate) fn host(gpu: &loadmaster_hw::Gpu) -> Host {
     Host {
         gpu: gpu.name.clone(),
         vram_gb: gb(gpu.total_bytes),
@@ -262,6 +262,7 @@ pub fn add(args: AddArgs) -> anyhow::Result<ExitCode> {
         runtime: args
             .runtime
             .map_or_else(|| super::default_runtime(&m), Into::into),
+        parallel: args.parallel.unwrap_or_default(),
         ..PlanRequest::default()
     };
     let Some(mut e) = entry(&m, name, &snap, &gpu, &req, args.no_hash)? else {
@@ -286,7 +287,8 @@ pub fn add(args: AddArgs) -> anyhow::Result<ExitCode> {
 }
 
 /// `plan --update NAME`: re-plan an entry, keeping what the user chose (name, source,
-/// aliases, keep_warm, env, runtime_bin, idle timeout).
+/// aliases, keep_warm, env, runtime_bin, idle timeout, and the slot count unless
+/// `--parallel` gives another).
 pub fn update(args: PlanArgs) -> anyhow::Result<ExitCode> {
     let old = Lockfile::load(&args.lock)?;
     let entry = old
@@ -301,6 +303,11 @@ pub fn update(args: PlanArgs) -> anyhow::Result<ExitCode> {
     let req = PlanRequest {
         ctx: Some(args.ctx.unwrap_or(entry.ctx)),
         runtime,
+        // `--parallel` changes the slots; without it the entry keeps its own.
+        parallel: args
+            .parallel
+            .or(entry.parallel.map(loadmaster_plan::Parallel::Slots))
+            .unwrap_or_default(),
         ..PlanRequest::default()
     };
     let p = match loadmaster_plan::plan(&m, &snap, &gpu, &req) {
@@ -319,6 +326,7 @@ pub fn update(args: PlanArgs) -> anyhow::Result<ExitCode> {
         .find(|x| x.name == entry.name)
         .expect("found above");
     slot.ctx = fresh.ctx;
+    slot.parallel = fresh.parallel;
     slot.footprint_gb = fresh.footprint_gb;
     slot.flags = fresh.flags;
     slot.mmproj = fresh.mmproj.or(slot.mmproj.take());

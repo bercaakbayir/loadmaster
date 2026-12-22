@@ -1,10 +1,12 @@
 //! Supervisor: process manager, footprint-based eviction, OpenAI-compatible proxy,
 //! health checks and `/metrics`.
 
+pub mod context;
 pub mod evict;
 pub mod metrics;
 pub mod process;
 pub mod proxy;
+pub mod queue;
 pub mod recorder;
 pub mod sampler;
 pub mod supervisor;
@@ -13,7 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub use proxy::Routes;
-pub use supervisor::{ModelSpec, Options, State, Status, Supervisor};
+pub use supervisor::{Group, ModelSpec, Options, QueueOptions, State, Status, Supervisor};
 use tokio::sync::Notify;
 
 /// Serve until `/loadmaster/shutdown`, Ctrl-C or SIGTERM, then stop every model.
@@ -43,6 +45,7 @@ pub async fn serve_recording(
             loop {
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 sup.reap_idle().await;
+                sup.restore_group();
             }
         })
     };

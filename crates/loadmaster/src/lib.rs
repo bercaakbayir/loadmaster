@@ -202,6 +202,9 @@ struct AddArgs {
     name: Option<String>,
     #[arg(long)]
     ctx: Option<u32>,
+    /// Parallel llama-server slots, each with the full context: a number, or `auto`.
+    #[arg(long, value_name = "N|auto", value_parser = parse_parallel)]
+    parallel: Option<loadmaster_plan::Parallel>,
     #[arg(long, value_enum)]
     runtime: Option<Runtime>,
     /// Extra names the proxy maps to this model.
@@ -224,6 +227,10 @@ struct UpArgs {
     /// models.lock.
     #[arg(long)]
     verify: bool,
+    /// Load every model of this models.lock group and keep them loaded together
+    /// (`plan A B --group NAME` writes one).
+    #[arg(long, value_name = "NAME")]
+    group: Option<String>,
     #[command(flatten)]
     lock: LockArgs,
     #[command(flatten)]
@@ -284,6 +291,17 @@ pub(crate) struct HwArgs {
     pub(crate) hw_file: Option<PathBuf>,
 }
 
+/// `--parallel`: a slot count, or `auto`.
+fn parse_parallel(s: &str) -> Result<loadmaster_plan::Parallel, String> {
+    match s {
+        "auto" => Ok(loadmaster_plan::Parallel::Auto),
+        _ => match s.parse::<u32>() {
+            Ok(n) if n > 0 => Ok(loadmaster_plan::Parallel::Slots(n)),
+            _ => Err("a number of slots (1 or more), or `auto`".to_owned()),
+        },
+    }
+}
+
 #[derive(Args)]
 struct PlanArgs {
     /// A .gguf file (any part of a split model), a Hugging Face model directory, a name
@@ -292,10 +310,15 @@ struct PlanArgs {
     /// Hub models not in the local cache are planned from their headers (a few MB), not
     /// downloaded.
     model: String,
-    /// More models, to plan together with the first (`cmd/plan_set.rs`). Hidden until that
-    /// is built.
-    #[arg(hide = true)]
+    /// More models: plan all of them to stay in memory together (GGUF, llama.cpp).
     more_models: Vec<String>,
+    /// With two or more models: write their settings to models.lock as this group, for
+    /// `loadmaster up --group NAME`.
+    #[arg(long, value_name = "NAME", requires = "more_models")]
+    group: Option<String>,
+    /// With two or more models: when they do not fit, keep part of one on the CPU.
+    #[arg(long, requires = "more_models")]
+    offload: bool,
     /// Use only Hub headers already cached; never touch the network.
     #[arg(long)]
     offline: bool,
@@ -306,6 +329,10 @@ struct PlanArgs {
     /// Context length in tokens. Default: the largest that fits fully on the GPU.
     #[arg(long)]
     ctx: Option<u32>,
+    /// Parallel llama-server slots, each with the full context: a number, or `auto` for
+    /// the most that fit (up to 8). Default: one slot.
+    #[arg(long, value_name = "N|auto", value_parser = parse_parallel)]
+    parallel: Option<loadmaster_plan::Parallel>,
     #[arg(long, value_enum, default_value_t = Runtime::LlamaCpp)]
     runtime: Runtime,
     /// Keep a vision or audio model's projector on the CPU (llama.cpp `--no-mmproj-offload`).

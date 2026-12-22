@@ -1,8 +1,9 @@
 //! Stage 2: wait for the model, and take a lease on it.
 //!
-//! Today: ask the supervisor, which loads the model if needed (and evicts others for the
-//! room) and waits at most the load timeout. A queue, or a limit on parallel requests,
-//! goes here.
+//! The supervisor's queue does the waiting (ADR 0026): the request takes its turn in arrival
+//! order while the model loads, while its parallel slots are in use, or while other models
+//! finish their requests to make room. A request that waits the whole limit is refused with
+//! a 503 that says what it waited for, and a `Retry-After` header.
 
 use axum::response::Response;
 

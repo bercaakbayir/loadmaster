@@ -27,6 +27,7 @@ pub fn run(args: PlanArgs) -> anyhow::Result<ExitCode> {
         runtime: args.runtime.into(),
         mmproj_offload: !args.no_mmproj_offload,
         extra_gpus,
+        parallel: args.parallel.unwrap_or_default(),
         ..PlanRequest::default()
     };
     match loadmaster_plan::plan(&model, &snap, &gpu, &req) {

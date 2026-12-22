@@ -124,6 +124,9 @@ pub struct Config {
     /// Take real time: a plain text answer is `max_tokens` tokens long, one token per
     /// streamed chunk, and arrives at `speed`. For tests of live measurements.
     pub pace: bool,
+    /// A chat completion waits this long before it answers, and a streamed one again
+    /// before each event: a stand-in for generation time.
+    pub reply_delay: std::time::Duration,
 }
 
 impl Default for Config {
@@ -135,6 +138,7 @@ impl Default for Config {
             chat_template: "{% for m in messages %}{{ m.content }}{% endfor %}".into(),
             speed: (1000.0, 50.0),
             pace: false,
+            reply_delay: std::time::Duration::ZERO,
         }
     }
 }
@@ -501,6 +505,9 @@ async fn chat(State(f): St, axum::Json(req): axum::Json<Value>) -> Response {
     let n = f.requests.fetch_add(1, Ordering::SeqCst);
     let id = format!("chatcmpl-fake{n}");
     let stream = req["stream"].as_bool().unwrap_or(false);
+    if !f.cfg.reply_delay.is_zero() {
+        tokio::time::sleep(f.cfg.reply_delay).await;
+    }
     let reply = decide(&f, &req);
     if f.cfg.pace && matches!(reply, Reply::Text { .. }) {
         return paced(&f, &id, &req, stream).await;
@@ -724,9 +731,17 @@ fn sse(f: &Fake, id: &str, reply: Reply, req: &Value) -> Response {
         }
         events.push("data: [DONE]\n\n".into());
     }
-    let body = Body::from_stream(futures_util::stream::iter(
-        events.into_iter().map(Ok::<_, std::io::Error>),
-    ));
+    let delay = f.cfg.reply_delay;
+    let events = futures_util::stream::iter(events.into_iter().map(Ok::<_, std::io::Error>));
+    let body = if delay.is_zero() {
+        Body::from_stream(events)
+    } else {
+        use futures_util::StreamExt;
+        Body::from_stream(events.then(move |event| async move {
+            tokio::time::sleep(delay).await;
+            event
+        }))
+    };
     Response::builder()
         .header(header::CONTENT_TYPE, "text/event-stream")
         .header(header::CACHE_CONTROL, "no-cache")

@@ -76,7 +76,12 @@ async fn load_timeout_while_not_ready() {
     o.max_restarts = 0;
     // Never answers /health.
     let sup = Supervisor::new(o, vec![spec(&dir, "slow", "sleep 60", 10)]);
-    assert!(matches!(sup.acquire("slow").await, Err(Error::Timeout(_))));
+    let err = sup.acquire("slow").await.err().unwrap();
+    assert!(matches!(err, Error::Timeout { loading: true, .. }), "{err}");
+    assert_eq!(
+        err.to_string(),
+        "`slow` waited 0.3s in the queue, the limit: it is still loading; retry in 5s"
+    );
     sup.shutdown().await;
     assert!(matches!(
         sup.status()[0].state,

@@ -19,6 +19,8 @@ headroom_gb = 0.78                       # shared reserve, counted once across m
 listen = "127.0.0.1:8080"                # one OpenAI-compatible port for every model
 idle_unload_s = 600                      # unload after this long without requests; 0 = never
 load_timeout_s = 300                     # a request waits this long for a load, then 503
+queue_timeout_s = 600                    # optional: the longest a request waits in the queue (default: load_timeout_s)
+context_fit = "route"                    # optional: a prompt over the context goes to a larger entry of the same model ("route", default), is refused ("reject"), or is not checked ("off")
 
 [[model]]
 name = "qwen3-coder"                     # what clients send as `model`
@@ -26,9 +28,10 @@ source = "hf://unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF/Qwen3-Coder-30B-A3B-Ins
 sha256 = "..."                           # optional; from the store when it names files by hash
 runtime = "llama.cpp"                    # llama.cpp | vllm | exl3
 runtime_bin = "llama-server"             # on PATH, or absolute
-ctx = 65536                              # frozen
+ctx = 65536                              # frozen; with `parallel`, the context of each slot
+parallel = 2                             # optional, llama.cpp: slots; `up` starts with -c ctx x parallel -np parallel
 footprint_gb = 21.4                      # frozen; GPU GiB including headroom
-flags = ["-ngl", "49", "--n-cpu-moe", "12", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "-np", "1", "--jinja"]
+flags = ["-ngl", "49", "--n-cpu-moe", "12", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "--jinja"]  # without `parallel`: also "-np", "1"
 mmproj = "..."                           # optional vision projector (llama.cpp --mmproj)
 env = ["CUDA_VISIBLE_DEVICES=0"]         # optional KEY=VALUE for the runtime process
 keep_warm = true                         # preloaded, never idle-unloaded, evicted last
@@ -41,6 +44,10 @@ verdict = "partial"                      # pass | partial | fail
 failures = ["parallel_serialised"]
 runtime_version = "llama.cpp b6700"      # `status` marks the verdict stale if this changes
 checked_at = "2026-12-01T10:00:00Z"
+
+[[group]]                                # optional: models that stay in memory together (docs/co-residency.md)
+name = "desk"
+models = ["qwen3-coder", "embed"]        # names of [[model]] entries, two or more
 ```
 
 ## Sources

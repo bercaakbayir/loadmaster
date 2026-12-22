@@ -4,8 +4,8 @@
 //! Both are built from metric sources, in the order of [`Metrics::sources`]. Each source
 //! has its own file and keeps its own numbers. A feature that measures something fills in
 //! its source file and edits nothing else: [`lifecycle`] holds the load and eviction
-//! counters, [`traffic`] the live speed, and [`resources`] and [`queue`] are empty until they
-//! are built.
+//! counters, [`traffic`] the live speed, [`resources`] the measured memory, CPU and GPU, and
+//! [`queue`] the request queue.
 
 pub mod lifecycle;
 pub mod queue;
@@ -134,5 +134,8 @@ mod tests {
         let sections = after_some_events().status("alpha");
         let keys: Vec<&str> = sections.keys().map(String::as_str).collect();
         assert_eq!(keys, ["queue", "resources", "traffic"]);
+        for key in keys {
+            assert!(sections[key].is_object(), "{key}");
+        }
     }
 }

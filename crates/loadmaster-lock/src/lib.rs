@@ -6,6 +6,7 @@
 //! Unknown keys are errors.
 
 mod diff;
+mod group;
 pub mod import;
 mod write;
 
@@ -18,6 +19,7 @@ use loadmaster_plan::{Plan, Runtime};
 use serde::{Deserialize, Serialize};
 
 pub use diff::{Change, diff};
+pub use group::Group;
 
 pub const VERSION: u32 = 1;
 pub const FILE_NAME: &str = "models.lock";
@@ -34,6 +36,9 @@ pub struct Lockfile {
     pub proxy: Proxy,
     #[serde(default, rename = "model")]
     pub models: Vec<Model>,
+    /// Models that stay in memory together (ADR 0029).
+    #[serde(default, rename = "group", skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<Group>,
 }
 
 /// The machine the entries were planned on. Informational: a mismatch at `up` is a warning.
@@ -211,6 +216,7 @@ impl Lockfile {
             host,
             proxy: Proxy::default(),
             models: Vec::new(),
+            groups: Vec::new(),
         }
     }
 
@@ -327,6 +333,7 @@ impl Lockfile {
                 }
             }
         }
+        self.group_problems(&mut out);
         out
     }
 

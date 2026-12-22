@@ -422,3 +422,64 @@ fn a_plan_with_slots_records_them_beside_the_context_of_one_slot() {
         "{problems}"
     );
 }
+
+/// ADR 0029: a set that only just fits its plan also fits the server, which adds up the
+/// rounded footprints of the lockfile.
+#[test]
+fn a_tight_planned_set_fits_the_rounded_server_budget() {
+    use loadmaster_hw::FakeHw;
+    use loadmaster_lock::{gb, gb_to_bytes};
+    use loadmaster_plan::set::{Input, SetOutcome, SetRequest, plan_set};
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/gguf/qwen3.5-0.8b/Qwen3.5-0.8B-Q4_K_M.gguf");
+    let info = loadmaster_model::ModelInfo::open(&root).unwrap();
+    let names = ["a", "b", "c", "d", "e", "f"];
+    let inputs = names.map(|name| Input { name, model: &info });
+    let mut hw = FakeHw::rtx_4090().0;
+    let mut plan = |usable: Option<u64>| {
+        if let Some(b) = usable {
+            hw.gpus[0].usable_bytes = b;
+        }
+        let req = SetRequest {
+            ctx: Some(8192),
+            ..Default::default()
+        };
+        match plan_set(&inputs, &hw, &hw.gpus, &req).unwrap() {
+            SetOutcome::Fits { set } => *set,
+            SetOutcome::CannotFit { .. } => panic!("does not fit"),
+        }
+    };
+    let bytes = plan(None).gpu_bytes;
+    let set = plan(Some(bytes));
+    assert_eq!(set.gpu_bytes, bytes, "not one byte to spare");
+
+    let mut l = sample();
+    let members = set
+        .members
+        .iter()
+        .map(|m| Model::from_plan(&m.name, "m.gguf".into(), None, &m.plan))
+        .collect();
+    l.set_group("all", members);
+    let headroom = gb_to_bytes(gb(set.gpus[0].headroom));
+    let sum: u64 = l
+        .group("all")
+        .unwrap()
+        .models
+        .iter()
+        .map(|m| gb_to_bytes(l.model(m).unwrap().footprint_gb.unwrap()) - headroom)
+        .sum();
+    assert!(sum <= bytes - headroom, "{sum} > {}", bytes - headroom);
+
+    // The group survives a round trip, and its mistakes are named.
+    let text = l.to_toml();
+    let back = parse(&text).unwrap();
+    assert_eq!(
+        (back.groups.clone(), back.to_toml()),
+        (l.groups.clone(), text)
+    );
+    assert!(!sample().to_toml().contains("group"));
+    l.groups[0].models = vec!["a".into(), "a".into(), "nope".into()];
+    let problems = l.problems().join("; ");
+    assert!(problems.contains("no model named `nope`"), "{problems}");
+    assert!(problems.contains("`a` is listed twice"), "{problems}");
+}

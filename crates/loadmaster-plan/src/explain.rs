@@ -1,12 +1,14 @@
 //! Human-readable output: the short summary (verdict first, one fact per line) and the
 //! `--explain` breakdown, grouped as WEIGHT (what the load is) and BALANCE (where it goes).
 
+mod set;
 mod style;
 
 use std::fmt::Write;
 
 use loadmaster_hw::Gpu;
 
+pub use set::{set_explain, set_no_fit, set_summary};
 pub use style::Style;
 
 use crate::{NoFit, Plan, Term, WarningKind, emit, gib};

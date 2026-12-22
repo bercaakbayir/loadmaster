@@ -91,7 +91,7 @@ pub(crate) fn sha256(m: &ModelInfo, no_hash: bool) -> anyhow::Result<Option<Stri
 }
 
 /// A served name for a model: the Ollama name, the HF repo, or the file stem.
-fn default_name(m: &ModelInfo) -> String {
+pub(crate) fn default_name(m: &ModelInfo) -> String {
     let raw = match &m.source {
         Source::Ollama { name, .. } => name.clone(),
         Source::HfCache { repo, .. } if m.path.is_dir() => {
@@ -121,7 +121,7 @@ fn unique(lock: &Lockfile, base: String) -> String {
         .expect("some suffix is free")
 }
 
-fn host(gpu: &loadmaster_hw::Gpu) -> Host {
+pub(crate) fn host(gpu: &loadmaster_hw::Gpu) -> Host {
     Host {
         gpu: gpu.name.clone(),
         vram_gb: gb(gpu.total_bytes),

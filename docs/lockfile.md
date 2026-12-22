@@ -44,6 +44,10 @@ verdict = "partial"                      # pass | partial | fail
 failures = ["parallel_serialised"]
 runtime_version = "llama.cpp b6700"      # `status` marks the verdict stale if this changes
 checked_at = "2026-12-01T10:00:00Z"
+
+[[group]]                                # optional: models that stay in memory together (docs/co-residency.md)
+name = "desk"
+models = ["qwen3-coder", "embed"]        # names of [[model]] entries, two or more
 ```
 
 ## Sources

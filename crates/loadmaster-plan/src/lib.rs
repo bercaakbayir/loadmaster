@@ -7,6 +7,7 @@ pub mod alternatives;
 pub mod emit;
 pub mod explain;
 pub mod footprint;
+pub mod set;
 pub mod speed;
 mod vllm;
 

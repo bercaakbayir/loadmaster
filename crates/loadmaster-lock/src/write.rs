@@ -31,6 +31,11 @@ pub fn to_toml(l: &Lockfile) -> String {
     for m in &l.models {
         model(&mut o, m);
     }
+    for g in &l.groups {
+        writeln!(o, "\n[[group]]").unwrap();
+        kv_str(&mut o, "name", &g.name);
+        kv_raw(&mut o, "models", &array(&g.models));
+    }
     o
 }
 

@@ -45,4 +45,4 @@ feature, and its row gets a link then. A new decision outside this list starts a
 | [0026](0026-request-queue.md) | Request queue (written) |
 | [0027](0027-parallel-slots.md) | Parallel slots (written) |
 | [0028](0028-context-fit.md) | Context fit at request time (written) |
-| 0029 | Co-residency planning |
+| [0029](0029-co-residency.md) | Co-residency planning (written) |

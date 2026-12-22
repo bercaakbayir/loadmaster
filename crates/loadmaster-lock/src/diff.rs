@@ -101,5 +101,22 @@ pub fn diff(a: &Lockfile, b: &Lockfile) -> Vec<Change> {
             out.push(Change::Added(n.name.clone()));
         }
     }
+    for g in &a.groups {
+        match b.group(&g.name) {
+            None => out.push(Change::Removed(format!("group {}", g.name))),
+            Some(n) if n.models != g.models => out.push(Change::Field {
+                model: format!("group {}", g.name),
+                field: "models",
+                from: g.models.join(" "),
+                to: n.models.join(" "),
+            }),
+            Some(_) => {}
+        }
+    }
+    for g in &b.groups {
+        if a.group(&g.name).is_none() {
+            out.push(Change::Added(format!("group {}", g.name)));
+        }
+    }
     out
 }

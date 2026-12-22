@@ -306,10 +306,15 @@ struct PlanArgs {
     /// Hub models not in the local cache are planned from their headers (a few MB), not
     /// downloaded.
     model: String,
-    /// More models, to plan together with the first (`cmd/plan_set.rs`). Hidden until that
-    /// is built.
-    #[arg(hide = true)]
+    /// More models: plan all of them to stay in memory together (GGUF, llama.cpp).
     more_models: Vec<String>,
+    /// With two or more models: write their settings to models.lock as this group, for
+    /// `loadmaster up --group NAME`.
+    #[arg(long, value_name = "NAME", requires = "more_models")]
+    group: Option<String>,
+    /// With two or more models: when they do not fit, keep part of one on the CPU.
+    #[arg(long, requires = "more_models")]
+    offload: bool,
     /// Use only Hub headers already cached; never touch the network.
     #[arg(long)]
     offline: bool,

@@ -575,6 +575,19 @@ fn commands_not_built_yet_exit_3_and_say_so() {
 }
 
 #[test]
+fn state_db_flag_parses_and_a_stub_creates_no_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("state.db");
+    for name in ["bench", "history"] {
+        let o = run(&[name, "--state-db", db.to_str().unwrap()]);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(3), "{name}: {err}");
+        assert!(err.contains("not built yet"), "{name}: {err}");
+    }
+    assert!(!db.exists());
+}
+
+#[test]
 fn plan_with_two_models_goes_to_the_set_planner() {
     let o = run(&["plan", QWEN3_8B, QWEN3_30B]);
     assert_eq!(o.status.code(), Some(3));

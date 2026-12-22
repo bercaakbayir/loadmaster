@@ -5,7 +5,10 @@ use std::process::ExitCode;
 
 /// Measure a model's real speed and memory use on this machine.
 #[derive(clap::Args)]
-pub struct Args {}
+pub struct Args {
+    #[command(flatten)]
+    state: super::StateArgs,
+}
 
 pub fn run(_args: Args) -> anyhow::Result<ExitCode> {
     Err(super::not_built("bench"))

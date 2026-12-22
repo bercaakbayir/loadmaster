@@ -33,7 +33,7 @@ feature, and its row gets a link then. A new decision outside this list starts a
 
 | ADR | Reserved for |
 |---|---|
-| 0017 | State database |
+| [0017](0017-state-database.md) | State database (written) |
 | 0018 | Bench |
 | 0019 | Traffic metrics |
 | 0020 | Resource sampling |

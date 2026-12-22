@@ -20,6 +20,7 @@ loadmaster-store = { path = "crates/loadmaster-store", version = "0.3.0" }
 loadmaster-lock = { path = "crates/loadmaster-lock", version = "0.3.0" }
 loadmaster-serve = { path = "crates/loadmaster-serve", version = "0.3.0" }
 loadmaster-probe = { path = "crates/loadmaster-probe", version = "0.3.0" }
+loadmaster-state = { path = "crates/loadmaster-state", version = "0.3.0" }
 
 # See docs/decisions/0002-dependencies.md before adding or substituting.
 anyhow = "1.0"

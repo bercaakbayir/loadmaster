@@ -28,6 +28,26 @@ pub fn not_built(what: &str) -> anyhow::Error {
     anyhow::anyhow!("`loadmaster {what}` is not built yet; it is planned for loadmaster 0.4.0")
 }
 
+/// Where the state database is. A command that stores or reads measured numbers flattens
+/// this into its own arguments (`#[command(flatten)] state: crate::cmd::StateArgs`).
+#[derive(clap::Args)]
+pub struct StateArgs {
+    /// The state database file (default: `$LOADMASTER_STATE_DB`, else `state.db` in
+    /// `$LOADMASTER_HOME` or `~/.loadmaster`).
+    #[arg(long, value_name = "FILE")]
+    pub state_db: Option<std::path::PathBuf>,
+}
+
+impl StateArgs {
+    /// Open the state database, creating it if needed.
+    // The stubs do not open it; the first command that stores numbers does.
+    #[allow(dead_code)]
+    pub fn open(&self) -> anyhow::Result<loadmaster_state::Db> {
+        let path = loadmaster_state::locate(self.state_db.as_deref(), |k| std::env::var(k).ok())?;
+        Ok(loadmaster_state::Db::open(&path)?)
+    }
+}
+
 /// The hardware snapshot: `--pretend`, replayed from `--hw-file`, or detected.
 pub fn snapshot(hw: &crate::HwArgs) -> anyhow::Result<HwSnapshot> {
     if let Some(spec) = &hw.pretend {

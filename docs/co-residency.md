@@ -49,4 +49,15 @@ $ lm up --group desk
 This adds an entry per model, or updates the entry the model already has, and names them in
 a `[[group]]`. `lm up --group desk` loads all of them and keeps them loaded together.
 
+While the group is active:
+
+- Its models never push each other out, and they do not unload when idle.
+- A request for another model still works. If there is no room, one or more models of the
+  group stop. They load again after the other model was unused for 10 seconds.
+- `lm status` shows the group and which of its models are ready:
+  `GROUP desk is active, 1 of 2 ready: qwen3-8b, nomic-embed-text (stopped)`.
+- A model you stop with `POST /loadmaster/unload/<name>` stays out until a request names it.
+
+`lm up` refuses a group that does not fit the machine. Plan it again there.
+
 The rules and the formula are in [ADR 0029](decisions/0029-co-residency.md).

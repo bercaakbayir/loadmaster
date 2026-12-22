@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub use proxy::Routes;
-pub use supervisor::{ModelSpec, Options, QueueOptions, State, Status, Supervisor};
+pub use supervisor::{Group, ModelSpec, Options, QueueOptions, State, Status, Supervisor};
 use tokio::sync::Notify;
 
 /// Serve until `/loadmaster/shutdown`, Ctrl-C or SIGTERM, then stop every model.
@@ -32,6 +32,7 @@ pub async fn serve(
             loop {
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 sup.reap_idle().await;
+                sup.restore_group();
             }
         })
     };

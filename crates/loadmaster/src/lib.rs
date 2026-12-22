@@ -227,6 +227,10 @@ struct UpArgs {
     /// models.lock.
     #[arg(long)]
     verify: bool,
+    /// Load every model of this models.lock group and keep them loaded together
+    /// (`plan A B --group NAME` writes one).
+    #[arg(long, value_name = "NAME")]
+    group: Option<String>,
     #[command(flatten)]
     lock: LockArgs,
     #[command(flatten)]

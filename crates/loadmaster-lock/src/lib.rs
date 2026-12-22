@@ -435,6 +435,15 @@ impl Model {
         })
     }
 
+    /// How many GPUs a llama.cpp entry is split over (`--tensor-split`). Its footprint has
+    /// the headroom of each of them.
+    pub fn gpu_count(&self) -> u32 {
+        let split = self.flags.iter().position(|f| f == "--tensor-split");
+        split
+            .and_then(|at| self.flags.get(at + 1))
+            .map_or(1, |v| v.split(',').count() as u32)
+    }
+
     /// The context one request gets. With `parallel` that is `ctx`. An entry without it
     /// whose flags give llama-server several slots shares `ctx` over them.
     pub fn slot_ctx(&self) -> u32 {

@@ -4,6 +4,7 @@
 //! section has its own file and turns the `/loadmaster/status` answer into text. A feature
 //! that adds to the output fills in its own section file and edits nothing else.
 
+mod group;
 mod models;
 mod queue;
 mod resources;
@@ -30,8 +31,9 @@ pub(crate) struct Context<'a> {
 /// section that wants a blank line or a heading before it writes them itself.
 type Section = fn(&Context) -> String;
 
-const SECTIONS: [Section; 4] = [
+const SECTIONS: [Section; 5] = [
     models::render,
+    group::render,
     traffic::render,
     resources::render,
     queue::render,

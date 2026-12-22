@@ -79,6 +79,22 @@ whether it runs in the group or alone. To keep other settings for solo use, add 
 entry of the same model under another name. A group needs two or more different entries. A
 lockfile with no group keeps its bytes.
 
+**In the server.** `lm up --group NAME` makes one group active:
+
+- The group must exist, and its footprints must fit the budget of the machine. If not,
+  `up` ends with an error before it starts a model.
+- `up` loads every member, with the settings of its entry. A `keep_warm` model outside the
+  group loads at start only if it fits beside the group.
+- A member is never evicted to make room for another member, and is not idle-unloaded.
+- A request for a model outside the group follows the normal eviction rules (ADR 0026).
+  Members go last, like `keep_warm` models, and only as many as needed.
+- The group then returns. A missing member loads again when no request waits, and either it
+  fits beside what is loaded or every model outside the group was unused for 10 s. The
+  10 s is a choice, not a measurement: it lets a short exchange with the outside model go
+  on without two loads per message. A request for a missing member does not wait for it.
+- A member that you stopped with `POST /loadmaster/unload/<name>`, or that failed, stays
+  out until a request names it.
+
 **Determinism.** The result depends only on the model headers, the hardware snapshot and the
 flags. Ties are decided by the order of the arguments, then by GPU index.
 

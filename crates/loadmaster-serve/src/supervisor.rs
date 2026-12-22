@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -44,6 +44,18 @@ pub struct QueueOptions {
     /// Model name -> requests its backend serves at once; more wait in the queue. A model
     /// that is not listed has no limit.
     pub slots: HashMap<String, u32>,
+    /// Models to keep resident together.
+    pub group: Option<Group>,
+}
+
+/// The active co-residency group (ADR 0029). Its models must fit the budget together.
+#[derive(Debug, Clone)]
+pub struct Group {
+    pub name: String,
+    pub models: Vec<String>,
+    /// After a model outside the group took a member's place, the member returns when no
+    /// outside model was used for this long.
+    pub return_after: Duration,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -70,6 +82,10 @@ struct Model {
     spec: ModelSpec,
     /// The parallel slot limit; `None` is no limit.
     slots: Option<u32>,
+    /// In the active group.
+    group: bool,
+    /// The user unloaded it: the group does not bring it back until it is asked for.
+    held: AtomicBool,
     slot: std::sync::Mutex<Slot>,
     /// Woken on every state change.
     changed: Notify,
@@ -122,6 +138,9 @@ pub struct Status {
     /// The parallel slot limit; `None` is no limit.
     pub slots: Option<u32>,
     pub keep_warm: bool,
+    /// The active group this model is in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
     pub error: Option<String>,
     pub log: String,
 }
@@ -196,6 +215,7 @@ impl Drop for Ticket<'_> {
 pub struct Supervisor {
     opts: Options,
     queue_timeout: Duration,
+    group: Option<Group>,
     models: Vec<Model>,
     /// The request queue. Lock order: `sched`, then a model's `slot`.
     sched: std::sync::Mutex<Sched>,
@@ -225,11 +245,17 @@ impl Supervisor {
         let names: Vec<String> = specs.iter().map(|s| s.name.clone()).collect();
         Arc::new(Supervisor {
             queue_timeout: queue.timeout.unwrap_or(opts.load_timeout),
+            group: queue.group.clone(),
             opts,
             models: specs
                 .into_iter()
                 .map(|spec| Model {
                     slots: queue.slots.get(&spec.name).copied(),
+                    group: queue
+                        .group
+                        .as_ref()
+                        .is_some_and(|g| g.models.contains(&spec.name)),
+                    held: AtomicBool::new(false),
                     spec,
                     slot: std::sync::Mutex::new(Slot {
                         state: State::Stopped,
@@ -281,6 +307,7 @@ impl Supervisor {
     /// goes on after the request gave up.
     pub async fn acquire(self: &Arc<Self>, name: &str) -> Result<Lease, Error> {
         let idx = self.index(name)?;
+        self.models[idx].held.store(false, Ordering::SeqCst);
         self.metrics.request(name);
         let (tx, rx) = oneshot::channel();
         let seq = {
@@ -378,6 +405,7 @@ impl Supervisor {
                     bytes: m.spec.bytes,
                     last_used: m.lru.load(Ordering::SeqCst),
                     keep_warm: m.spec.keep_warm,
+                    group: m.group,
                 };
                 (view, slot.port)
             })
@@ -626,6 +654,7 @@ impl Supervisor {
     /// Unload a model now, also when it is serving (also clears a `failed` state).
     pub async fn unload(&self, name: &str) -> Result<(), Error> {
         let idx = self.index(name)?;
+        self.models[idx].held.store(true, Ordering::SeqCst);
         self.stop_idx(idx).await;
         Ok(())
     }
@@ -650,6 +679,7 @@ impl Supervisor {
                     let s = m.slot.lock().unwrap();
                     s.state == State::Ready
                         && !m.spec.keep_warm
+                        && !m.group
                         && !idle.is_zero()
                         && m.in_flight.load(Ordering::SeqCst) == 0
                         && sched.queue.depth(i) == 0
@@ -664,6 +694,61 @@ impl Supervisor {
                 tracing::info!("unloading {} after {}s idle", m.spec.name, idle.as_secs());
                 self.stop_idx(i).await;
             }
+        }
+    }
+
+    /// Bring back the models of the active group that made room for a model outside it;
+    /// run periodically. A member returns at once when it fits beside what is loaded, else
+    /// when nobody waits and no outside model was used for `return_after`. It takes its turn
+    /// in the queue, like a request. A member that failed or that the user unloaded stays out.
+    pub fn restore_group(self: &Arc<Self>) {
+        let Some(group) = &self.group else { return };
+        let missing: Vec<String> = {
+            let sched = self.sched.lock().unwrap();
+            if sched.closed || sched.queue.waiting() > 0 {
+                return;
+            }
+            let (views, _) = self.views();
+            let missing: Vec<usize> = (0..views.len())
+                .filter(|&i| {
+                    let m = &self.models[i];
+                    m.group && views[i].state == State::Stopped && !m.held.load(Ordering::SeqCst)
+                })
+                .collect();
+            let resident =
+                |v: &ModelView| matches!(v.state, State::Ready | State::Loading | State::Stopping);
+            let held: u64 = views.iter().filter(|v| resident(v)).map(|v| v.bytes).sum();
+            let need: u64 = missing.iter().map(|&i| views[i].bytes).sum();
+            let outsiders_idle = self.models.iter().zip(&views).all(|(m, v)| {
+                m.group
+                    || !resident(v)
+                    || (v.state == State::Ready
+                        && v.in_flight == 0
+                        && m.slot.lock().unwrap().last_used.elapsed() >= group.return_after)
+            });
+            if held + need > self.opts.budget && !outsiders_idle {
+                return;
+            }
+            missing
+                .into_iter()
+                .map(|i| self.models[i].spec.name.clone())
+                .collect()
+        };
+        for name in missing {
+            tracing::info!("group {}: loading {name}", group.name);
+            let sup = Arc::clone(self);
+            tokio::spawn(async move {
+                match sup.acquire(&name).await {
+                    Ok(lease) => drop(lease),
+                    Err(e) => {
+                        tracing::warn!("group: {e}");
+                        // Trying again each second would not make it fit.
+                        if let (Error::CannotFit { .. }, Ok(i)) = (e, sup.index(&name)) {
+                            sup.models[i].held.store(true, Ordering::SeqCst);
+                        }
+                    }
+                }
+            });
         }
     }
 
@@ -683,6 +768,11 @@ impl Supervisor {
                     in_flight: m.in_flight.load(Ordering::SeqCst),
                     slots: m.slots,
                     keep_warm: m.spec.keep_warm,
+                    group: self
+                        .group
+                        .as_ref()
+                        .filter(|_| m.group)
+                        .map(|g| g.name.clone()),
                     error: s.error.clone(),
                     log: m.spec.launch.log.display().to_string(),
                 }

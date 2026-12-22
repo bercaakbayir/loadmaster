@@ -9,7 +9,7 @@ use loadmaster_hw::MemoryKind;
 use loadmaster_lock::{Lockfile, Model, gb_to_bytes};
 use loadmaster_plan::gib;
 use loadmaster_serve::process::LaunchSpec;
-use loadmaster_serve::{ModelSpec, Options, QueueOptions, Routes, Supervisor};
+use loadmaster_serve::{Group, ModelSpec, Options, QueueOptions, Routes, Supervisor};
 use serde_json::Value;
 
 use super::lock::Stores;
@@ -82,6 +82,68 @@ fn max_ctx(
     loadmaster_plan::plan(info, snap, gpu, &req)
         .ok()
         .map(|p| p.ctx)
+}
+
+/// How long the models outside a group must be unused before the group returns. Long enough
+/// for the next message of a short exchange to find its model still loaded.
+const GROUP_RETURN: Duration = Duration::from_secs(10);
+
+/// The lockfile group `name`, when it fits this machine's budget.
+fn active_group(
+    lock: &Lockfile,
+    name: &str,
+    specs: &[ModelSpec],
+    budget: u64,
+) -> anyhow::Result<Group> {
+    let Some(g) = lock.group(name) else {
+        let known: Vec<&str> = lock.groups.iter().map(|g| g.name.as_str()).collect();
+        bail!(
+            "no group `{name}` in models.lock ({}); `loadmaster plan MODEL MODEL --group {name}` writes one",
+            if known.is_empty() {
+                "it has none".to_owned()
+            } else {
+                format!("it has {}", known.join(", "))
+            }
+        );
+    };
+    let need: u64 = specs
+        .iter()
+        .filter(|s| g.models.contains(&s.name))
+        .map(|s| s.bytes)
+        .sum();
+    if need > budget {
+        bail!(
+            "group `{name}` needs {} but the budget is {}; plan it again: `loadmaster plan {} --group {name}`",
+            gib(need),
+            gib(budget),
+            g.models.join(" ")
+        );
+    }
+    Ok(Group {
+        name: g.name.clone(),
+        models: g.models.clone(),
+        return_after: GROUP_RETURN,
+    })
+}
+
+/// What to load at the start: the group, then `keep_warm` models. With a group, a
+/// `keep_warm` model outside it is loaded only when it fits beside the group.
+fn preload(specs: &[ModelSpec], group: Option<&Group>, budget: u64) -> Vec<String> {
+    let Some(g) = group else {
+        let warm = specs.iter().filter(|s| s.keep_warm);
+        return warm.map(|s| s.name.clone()).collect();
+    };
+    let (members, others): (Vec<_>, Vec<_>) =
+        specs.iter().partition(|s| g.models.contains(&s.name));
+    let mut held: u64 = members.iter().map(|s| s.bytes).sum();
+    let mut out: Vec<String> = members.iter().map(|s| s.name.clone()).collect();
+    for s in others {
+        if s.keep_warm && held + s.bytes <= budget {
+            held += s.bytes;
+            out.push(s.name.clone());
+        }
+    }
+    out
 }
 
 pub fn up(args: UpArgs) -> anyhow::Result<ExitCode> {
@@ -175,7 +237,7 @@ pub fn up(args: UpArgs) -> anyhow::Result<ExitCode> {
                 log: logs.join(format!("{}.log", m.name)),
                 ready_path: "/health".into(),
             },
-            bytes: gb_to_bytes(footprint).saturating_sub(headroom),
+            bytes: gb_to_bytes(footprint).saturating_sub(headroom * u64::from(m.gpu_count())),
             keep_warm: m.keep_warm,
             idle_unload: m.idle_unload_s.map(Duration::from_secs),
         });
@@ -204,7 +266,13 @@ pub fn up(args: UpArgs) -> anyhow::Result<ExitCode> {
         backoff: Duration::from_secs(1),
         stop_grace: Duration::from_secs(10),
     };
+    let group = match &args.group {
+        Some(name) => Some(active_group(&lock, name, &specs, budget)?),
+        None => None,
+    };
+    let preload = preload(&specs, group.as_ref(), budget);
     let queue = QueueOptions {
+        group,
         timeout: lock.proxy.queue_timeout_s.map(Duration::from_secs),
         slots: lock
             .models
@@ -221,12 +289,6 @@ pub fn up(args: UpArgs) -> anyhow::Result<ExitCode> {
         },
         entries: contexts,
     };
-    let preload: Vec<String> = lock
-        .models
-        .iter()
-        .filter(|m| m.keep_warm)
-        .map(|m| m.name.clone())
-        .collect();
     let listen = lock.proxy.listen.clone();
     let verify = args.verify;
     let lock_path = args.lock.lock.clone();

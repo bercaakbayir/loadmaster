@@ -38,6 +38,8 @@ pub struct ModelView {
     /// Larger is more recent.
     pub last_used: u64,
     pub keep_warm: bool,
+    /// In the group that `up --group` keeps resident (ADR 0029).
+    pub group: bool,
 }
 
 impl ModelView {
@@ -121,6 +123,11 @@ impl Queue {
     pub fn drain(&mut self) -> Vec<u64> {
         self.barrier.iter_mut().for_each(|b| *b = None);
         self.waiters.drain(..).map(|w| w.seq).collect()
+    }
+
+    /// Requests waiting for any model.
+    pub fn waiting(&self) -> usize {
+        self.waiters.len()
     }
 
     /// Requests waiting for `model`.
@@ -261,6 +268,9 @@ enum Room {
 
 /// The room for stopped model `m`. The busy state of a model is not looked at here: the
 /// caller waits for busy models.
+///
+/// Models of the active group fit together, so one never goes to make room for another.
+/// For a model outside the group they rank with `keep_warm`: they go last.
 fn room(m: usize, models: &[ModelView], budget: u64) -> Room {
     let need = models[m].bytes;
     let others = || models.iter().enumerate().filter(move |(i, _)| *i != m);
@@ -279,8 +289,9 @@ fn room(m: usize, models: &[ModelView], budget: u64) -> Room {
             name: format!("{i:08}"),
             bytes: v.bytes,
             last_used: v.last_used,
-            keep_warm: v.keep_warm,
-            busy: false,
+            keep_warm: v.keep_warm || v.group,
+            // `schedule` never picks a busy model.
+            busy: v.group && models[m].group,
         })
         .collect();
     match evict::schedule(&staying, need, budget) {
@@ -307,6 +318,7 @@ mod tests {
             bytes,
             last_used: 0,
             keep_warm: false,
+            group: false,
         }
     }
 
@@ -490,6 +502,67 @@ mod tests {
             q.step(&mut models, 20),
             [Action::Stop {
                 model: 1,
+                to_load: 2
+            }]
+        );
+    }
+
+    #[test]
+    fn group_models_never_go_for_each_other_and_go_last_for_an_outsider() {
+        let member = |state, bytes, last_used| ModelView {
+            group: true,
+            last_used,
+            ..model(state, bytes)
+        };
+        // Budget 20. The group is 0 and 1; 2 and 3 are outside it.
+        let mut models = [
+            member(State::Ready, 10, 1),
+            member(State::Stopped, 10, 0),
+            ModelView {
+                last_used: 9,
+                keep_warm: true,
+                ..model(State::Ready, 10)
+            },
+            model(State::Stopped, 10),
+        ];
+        let mut q = Queue::new(4);
+        // 1 comes back: the outsider goes, though it was used last and is keep_warm.
+        q.push(1);
+        assert_eq!(
+            q.step(&mut models, 20),
+            [Action::Stop {
+                model: 2,
+                to_load: 1
+            }]
+        );
+        models[2].state = State::Stopped;
+        assert_eq!(q.step(&mut models, 20), [Action::Launch { model: 1 }]);
+        models[1].state = State::Ready;
+        apply(&q.step(&mut models, 20), &mut models);
+        models[1].in_flight = 0;
+        models[1].last_used = 2;
+
+        // An outsider takes the place of the least recently used member.
+        q.push(3);
+        assert_eq!(
+            q.step(&mut models, 20),
+            [Action::Stop {
+                model: 0,
+                to_load: 3
+            }]
+        );
+        models[0].state = State::Stopped;
+        q.step(&mut models, 20);
+        models[3].state = State::Ready;
+        q.step(&mut models, 20);
+        models[3].in_flight = 0;
+        models[3].last_used = 3;
+        // Another outsider replaces the first one, not the other member.
+        q.push(2);
+        assert_eq!(
+            q.step(&mut models, 20),
+            [Action::Stop {
+                model: 3,
                 to_load: 2
             }]
         );

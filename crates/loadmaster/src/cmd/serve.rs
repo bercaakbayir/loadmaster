@@ -201,7 +201,18 @@ pub fn up(args: UpArgs) -> anyhow::Result<ExitCode> {
                 lock_path,
             ));
         }
-        loadmaster_serve::serve(listener, sup, routes, preload).await?;
+        // The history goes to the state database. A database that cannot be opened is
+        // not a reason to refuse to serve.
+        let history = loadmaster_state::locate(None, |k| std::env::var(k).ok())
+            .and_then(|path| loadmaster_state::Db::open(&path));
+        let history = match history {
+            Ok(db) => Some(db),
+            Err(e) => {
+                eprintln!("warning: no history will be recorded: {e}");
+                None
+            }
+        };
+        loadmaster_serve::serve_recording(listener, sup, routes, preload, history).await?;
         anyhow::Ok(())
     })?;
     Ok(ExitCode::SUCCESS)

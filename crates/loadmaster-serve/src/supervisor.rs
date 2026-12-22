@@ -324,7 +324,11 @@ impl Supervisor {
                         s.last_used = Instant::now();
                     });
                     tokio::select! {
-                        status = child.wait() => format!("exited unexpectedly ({})", status.map_or("unknown".into(), |s| s.to_string())),
+                        status = child.wait() => {
+                            // Its memory is free from here until a restart is ready.
+                            self.metrics.unloaded(&name);
+                            format!("exited unexpectedly ({})", status.map_or("unknown".into(), |s| s.to_string()))
+                        }
                         _ = stop.changed() => {
                             self.set(idx, |s| s.state = State::Stopping);
                             process::stop(&mut child, self.opts.stop_grace).await;

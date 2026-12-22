@@ -1346,6 +1346,7 @@ dependencies = [
  "futures-util",
  "loadmaster-hw",
  "loadmaster-lock",
+ "loadmaster-state",
  "nix",
  "proptest",
  "reqwest",

@@ -97,6 +97,16 @@ impl Env {
             .unwrap()
     }
 
+    /// For a command that takes no `--lock`.
+    fn cli_without_lock(&self, args: &[&str]) -> std::process::Output {
+        Command::new(BIN)
+            .args(args)
+            .env("LOADMASTER_HOME", self.dir.path())
+            .env_remove("LOADMASTER_STATE_DB")
+            .output()
+            .unwrap()
+    }
+
     fn up(&self) -> Guard {
         Guard(
             Command::new(BIN)
@@ -108,6 +118,7 @@ impl Env {
                     self.hw.to_str().unwrap(),
                 ])
                 .env("LOADMASTER_HOME", self.dir.path())
+                .env_remove("LOADMASTER_STATE_DB")
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
@@ -702,5 +713,107 @@ fn status_shows_measured_resources_per_loaded_model() {
     while resources("alpha")["sampled"] == true {
         assert!(start.elapsed() < Duration::from_secs(10));
         std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+#[test]
+fn history_survives_a_restart_and_holds_no_text() {
+    let env = paced_env();
+    let http = client();
+    let history = |args: &[&str]| -> serde_json::Value {
+        let o = env.cli_without_lock(&[&["history", "--json"], args].concat());
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        serde_json::from_slice(&o.stdout).unwrap()
+    };
+    // Two runs of `up`. Each serves one request with alpha and stops in the normal way.
+    for run in 1..=2 {
+        let mut up = env.up();
+        wait_for(&format!("{}/health", env.base));
+        let r = http
+            .post(format!("{}/v1/chat/completions", env.base))
+            .json(
+                &serde_json::json!({ "model": "alpha", "stream": true, "max_tokens": 20,
+                "messages": [{ "role": "user", "content": "zebracorn umbrella sentence" }] }),
+            )
+            .send()
+            .unwrap();
+        assert!(r.bytes().unwrap().ends_with(b"data: [DONE]\n\n"));
+        // Wait for a resource sample, so the last write has one.
+        let start = Instant::now();
+        loop {
+            let v: serde_json::Value = http
+                .get(format!("{}/loadmaster/status", env.base))
+                .send()
+                .unwrap()
+                .json()
+                .unwrap();
+            if v[0]["resources"]["cpu_percent"].is_number() {
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "{v}");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        assert!(env.cli(&["down"]).status.success());
+        assert!(up.0.wait().unwrap().success());
+
+        // With `up` stopped, the history has this run and the runs before it.
+        let v = history(&[]);
+        assert_eq!(v["history"], 1);
+        assert_eq!(v["models"].as_array().unwrap().len(), 1, "{v}");
+        for s in [&v["models"][0], &v["total"]] {
+            let u = &s["usage"];
+            assert_eq!(u["requests"], run, "{v}");
+            assert_eq!(u["gen_tokens"], 20 * run, "{v}");
+            assert_eq!(u["prompt_tokens"], 3 * run, "{v}");
+            assert_eq!((&u["loads"], &u["unloads"]), (&run.into(), &run.into()));
+            assert!(u["loaded_seconds"].as_f64().unwrap() > 1.0, "{v}");
+        }
+    }
+    let v = history(&["alpha", "--since", "24h", "--samples"]);
+    let alpha = &v["models"][0];
+    let f = &alpha["fingerprint"];
+    assert_eq!(f["samples"], 2, "{v}");
+    assert_eq!(f["tok_s"], 50.0, "{v}");
+    assert!(f["load_seconds"].as_f64().unwrap() > 0.0, "{v}");
+    assert!(f["cpu"]["typical_percent"].is_number(), "{v}");
+    let (peak, steady) = (
+        f["memory"]["peak_bytes"].as_u64().unwrap(),
+        f["memory"]["steady_bytes"].as_u64().unwrap(),
+    );
+    assert!(peak >= steady && steady > 1 << 20, "{v}");
+    // Planned: 5 GiB less the 1 GiB of shared headroom.
+    assert_eq!(f["planned_bytes"], 4 * GIB, "{v}");
+    assert!(f["peak_of_planned_percent"].is_number(), "{v}");
+    assert_eq!(alpha["samples"].as_array().unwrap().len(), 2, "{v}");
+    let kinds: Vec<&str> = alpha["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["load", "unload", "load", "unload"]);
+
+    // The text output, and a range with nothing in it.
+    let o = env.cli_without_lock(&["history"]);
+    let text = String::from_utf8_lossy(&o.stdout).into_owned();
+    for want in ["USAGE", "FINGERPRINT", "OF PLAN", "alpha", "total"] {
+        assert!(text.contains(want), "no `{want}` in:\n{text}");
+    }
+    assert_eq!(
+        history(&["--since", "2020-01-01", "--until", "2020-02-01"])["models"],
+        serde_json::json!([])
+    );
+    let o = env.cli_without_lock(&["history", "nope"]);
+    assert_eq!(o.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("there is some for: alpha"));
+
+    // The file holds no word of the prompt and none of the answer (`tok tok ...`).
+    for f in ["state.db", "state.db-wal"] {
+        let bytes = std::fs::read(env.dir.path().join(f)).unwrap_or_default();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(
+            !text.contains("zebracorn") && !text.contains("tok tok"),
+            "{f}"
+        );
     }
 }

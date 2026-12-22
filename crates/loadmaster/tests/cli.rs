@@ -555,7 +555,7 @@ fn gpu_selection_splits_by_default_and_pins_one() {
 
 #[test]
 fn commands_not_built_yet_exit_3_and_say_so() {
-    for name in ["pull", "gc", "outdated", "history"] {
+    for name in ["pull", "gc", "outdated"] {
         let o = run(&[name]);
         let err = String::from_utf8_lossy(&o.stderr);
         assert_eq!(o.status.code(), Some(3), "{name}: {err}");
@@ -575,14 +575,22 @@ fn commands_not_built_yet_exit_3_and_say_so() {
 }
 
 #[test]
-fn state_db_flag_parses_and_a_stub_creates_no_file() {
+fn history_of_no_database_is_empty_and_creates_no_file() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("state.db");
     let o = run(&["history", "--state-db", db.to_str().unwrap()]);
-    let err = String::from_utf8_lossy(&o.stderr);
-    assert_eq!(o.status.code(), Some(3), "{err}");
-    assert!(err.contains("not built yet"), "{err}");
+    assert_eq!(o.status.code(), Some(0));
+    assert!(stdout(&o).contains("no history from"), "{}", stdout(&o));
+    let o = run(&["history", "--json", "--state-db", db.to_str().unwrap()]);
+    let v: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
+    assert_eq!(
+        (&v["models"], &v["total"]),
+        (&serde_json::json!([]), &serde_json::Value::Null)
+    );
     assert!(!db.exists());
+    let o = run(&["history", "--since", "soon"]);
+    assert_eq!(o.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("--since `soon`"));
 }
 
 #[test]

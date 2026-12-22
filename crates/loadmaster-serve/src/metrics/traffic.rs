@@ -43,20 +43,20 @@ impl Flight {
     }
 }
 
-/// What finished requests added up to.
-#[derive(Default, Clone)]
-struct Totals {
-    requests: u64,
-    gen_tokens: u64,
-    prompt_tokens: u64,
+/// What finished requests added up to since `up` started.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Totals {
+    pub requests: u64,
+    pub gen_tokens: u64,
+    pub prompt_tokens: u64,
     /// Seconds of generation, for the requests whose speed is known.
-    gen_seconds: f64,
+    pub gen_seconds: f64,
     /// Tokens generated in `gen_seconds`.
-    timed_tokens: u64,
-    ttft_seconds: f64,
-    ttft_count: u64,
-    last_tok_s: Option<f64>,
-    last_ttft: Option<Duration>,
+    pub timed_tokens: u64,
+    pub ttft_seconds: f64,
+    pub ttft_count: u64,
+    pub last_tok_s: Option<f64>,
+    pub last_ttft: Option<Duration>,
 }
 
 #[derive(Default)]
@@ -186,6 +186,12 @@ impl Traffic {
                 d.last_ttft = Some(t);
             }
         });
+    }
+
+    /// What the model's finished requests added up to; `None` for a name that is not a
+    /// model. The history records the difference between two of these.
+    pub fn totals(&self, name: &str) -> Option<Totals> {
+        self.with(name, |m| m.done.clone())
     }
 
     /// The model's traffic at `now`; `None` for a name that is not a model.

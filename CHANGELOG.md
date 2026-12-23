@@ -145,8 +145,8 @@ load on a GPU yet.
 - `scan`: two Ollama tags on one model file were listed as one model, so the second tag did
   not resolve by name in `plan`, `add` and `outdated`.
 - `Cargo.lock`: `serde_json` 1.0.157 (RUSTSEC-2026-0649, -0650, -0659) and `url` 2.5.9
-  (RUSTSEC-2026-0592), and `serde` 1.0.230 and `pin-project-lite` 0.2.19 in place of yanked
-  versions. This matters for the release binaries; `cargo install` resolves its own.
+  (RUSTSEC-2026-0592), `rustix` 1.1.6 (RUSTSEC-2026-0486), and `serde` 1.0.230 and
+  `pin-project-lite` 0.2.19 in place of yanked versions. This matters for the release binaries; `cargo install` resolves its own.
 
 ### Known limits
 - The memory budget of several models loaded together is not validated: the headroom

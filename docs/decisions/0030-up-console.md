@@ -53,10 +53,11 @@ waits at most one second for its last lines to be written.
 - The text is for people and may change; scripts read `status --json` or `/metrics`.
 - Under systemd and Docker the journal gets a line or more per request. `--quiet` stops that.
 - Crash and preload problems are events now, so their log lines moved from `warn` to `info`.
-- After Ctrl-C, a runtime that ends is no longer restarted as if it had crashed.
+- After Ctrl-C, a runtime that ends is no longer restarted as if it had crashed. How `up`
+  stops is ADR 0031.
 
 ## Tests
 
-`crates/loadmaster/tests/console.rs` runs `up` with fake runtimes: to a file, with `--quiet`,
+`crates/loadmaster/tests/console/main.rs` runs `up` with fake runtimes: to a file, with `--quiet`,
 with a stderr that nobody reads or that is closed, and on a pseudo-terminal. The live line
 and the event lines are pure functions with unit tests in `cmd/console/text.rs`.

@@ -199,6 +199,8 @@ pub(super) struct Watch {
 enum BodyEnd {
     Whole,
     Broken,
+    /// The server stopped first.
+    Cut,
 }
 
 /// Call this just before the request goes to the backend: the time to the first token
@@ -218,6 +220,11 @@ pub(super) fn start(app: &App, req: &Request) -> Watch {
 }
 
 impl Watch {
+    /// The server stops and does not wait for the rest.
+    pub(super) fn cut(&mut self) {
+        self.end = Some(BodyEnd::Cut);
+    }
+
     /// The backend answered with this HTTP status; its body comes next.
     pub(super) fn answered(&mut self, status: u16) {
         self.status = Some(status);
@@ -225,6 +232,7 @@ impl Watch {
 
     fn how_it_ended(&self) -> End {
         match (self.status, self.end) {
+            (_, Some(BodyEnd::Cut)) => End::ServerStopped,
             (Some(status), Some(BodyEnd::Whole)) => End::Complete(status),
             // Some clients close the connection at the end marker.
             (Some(status), None) if self.reader.done => End::Complete(status),
@@ -323,14 +331,17 @@ impl<L> Held<L> {
 }
 
 /// `stream`, with `lease` held until the stream is dropped, and `watch` reading each chunk
-/// as it passes. `lease` is generic so that a test can pass its own guard.
+/// as it passes. When `cut` is over, the stream ends with an error, so that the client sees
+/// that its response is not whole. `lease` is generic so that a test can pass its own guard.
 pub(super) fn wrap<S, E, L>(
     watch: Watch,
     lease: L,
     stream: S,
-) -> impl Stream<Item = Result<Bytes, E>> + Send + 'static
+    cut: impl Future<Output = ()> + Send + 'static,
+) -> impl Stream<Item = Result<Bytes, axum::BoxError>> + Send + 'static
 where
     S: Stream<Item = Result<Bytes, E>> + Send + 'static,
+    E: Into<axum::BoxError>,
     L: Send + 'static,
 {
     let mut held = Held {
@@ -338,10 +349,18 @@ where
         _lease: lease,
     };
     let mut stream = Box::pin(stream);
+    let mut cut = Box::pin(cut);
     futures_util::stream::poll_fn(move |cx| {
+        if held.watch.end.is_some() {
+            return Poll::Ready(None);
+        }
+        if cut.as_mut().poll(cx).is_ready() {
+            held.watch.cut();
+            return Poll::Ready(Some(Err("the server stopped".into())));
+        }
         let next = stream.as_mut().poll_next(cx);
         held.see(&next);
-        next
+        next.map(|n| n.map(|r| r.map_err(Into::into)))
     })
 }
 
@@ -428,6 +447,7 @@ mod tests {
             start(&app, &request()),
             Guard(Arc::clone(&released)),
             futures_util::stream::iter(backend),
+            std::future::pending(),
         );
         let rt = tokio::runtime::Builder::new_current_thread()
             .build()
@@ -552,6 +572,7 @@ mod tests {
             start(&app, &request()),
             Guard(Arc::clone(&released)),
             futures_util::stream::iter([Ok::<_, std::io::Error>(Bytes::from_static(b"x"))]),
+            std::future::pending(),
         );
         assert!(!released.load(Ordering::SeqCst));
         assert_eq!(traffic(&app).requests, 1);

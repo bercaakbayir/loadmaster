@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, oneshot, watch};
 
 use crate::events::{
-    Activity, Blocker, Cause, Event, ModelActivity, Sink, StopReason, Unload, Wait,
+    Activity, Blocker, Cause, Cut, Event, ModelActivity, Sink, StopReason, Unload, Wait,
 };
 use crate::memory::{self, Budget, Memory};
 use crate::metrics::Metrics;
@@ -28,6 +28,24 @@ pub struct Options {
     /// First restart delay; doubles each time.
     pub backoff: Duration,
     pub stop_grace: Duration,
+}
+
+/// How long a response that runs may go on after the server was told to stop.
+pub const RESPONSE_GRACE: Duration = Duration::from_secs(5);
+/// How long a runtime has to end after SIGTERM when the server stops, before SIGKILL. An
+/// eviction gives it [`Options::stop_grace`].
+pub const RUNTIME_GRACE: Duration = Duration::from_secs(3);
+
+/// How far the stop of the server is (ADR 0031).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Stage {
+    Serving,
+    /// No new requests; the running responses may finish until the given time.
+    Stopping(Instant),
+    /// The running responses are cut.
+    Cut,
+    /// Runtimes are killed, not asked.
+    Kill,
 }
 
 #[derive(Debug, Clone)]
@@ -239,7 +257,7 @@ pub struct Supervisor {
     context: std::sync::OnceLock<crate::context::Table>,
     /// Told about each step; unset: nobody listens.
     events: std::sync::OnceLock<Sink>,
-    stopping: AtomicBool,
+    stage: watch::Sender<Stage>,
     /// A model got ready or was unloaded since the last memory report.
     memory_changed: AtomicBool,
 }
@@ -301,7 +319,7 @@ impl Supervisor {
     }
 
     pub(crate) fn report_memory(&self) {
-        if !self.stopping.load(Ordering::SeqCst) {
+        if !self.is_stopping() {
             self.emit(|| Event::Memory(self.memory()));
         }
     }
@@ -317,7 +335,13 @@ impl Supervisor {
         let now = Instant::now();
         let memory = self.memory();
         Activity {
-            stopping: self.stopping.load(Ordering::SeqCst),
+            stopping: self.is_stopping(),
+            grace_left: match *self.stage.borrow() {
+                Stage::Stopping(until) if self.in_flight() > 0 => {
+                    Some(until.saturating_duration_since(now))
+                }
+                _ => None,
+            },
             models: self
                 .models
                 .iter()
@@ -344,17 +368,88 @@ impl Supervisor {
         }
     }
 
-    /// The server was told to stop: say so, before it waits for the running responses.
-    pub(crate) fn stopping(&self, why: StopReason) {
-        self.stopping.store(true, Ordering::SeqCst);
+    /// Responses that run now, of all models.
+    pub(crate) fn in_flight(&self) -> u32 {
+        self.models
+            .iter()
+            .map(|m| m.in_flight.load(Ordering::SeqCst))
+            .sum()
+    }
+
+    fn is_stopping(&self) -> bool {
+        *self.stage.borrow() != Stage::Serving
+    }
+
+    /// The server was told to stop. From here on every request is refused, also those that
+    /// wait, and the models that answer nobody are unloaded. The others go on.
+    pub(crate) fn begin_shutdown(self: &Arc<Self>, why: StopReason) {
+        self.stage
+            .send_replace(Stage::Stopping(Instant::now() + RESPONSE_GRACE));
+        let refused = {
+            let mut sched = self.sched.lock().unwrap();
+            // No request is granted after this, so the count of running ones only falls.
+            sched.closed = true;
+            let requests = sched.answer.values().filter(|w| w.cause == Cause::Request);
+            requests.count()
+        };
         self.emit(|| Event::Stopping {
             why,
-            in_flight: self
-                .models
-                .iter()
-                .map(|m| m.in_flight.load(Ordering::SeqCst))
-                .sum(),
+            in_flight: self.in_flight(),
+            refused,
+            grace: RESPONSE_GRACE,
         });
+        self.pump();
+        for (i, m) in self.models.iter().enumerate() {
+            if m.in_flight.load(Ordering::SeqCst) == 0 {
+                self.report_unload(i, Unload::Shutdown);
+                self.begin_stop(i);
+            }
+        }
+    }
+
+    /// Until no response runs.
+    pub(crate) async fn drained(&self) {
+        while self.in_flight() > 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// Cut the responses that still run; with [`Cut::AtOnce`] also kill every runtime.
+    pub(crate) fn cut(&self, why: Cut) {
+        self.emit(|| Event::Cutting {
+            why,
+            in_flight: self.in_flight(),
+        });
+        self.stage.send_replace(match why {
+            Cut::Limit(_) => Stage::Cut,
+            Cut::AtOnce(_) => Stage::Kill,
+        });
+    }
+
+    /// Until the running responses are cut.
+    pub(crate) fn until_cut(&self) -> impl Future<Output = ()> + Send + 'static {
+        self.reached(|s| s >= Stage::Cut)
+    }
+
+    fn reached(&self, is_it: fn(Stage) -> bool) -> impl Future<Output = ()> + Send + 'static {
+        let mut stage = self.stage.subscribe();
+        async move {
+            if stage.wait_for(|s| is_it(*s)).await.is_err() {
+                // The supervisor is gone, and never got there.
+                std::future::pending::<()>().await;
+            }
+        }
+    }
+
+    /// How long a runtime may take to end after SIGTERM: less when the server stops, and no
+    /// time at all when it must stop at once.
+    async fn patience(&self) {
+        let stopping = self.reached(|s| s != Stage::Serving);
+        tokio::select! {
+            _ = tokio::time::sleep(self.opts.stop_grace) => {}
+            _ = async { stopping.await; tokio::time::sleep(RUNTIME_GRACE).await } => {}
+            _ = self.reached(|s| s == Stage::Kill) => {}
+        }
     }
 
     pub fn new(opts: Options, specs: Vec<ModelSpec>) -> Arc<Self> {
@@ -402,7 +497,7 @@ impl Supervisor {
             metrics: Metrics::new(&names),
             context: std::sync::OnceLock::new(),
             events: std::sync::OnceLock::new(),
-            stopping: AtomicBool::new(false),
+            stage: watch::Sender::new(Stage::Serving),
             memory_changed: AtomicBool::new(false),
         })
     }
@@ -698,7 +793,7 @@ impl Supervisor {
     /// requests from here on.
     fn begin_stop(&self, idx: usize) {
         let mut s = self.models[idx].slot.lock().unwrap();
-        if s.state == State::Ready {
+        if matches!(s.state, State::Ready | State::Loading) {
             s.state = State::Stopping;
         }
         if let Some(tx) = &s.stop {
@@ -757,7 +852,7 @@ impl Supervisor {
             let ready = tokio::select! {
                 r = process::wait_ready(&self.http, &mut child, port, &m.spec.launch.ready_path, self.opts.load_timeout) => r,
                 _ = stop.changed() => {
-                    process::stop(&mut child, self.opts.stop_grace).await;
+                    child.stop(self.patience()).await;
                     return self.stopped(idx);
                 }
             };
@@ -787,7 +882,7 @@ impl Supervisor {
                         }
                         _ = stop.changed() => {
                             self.set(idx, |s| s.state = State::Stopping);
-                            process::stop(&mut child, self.opts.stop_grace).await;
+                            child.stop(self.patience()).await;
                             return self.stopped(idx);
                         }
                     }
@@ -799,12 +894,12 @@ impl Supervisor {
                     "exited before ready (killed by a signal)".to_owned()
                 }
                 Err(NotReady::Timeout) => {
-                    process::stop(&mut child, self.opts.stop_grace).await;
+                    child.stop(self.patience()).await;
                     format!("not ready after {}s", self.opts.load_timeout.as_secs())
                 }
             };
-            if self.stopping.load(Ordering::SeqCst) {
-                // Ctrl-C in a terminal goes to the runtimes too: this is no crash.
+            if self.is_stopping() {
+                // A runtime that ends now is not started again.
                 self.report_unload(idx, Unload::Shutdown);
                 return self.stopped(idx);
             }
@@ -941,10 +1036,12 @@ impl Supervisor {
     pub async fn shutdown(self: &Arc<Self>) {
         self.sched.lock().unwrap().closed = true;
         self.pump();
-        for i in 0..self.models.len() {
+        let all = 0..self.models.len();
+        for i in all.clone() {
             self.report_unload(i, Unload::Shutdown);
-            self.stop_idx(i).await;
+            self.begin_stop(i);
         }
+        futures_util::future::join_all(all.map(|i| self.stop_idx(i))).await;
     }
 
     /// Unload idle models; run periodically.

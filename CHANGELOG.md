@@ -35,6 +35,8 @@ load on a GPU yet.
   byte-identical for the same events.
 - `models.lock` has new optional keys: `queue_timeout_s` and `context_fit` under `[proxy]`,
   `parallel` per model, and `[[group]]`. A 0.3.0 lockfile loads unchanged.
+- `up` gives a running response at most 5 seconds after SIGTERM or `down`, then cuts it. Before,
+  it waited without a limit. Requests in the queue get a 503 `shutting_down`.
 - `bench --json` gives times and speeds with one decimal.
 - New files: the state database `~/.loadmaster/state.db` (`$LOADMASTER_STATE_DB` or
   `--state-db` moves it) and bench logs in `~/.loadmaster/bench/`.
@@ -115,6 +117,8 @@ load on a GPU yet.
   a crash, a refused request. On a terminal a live line under them shows the current state.
   Output that nobody reads never holds up a request. `--quiet` keeps the address, warnings
   and errors (ADR 0030).
+- `up` says how it stops: how many responses it waits for, how much time they have left, and
+  that a second Ctrl-C stops at once (ADR 0031, `docs/stop.md`).
 
 ### Changed
 - `proxy.rs` and `metrics.rs` in `loadmaster-serve` are now `proxy/` (precheck, admit,
@@ -128,6 +132,12 @@ load on a GPU yet.
   and the Dockerfile document where the state database is kept.
 
 ### Fixed
+- `up`: Ctrl-C while a response ran could take 30 seconds and more, and a second Ctrl-C did
+  nothing. Now a running response gets 5 seconds and can really finish, because the runtime no
+  longer gets the terminal's Ctrl-C. Then it is cut. All runtimes stop at the same time, with
+  SIGKILL after 3 seconds, and a second Ctrl-C kills them at once (ADR 0031).
+- `up`: a closed terminal (SIGHUP) stops the runtimes too, and a runtime started by a wrapper
+  script is stopped with its children.
 - `up`: Ctrl-C no longer restarts a runtime that ended because of the same Ctrl-C.
 - `-v` log lines have no colour codes when stderr is not a terminal.
 - `scan`: two Ollama tags on one model file were listed as one model, so the second tag did

@@ -417,12 +417,18 @@ pub(super) async fn admin(
 }
 
 pub fn down(lock_path: &Path) -> anyhow::Result<ExitCode> {
-    runtime()?.block_on(admin(
+    let v = runtime()?.block_on(admin(
         lock_path,
         reqwest::Method::POST,
         "/loadmaster/shutdown",
     ))?;
-    println!("stopping");
+    match (v["in_flight"].as_u64(), v["grace_s"].as_u64()) {
+        (Some(n @ 1..), Some(grace)) => println!(
+            "stopping · waits up to {grace} s for {}",
+            text::plural(n as usize, "response")
+        ),
+        _ => println!("stopping"),
+    }
     Ok(ExitCode::SUCCESS)
 }
 

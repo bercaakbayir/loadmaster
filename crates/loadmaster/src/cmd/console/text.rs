@@ -8,7 +8,7 @@ use loadmaster_plan::explain::{Style, gib1};
 use loadmaster_plan::gib;
 use loadmaster_serve::State;
 use loadmaster_serve::events::{
-    Activity, Blocker, Cause, End, Event, ModelActivity, StopReason, Unload, Wait,
+    Activity, Blocker, Cause, Cut, End, Event, ModelActivity, StopReason, Unload, Wait,
 };
 use loadmaster_serve::memory::{Budget, Memory};
 use loadmaster_serve::supervisor::Error;
@@ -165,7 +165,11 @@ pub fn start_block(s: &Start, style: Style) -> String {
     }
     let lock = &s.lock_arg;
     fact("more", &format!("lm status{lock} · lm history"));
-    fact("stop", &format!("Ctrl-C, or lm down{lock}"));
+    let grace = seconds(loadmaster_serve::RESPONSE_GRACE);
+    fact(
+        "stop",
+        &format!("Ctrl-C, or lm down{lock}; running responses get {grace} to finish"),
+    );
     if let Some(line) = try_it(s) {
         writeln!(o, "\nTry it:\n{line}").unwrap();
     }
@@ -192,9 +196,12 @@ pub fn is_problem(e: &Event) -> bool {
         | Event::UnknownModel { .. } => true,
         Event::Finished { end, .. } => match end {
             End::Complete(status) => *status >= 400,
-            End::Broken => true,
+            End::Broken | End::ServerStopped => true,
             End::ClientLeft => false,
         },
+        // A terminal that does not come back after Ctrl-C must say why.
+        Event::Stopping { in_flight, .. } => *in_flight > 0,
+        Event::Cutting { .. } => true,
         _ => false,
     }
 }
@@ -282,6 +289,7 @@ fn event_words(e: &Event, st: Style, path: &dyn Fn(&str) -> String) -> (String, 
                 }
                 End::Complete(_) => "finished".to_owned(),
                 End::ClientLeft => "cut · the client left".to_owned(),
+                End::ServerStopped => format!("{} · the server stopped", st.yellow("cut")),
                 End::Broken => format!("{} · the runtime broke off", st.red("request failed")),
             }];
             if let Some(n) = measured.gen_tokens {
@@ -376,20 +384,55 @@ fn event_words(e: &Event, st: Style, path: &dyn Fn(&str) -> String) -> (String, 
             format!("{} · {reason} · log {}", st.red("failed"), path(log)),
         ),
         Event::Memory(m) => return ("memory".to_owned(), memory_words(m)),
-        Event::Stopping { why, in_flight } => {
-            let why = match why {
-                StopReason::Interrupt => "Ctrl-C",
-                StopReason::Terminate => "SIGTERM",
-                StopReason::Down => "lm down",
+        Event::Stopping {
+            why,
+            in_flight,
+            refused,
+            grace,
+        } => {
+            let mut text = format!("stopping · {}", stop_reason(*why));
+            if *refused > 0 {
+                let requests = plural(*refused, "waiting request");
+                write!(text, " · {requests} refused").unwrap();
+            }
+            if *in_flight > 0 {
+                let again = match why {
+                    StopReason::Interrupt => "a second Ctrl-C",
+                    _ => "Ctrl-C",
+                };
+                write!(
+                    text,
+                    " · waits up to {} for {} · {again} stops at once",
+                    seconds(*grace),
+                    plural(*in_flight as usize, "response"),
+                )
+                .unwrap();
+            }
+            return (SELF.to_owned(), text);
+        }
+        Event::Cutting { why, in_flight } => {
+            let mut text = match why {
+                Cut::Limit(d) => format!("{} are over", seconds(*d)),
+                Cut::AtOnce(why) => format!("stopping at once · {}", stop_reason(*why)),
             };
-            let wait = match in_flight {
-                0 => String::new(),
-                n => format!(" · {} must finish first", plural(*n as usize, "request")),
-            };
-            return (SELF.to_owned(), format!("stopping · {why}{wait}"));
+            if *in_flight > 0 {
+                let cut = plural(*in_flight as usize, "response");
+                write!(text, " · {}", st.yellow(&format!("{cut} cut"))).unwrap();
+            }
+            return (SELF.to_owned(), text);
         }
     };
     (who.clone(), text)
+}
+
+fn stop_reason(why: StopReason) -> &'static str {
+    match why {
+        StopReason::Interrupt => "Ctrl-C",
+        StopReason::Terminate => "SIGTERM",
+        StopReason::Down => "lm down",
+        StopReason::Hangup => "the terminal closed",
+        StopReason::Quit => "Ctrl-\\",
+    }
 }
 
 /// One line for an event: the time of day, the model, what happened.
@@ -485,10 +528,21 @@ pub fn live_line(a: &Activity, url: &str, width: usize) -> String {
 fn live_options(a: &Activity, url: &str) -> Vec<String> {
     let busy: Vec<String> = a.models.iter().filter_map(busy).collect();
     if a.stopping {
-        return vec![match busy.is_empty() {
-            true => "stopping".to_owned(),
-            false => format!("stopping · {}", busy.join(" | ")),
-        }];
+        let mut out = Vec::new();
+        let mut line = "stopping".to_owned();
+        if let Some(left) = a.grace_left {
+            write!(line, " · waits {} more", seconds_live(left)).unwrap();
+            out.push(format!("{line} · Ctrl-C stops at once"));
+        }
+        if !busy.is_empty() {
+            let busy = busy.join(" | ");
+            if let Some(first) = out.first_mut() {
+                write!(first, " · {busy}").unwrap();
+            }
+            write!(line, " · {busy}").unwrap();
+        }
+        out.push(line);
+        return out;
     }
     let measured = measured(a);
     if !busy.is_empty() {
@@ -620,7 +674,7 @@ mod tests {
           logs    ~/.loadmaster/logs
           now     no model is loaded yet; a model loads on its first request
           more    lm status · lm history
-          stop    Ctrl-C, or lm down
+          stop    Ctrl-C, or lm down; running responses get 5 s to finish
 
         Try it:
         curl http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"llama3.2:1b","messages":[{"role":"user","content":"Hello"}]}'
@@ -661,6 +715,7 @@ mod tests {
     fn live(models: &[ModelActivity]) -> String {
         let a = Activity {
             stopping: false,
+            grace_left: None,
             models: models.to_vec(),
         };
         live_line(&a, "http://127.0.0.1:8080", 200)
@@ -714,9 +769,25 @@ mod tests {
         );
         let stopping = Activity {
             stopping: true,
+            grace_left: None,
             models: vec![model("a", State::Stopping)],
         };
         assert_eq!(live_line(&stopping, "", 200), "stopping · unloading a");
+        let mut answers = model("b", State::Ready);
+        answers.requests = 1;
+        let waits = Activity {
+            stopping: true,
+            grace_left: Some(Duration::from_millis(3200)),
+            models: vec![answers],
+        };
+        assert_eq!(
+            live_line(&waits, "", 200),
+            "stopping · waits 3.2 s more · Ctrl-C stops at once · b working · 1 request"
+        );
+        assert_eq!(
+            live_line(&waits, "", 60),
+            "stopping · waits 3.2 s more · b working · 1 request"
+        );
     }
 
     #[test]
@@ -726,6 +797,7 @@ mod tests {
         let with = |models: &[ModelActivity], width| {
             let a = Activity {
                 stopping: false,
+                grace_left: None,
                 models: models.to_vec(),
             };
             live_line(&a, "http://x", width)
@@ -840,6 +912,12 @@ mod tests {
             in_flight,
             state,
         };
+        let stopping = |why, in_flight, refused| Event::Stopping {
+            why,
+            in_flight,
+            refused,
+            grace: Duration::from_secs(5),
+        };
         let all = [
             Event::Loading {
                 model: m(),
@@ -906,9 +984,17 @@ mod tests {
                 reason: "gave up after 3 restarts".into(),
                 log: "logs/alpha.log".into(),
             },
-            Event::Stopping {
-                why: StopReason::Interrupt,
+            finished(End::ServerStopped),
+            stopping(StopReason::Interrupt, 0, 0),
+            stopping(StopReason::Interrupt, 1, 0),
+            stopping(StopReason::Down, 2, 3),
+            Event::Cutting {
+                why: Cut::Limit(Duration::from_secs(5)),
                 in_flight: 1,
+            },
+            Event::Cutting {
+                why: Cut::AtOnce(StopReason::Interrupt),
+                in_flight: 0,
             },
         ];
         let text: String = all.into_iter().map(words).collect();
@@ -932,7 +1018,12 @@ mod tests {
         14:03:22  alpha  unloading · unused for 5 min 00 s
         14:03:22  alpha  crashed · exited unexpectedly (signal: 9) · restart 1 of 3 in 1 s · log logs/alpha.log
         14:03:22  alpha  failed · gave up after 3 restarts · log logs/alpha.log
-        14:03:22  loadmaster  stopping · Ctrl-C · 1 request must finish first
+        14:03:22  alpha  cut · the server stopped · 128 tokens · 62.1 tok/s · first token 0.21 s · 2.3 s total
+        14:03:22  loadmaster  stopping · Ctrl-C
+        14:03:22  loadmaster  stopping · Ctrl-C · waits up to 5 s for 1 response · a second Ctrl-C stops at once
+        14:03:22  loadmaster  stopping · lm down · 3 waiting requests refused · waits up to 5 s for 2 responses · Ctrl-C stops at once
+        14:03:22  loadmaster  5 s are over · 1 response cut
+        14:03:22  loadmaster  stopping at once · Ctrl-C
         ");
     }
 }

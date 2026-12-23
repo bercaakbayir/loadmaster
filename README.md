@@ -210,7 +210,7 @@ loadmaster: serving 2 models on http://127.0.0.1:8080
   logs    ~/.loadmaster/logs
   now     no model is loaded yet; a model loads on its first request
   more    lm status · lm history
-  stop    Ctrl-C, or lm down
+  stop    Ctrl-C, or lm down; running responses get 5 s to finish
 
 Try it:
 curl http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"qwen2.5:0.5b","messages":[{"role":"user","content":"Hello"}]}'
@@ -227,6 +227,10 @@ curl http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/jso
 17:54:39  memory        qwen2.5:0.5b 0.48 GiB · llama3.2:1b 1.45 GiB · budget 11.28 GiB, 9.37 GiB left by plan
 ready · qwen2.5:0.5b 0.5 GiB, llama3.2:1b 1.4 GiB · waiting for requests
 ```
+
+Ctrl-C (or `lm down`) refuses new requests and gives running responses 5 seconds to finish. A
+second Ctrl-C stops everything at once. No runtime is left behind
+([details](docs/stop.md)).
 
 **Check that tool calls work** on any OpenAI-compatible endpoint (`--embeddings` for an
 embedding model):
@@ -607,6 +611,7 @@ cargo xtask fetch-headers && cargo xtask validate
 [getting models: pull](docs/pull.md) ·
 [duplicate files and upstream changes: gc, outdated](docs/lifecycle.md) ·
 [models that stay loaded together](docs/co-residency.md) ·
+[how `lm up` stops](docs/stop.md) ·
 [measured speed: bench](docs/bench.md) ·
 [usage history](docs/history.md) ·
 [speed estimates](docs/speed.md) ·

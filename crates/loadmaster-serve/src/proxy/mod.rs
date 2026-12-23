@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use tokio::sync::Notify;
 
 use crate::queue::RETRY_AFTER_S;
-use crate::supervisor::{Error, Supervisor};
+use crate::supervisor::{Error, RESPONSE_GRACE, Supervisor};
 
 /// Requests carry images as base64; allow large bodies.
 const MAX_BODY: usize = 64 << 20;
@@ -199,8 +199,14 @@ async fn unload(State(app): State<App>, Path(name): Path<String>) -> Response {
 }
 
 async fn shutdown_now(State(app): State<App>) -> Response {
+    let in_flight = app.sup.in_flight();
     app.shutdown.notify_one();
-    axum::Json(json!({ "shutting_down": true })).into_response()
+    axum::Json(json!({
+        "shutting_down": true,
+        "in_flight": in_flight,
+        "grace_s": RESPONSE_GRACE.as_secs(),
+    }))
+    .into_response()
 }
 
 /// Route by the JSON body's `model`, load if needed, and stream the backend's response
@@ -233,7 +239,14 @@ async fn forward(
         }
     }
     let mut watch = observe::start(&app, &req);
-    let resp = match backend.send().await {
+    let answer = tokio::select! {
+        r = backend.send() => r,
+        _ = app.sup.until_cut() => {
+            watch.cut();
+            return sup_error(Error::Closed);
+        }
+    };
+    let resp = match answer {
         Ok(r) => r,
         Err(e) => {
             return error(
@@ -250,7 +263,7 @@ async fn forward(
             out = out.header(k, v);
         }
     }
-    let stream = observe::wrap(watch, lease, resp.bytes_stream());
+    let stream = observe::wrap(watch, lease, resp.bytes_stream(), app.sup.until_cut());
     out.body(Body::from_stream(stream)).unwrap_or_else(|e| {
         error(
             StatusCode::BAD_GATEWAY,

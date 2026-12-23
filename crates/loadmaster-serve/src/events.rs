@@ -71,6 +71,8 @@ pub enum End {
     Complete(u16),
     /// The client went away first.
     ClientLeft,
+    /// The server stopped before the response was complete.
+    ServerStopped,
     /// The backend did not answer, or its answer broke off.
     Broken,
 }
@@ -84,6 +86,19 @@ pub enum StopReason {
     Terminate,
     /// `down`.
     Down,
+    /// SIGHUP: the terminal was closed.
+    Hangup,
+    /// SIGQUIT (Ctrl-\): it stops everything at once.
+    Quit,
+}
+
+/// Why running responses are cut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cut {
+    /// They took longer than this.
+    Limit(Duration),
+    /// A second signal: stop everything at once.
+    AtOnce(StopReason),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -159,9 +174,19 @@ pub enum Event {
     },
     /// A model got ready or was unloaded: how memory is shared out in the sample after it.
     Memory(Memory),
-    /// The server takes no new connections. Responses that still stream finish first.
+    /// The server takes no new requests. Responses that still run may finish.
     Stopping {
         why: StopReason,
+        /// Responses that still run.
+        in_flight: u32,
+        /// Requests that waited in the queue, and got an error now.
+        refused: usize,
+        /// How long the running responses may take.
+        grace: Duration,
+    },
+    /// The server does not wait any longer: it cuts the responses that still run.
+    Cutting {
+        why: Cut,
         in_flight: u32,
     },
 }
@@ -189,6 +214,8 @@ pub struct ModelActivity {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Activity {
     pub stopping: bool,
+    /// While the server stops and responses still run: the time they have left.
+    pub grace_left: Option<Duration>,
     /// In lockfile order.
     pub models: Vec<ModelActivity>,
 }

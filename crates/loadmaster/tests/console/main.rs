@@ -2,8 +2,11 @@
 //! What `loadmaster up` prints while it runs (ADR 0030), with fake runtimes: to a file, with
 //! `--quiet`, to a reader that never reads, and on a pseudo-terminal.
 
+mod stop;
+
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -13,6 +16,8 @@ use reqwest::blocking::Response;
 
 const BIN: &str = env!("CARGO_BIN_EXE_loadmaster");
 const PROMPT: &str = "zebracorn umbrella sentence";
+/// A runtime that loads in one second and answers at 50 tokens/s.
+const PACED: &str = "--pace --speed 2000,50 --load-delay 1";
 
 struct Env {
     dir: tempfile::TempDir,
@@ -62,6 +67,11 @@ impl Env {
     /// `alpha` and `beta` do not fit together. They answer at 50 tokens/s after a load of
     /// one second. `broken` crashes at once.
     fn new() -> Self {
+        Self::with(&format!("exec {BIN} __fake-runtime {PACED} \"$@\""))
+    }
+
+    /// The same, with another script that runs `alpha` and `beta`.
+    fn with(runtime: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let script = |name: &str, body: &str| {
             let p = dir.path().join(name);
@@ -69,10 +79,7 @@ impl Env {
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
             p
         };
-        let good = script(
-            "good.sh",
-            &format!("exec {BIN} __fake-runtime --pace --speed 2000,50 --load-delay 1 \"$@\""),
-        );
+        let good = script("good.sh", runtime);
         let broken = script("broken.sh", "exit 1");
         let model = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures/gguf/qwen3-8b/Qwen3-8B-Q4_K_M.gguf");
@@ -112,7 +119,14 @@ impl Env {
     }
 
     fn up(&self, args: &[&str], stderr: Stdio) -> Up {
-        let up = Command::new(BIN)
+        self.start(Command::new(BIN), args, stderr)
+    }
+
+    /// `up` through `program`, in a process group of its own: a signal to that group goes to
+    /// the processes that Ctrl-C in a terminal reaches.
+    fn start(&self, mut program: Command, args: &[&str], stderr: Stdio) -> Up {
+        let up = program
+            .process_group(0)
             .arg("up")
             .args(args)
             .args(["--lock", self.lock.to_str().unwrap(), "--hw-file"])
@@ -396,10 +410,9 @@ fn screen(bytes: &str) -> (Vec<String>, Vec<String>) {
     (lines, live)
 }
 
-#[test]
-fn a_terminal_gets_a_live_line_under_the_events() {
+/// A new pseudo-terminal, `columns` wide: the end for the program, and what it wrote there.
+fn terminal(columns: u16) -> (std::fs::File, std::thread::JoinHandle<String>) {
     use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
-    let env = Env::new();
     let pty = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
     grantpt(&pty).unwrap();
     unlockpt(&pty).unwrap();
@@ -410,7 +423,7 @@ fn a_terminal_gets_a_live_line_under_the_events() {
         .open(name)
         .unwrap();
     let mut size = rustix::termios::tcgetwinsize(&tty).unwrap();
-    (size.ws_col, size.ws_row) = (60, 24);
+    (size.ws_col, size.ws_row) = (columns, 24);
     rustix::termios::tcsetwinsize(&tty, size).unwrap();
     let reader = std::thread::spawn(move || {
         let (mut file, mut all) = (std::fs::File::from(pty), Vec::new());
@@ -421,7 +434,13 @@ fn a_terminal_gets_a_live_line_under_the_events() {
         }
         String::from_utf8(all).unwrap()
     });
+    (tty, reader)
+}
 
+#[test]
+fn a_terminal_gets_a_live_line_under_the_events() {
+    let env = Env::new();
+    let (tty, reader) = terminal(60);
     // `-v` too: log lines go above the live line like events.
     let mut up = env.up(&["-v"], tty.into());
     std::thread::sleep(Duration::from_millis(500));

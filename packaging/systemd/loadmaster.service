@@ -17,9 +17,9 @@ Environment=LOADMASTER_HOME=/var/lib/loadmaster
 # The Hugging Face cache and Ollama store the lockfile's sources resolve against.
 Environment=HF_HOME=/var/lib/loadmaster/huggingface
 ExecStart=/usr/local/bin/loadmaster up --lock /etc/loadmaster/models.lock
-# `up` stops every runtime on SIGTERM (10 s grace each, then SIGKILL).
+# On SIGTERM, `up` gives running responses 5 s, then stops every runtime (SIGKILL after 3 s).
 KillMode=mixed
-TimeoutStopSec=60
+TimeoutStopSec=30
 Restart=on-failure
 RestartSec=5
 StateDirectory=loadmaster

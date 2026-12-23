@@ -9,7 +9,7 @@
 //! | GPU memory, GPU use (NVIDIA) | NVML | - | NVML (memory unknown under WDDM) |
 //! | GPU memory, GPU use (Apple) | - | unknown | - |
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 
 use serde::Serialize;
@@ -27,8 +27,17 @@ pub struct ProcessUse {
     pub cpu_seconds: Option<f64>,
     /// GPU memory of the tree, over all GPUs.
     pub gpu_memory_bytes: Option<u64>,
+    /// The same, for each GPU that can say it; `None` without an NVIDIA driver.
+    pub gpu_memory: Option<Vec<GpuMemory>>,
     /// GPU use of the tree in percent of one GPU, over all GPUs.
     pub gpu_percent: Option<f64>,
+}
+
+/// What one process tree has on one GPU.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GpuMemory {
+    pub index: u32,
+    pub used_bytes: Option<u64>,
 }
 
 /// One GPU, whoever uses it.
@@ -229,7 +238,8 @@ pub fn unsupported() -> Option<&'static str> {
 /// What NVML says: GPU memory and GPU use by pid, and use by GPU index.
 #[derive(Default)]
 struct Nvidia {
-    memory: HashMap<u32, Option<u64>>,
+    /// By GPU index, then by pid. `None` for a GPU that would not list its processes.
+    memory: BTreeMap<u32, Option<HashMap<u32, Option<u64>>>>,
     /// `None` when NVML has no per-process use to give (an old driver, no samples yet).
     percent: Option<HashMap<u32, f64>>,
     gpu_percent: HashMap<u32, f64>,
@@ -266,22 +276,21 @@ impl SystemSampler {
         };
         for i in 0..nvml.device_count().ok()? {
             let Ok(dev) = nvml.device_by_index(i) else {
+                out.memory.insert(i, None);
                 continue;
             };
             if let Ok(u) = dev.utilization_rates() {
                 out.gpu_percent.insert(i, f64::from(u.gpu));
             }
-            for p in dev.running_compute_processes().unwrap_or_default() {
-                let used = match p.used_gpu_memory {
-                    UsedGpuMemory::Used(b) => Some(b),
-                    UsedGpuMemory::Unavailable => None,
-                };
-                // A process on two GPUs: the sum, and unknown if either is unknown.
-                out.memory
-                    .entry(p.pid)
-                    .and_modify(|m| *m = m.zip(used).map(|(a, b)| a + b))
-                    .or_insert(used);
-            }
+            let listed = dev.running_compute_processes().ok().map(|all| {
+                all.into_iter()
+                    .map(|p| match p.used_gpu_memory {
+                        UsedGpuMemory::Used(b) => (p.pid, Some(b)),
+                        UsedGpuMemory::Unavailable => (p.pid, None),
+                    })
+                    .collect()
+            });
+            out.memory.insert(i, listed);
             // The newest sample of each process, from NVML's own buffer.
             match dev.process_utilization_stats(None) {
                 Ok(samples) => {
@@ -317,15 +326,25 @@ fn process_use(table: Option<&[Proc]>, nvidia: Option<&Nvidia>, root: u32) -> Op
     if procs.is_empty() {
         return None;
     }
-    let (gpu_memory_bytes, gpu_percent) = match nvidia {
+    let (gpu_memory, gpu_percent) = match nvidia {
         // No NVIDIA driver: nothing here can say what a process has on a GPU.
         None => (None, None),
         Some(nv) => (
             // A process that NVML does not list has nothing on a GPU.
-            procs
-                .iter()
-                .map(|p| nv.memory.get(&p.pid).copied().unwrap_or(Some(0)))
-                .sum::<Option<u64>>(),
+            Some(
+                nv.memory
+                    .iter()
+                    .map(|(index, by_pid)| GpuMemory {
+                        index: *index,
+                        used_bytes: by_pid.as_ref().and_then(|by_pid| {
+                            procs
+                                .iter()
+                                .map(|p| by_pid.get(&p.pid).copied().unwrap_or(Some(0)))
+                                .sum()
+                        }),
+                    })
+                    .collect::<Vec<_>>(),
+            ),
             nv.percent.as_ref().map(|by_pid| {
                 procs
                     .iter()
@@ -338,7 +357,11 @@ fn process_use(table: Option<&[Proc]>, nvidia: Option<&Nvidia>, root: u32) -> Op
         processes: procs.len(),
         memory_bytes: Some(procs.iter().map(|p| p.rss_bytes).sum()),
         cpu_seconds: Some(procs.iter().map(|p| p.cpu_seconds).sum()),
-        gpu_memory_bytes,
+        // Over all GPUs, and unknown if one of them is unknown.
+        gpu_memory_bytes: gpu_memory
+            .as_ref()
+            .and_then(|all| all.iter().map(|g| g.used_bytes).sum()),
+        gpu_memory,
         gpu_percent,
     })
 }
@@ -449,6 +472,7 @@ mod tests {
                 memory_bytes: Some(7000 * 1024),
                 cpu_seconds: Some(9.0),
                 gpu_memory_bytes: None,
+                gpu_memory: None,
                 gpu_percent: None,
             }
         );
@@ -468,19 +492,35 @@ mod tests {
             percent: Some(HashMap::from([(101, 80.0)])),
             ..Nvidia::default()
         };
-        nv.memory.insert(100, Some(1 << 30));
-        nv.memory.insert(101, Some(2 << 30));
+        // The root is on both GPUs, its child on the second one.
+        nv.memory
+            .insert(0, Some(HashMap::from([(100, Some(1 << 29))])));
+        nv.memory.insert(
+            1,
+            Some(HashMap::from([(100, Some(1 << 29)), (101, Some(2 << 30))])),
+        );
         let u = process_use(Some(&table), Some(&nv), 100).unwrap();
         assert_eq!(u.gpu_memory_bytes, Some(3 << 30));
+        let on = |index, used_bytes| GpuMemory { index, used_bytes };
+        assert_eq!(
+            u.gpu_memory,
+            Some(vec![on(0, Some(1 << 29)), on(1, Some(5 << 29))])
+        );
         assert_eq!(u.gpu_percent, Some(80.0));
         // A process NVML does not list uses no GPU: that is known, and it is 0.
         let u = process_use(Some(&table), Some(&nv), 200).unwrap();
         assert_eq!((u.gpu_memory_bytes, u.gpu_percent), (Some(0), Some(0.0)));
         // Windows under WDDM: the memory of one process is unknown, so the sum is unknown.
-        nv.memory.insert(101, None);
+        nv.memory.insert(1, Some(HashMap::from([(101, None)])));
         nv.percent = None;
         let u = process_use(Some(&table), Some(&nv), 100).unwrap();
         assert_eq!((u.gpu_memory_bytes, u.gpu_percent), (None, None));
+        // The other GPU is still known.
+        assert_eq!(u.gpu_memory, Some(vec![on(0, Some(1 << 29)), on(1, None)]));
+        // A GPU that lists no processes at all: unknown, not 0.
+        nv.memory.insert(1, None);
+        let u = process_use(Some(&table), Some(&nv), 200).unwrap();
+        assert_eq!(u.gpu_memory_bytes, None);
     }
 
     #[cfg(unix)]

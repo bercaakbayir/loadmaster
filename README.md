@@ -206,7 +206,7 @@ loadmaster: serving 2 models on http://127.0.0.1:8080
   qwen2.5:0.5b  ctx 4096    0.5 GiB planned
   llama3.2:1b   ctx 4096    1.4 GiB planned
 
-  memory  9.4 GiB budget on Apple M5 Pro
+  memory  11.3 GiB budget on Apple M5 Pro
   logs    ~/.loadmaster/logs
   now     no model is loaded yet; a model loads on its first request
   more    lm status · lm history
@@ -215,11 +215,17 @@ loadmaster: serving 2 models on http://127.0.0.1:8080
 Try it:
 curl http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"qwen2.5:0.5b","messages":[{"role":"user","content":"Hello"}]}'
 
-08:33:05  llama3.2:1b   loading for a request · 1.4 GiB planned
-08:33:05  llama3.2:1b   request waits · the model is loading
-08:33:06  llama3.2:1b   ready · loaded in 1.8 s
-08:33:11  llama3.2:1b   finished · 300 tokens · 70.8 tok/s · first token 0.04 s · 4.3 s total
-ready · 1 model loaded, 1.4 GiB · waiting for requests on http://127.0.0.1:8080
+17:54:30  qwen2.5:0.5b  loading for a request · 0.5 GiB planned
+17:54:30  qwen2.5:0.5b  request waits · the model is loading
+17:54:31  qwen2.5:0.5b  ready · loaded in 0.62 s
+17:54:31  qwen2.5:0.5b  finished · 60 tokens · 299.0 tok/s · 0.22 s total
+17:54:33  memory        qwen2.5:0.5b 0.55 GiB · budget 11.28 GiB, 10.81 GiB left by plan
+17:54:36  llama3.2:1b   loading for a request · 1.4 GiB planned
+17:54:36  llama3.2:1b   request waits · the model is loading
+17:54:37  llama3.2:1b   ready · loaded in 0.82 s
+17:54:37  llama3.2:1b   finished · 60 tokens · 172.6 tok/s · 0.36 s total
+17:54:39  memory        qwen2.5:0.5b 0.48 GiB · llama3.2:1b 1.45 GiB · budget 11.28 GiB, 9.37 GiB left by plan
+ready · qwen2.5:0.5b 0.5 GiB, llama3.2:1b 1.4 GiB · waiting for requests
 ```
 
 **Check that tool calls work** on any OpenAI-compatible endpoint (`--embeddings` for an
@@ -337,17 +343,33 @@ qwen3-8b-q4_k_m                     1    37.5 live       41.2        36 ms      
 gemma-3-12b-it-q4_k_m               1    38.0 live       41.2        36 ms         240
 total                               2    75.5 live                                 560
 
-RESOURCES                        MEMORY    GPU MEM    PLANNED      CPU      GPU
-qwen3-8b-q4_k_m                0.02 GiB    unknown   6.99 GiB       0%  unknown
-gemma-3-12b-it-q4_k_m          0.02 GiB    unknown   8.63 GiB       0%  unknown
-total                          0.03 GiB    unknown  15.62 GiB       1%  unknown
-machine                      memory 11.04 GiB of 24.00 GiB in use (models 0.03 GiB, other processes 11.01 GiB), 15 CPUs
-gpu 0                        Apple M5 Pro: memory is shared with the system, use unknown
+RESOURCES                         CPU      GPU
+qwen3-8b-q4_k_m                    0%  unknown
+gemma-3-12b-it-q4_k_m              0%  unknown
+total                              1%  unknown
+machine                      15 CPUs, 100% is one of them
+gpu 0                        Apple M5 Pro: use unknown
 
 QUEUE                        WAITING   OLDEST IN FLIGHT SLOTS MEAN WAIT MAX WAIT TIMEOUTS
 qwen3-8b-q4_k_m                    1    9.00s         1     1     3.64s    8.86s        0
 gemma-3-12b-it-q4_k_m              1    9.00s         1     1     2.86s    6.79s        0
 ```
+
+Before `RESOURCES`, a `MEMORY` section shows how memory is shared out. Here with two small
+Ollama models:
+
+```console
+MEMORY  24.00 GiB measured · budget 11.28 GiB, 9.37 GiB left by plan
+  [#=====:::::::::::::::::::::::::::::::::::::::::::...........................]
+  # qwen2.5:0.5b     0.48 GiB    2%   planned 0.47 GiB
+  = llama3.2:1b      1.44 GiB    6%   planned 1.44 GiB
+  : other           13.68 GiB   57%
+  . free             8.40 GiB   35%
+```
+
+The sizes are measured. The budget and what is left of it come from the planned footprints,
+which decide whether another model still fits. With NVIDIA GPUs there is one bar per GPU, then
+one for system memory.
 
 `unknown` is a number the platform does not give for one process; it is never a guess. The
 same numbers are in `status --json` and on `/metrics`. `plan --parallel N` gives a model more

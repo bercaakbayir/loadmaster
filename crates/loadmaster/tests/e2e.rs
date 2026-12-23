@@ -335,6 +335,7 @@ fn pull_plan_up_serve_status_history_and_bench_work_together() {
     for want in [
         "TRAFFIC",
         " live",
+        "MEMORY",
         "RESOURCES",
         "QUEUE",
         "GROUP desk is active, 2 of 2 ready",
@@ -446,9 +447,12 @@ const STATUS_MEASURED: &[&str] = &[
     "waiting",
     // resources
     "cpu_percent",
+    "gpu_memory",
     "gpu_memory_bytes",
     "gpu_percent",
     "machine",
+    // memory: the budget is the plan, the pools are measured
+    "pools",
     "memory_bytes",
     "processes",
     // traffic

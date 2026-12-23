@@ -5,10 +5,12 @@ use std::fmt::Write;
 use std::time::Duration;
 
 use loadmaster_plan::explain::{Style, gib1};
+use loadmaster_plan::gib;
 use loadmaster_serve::State;
 use loadmaster_serve::events::{
     Activity, Blocker, Cause, End, Event, ModelActivity, StopReason, Unload, Wait,
 };
+use loadmaster_serve::memory::{Budget, Memory};
 use loadmaster_serve::supervisor::Error;
 
 /// The name in a line that is about the server itself.
@@ -373,6 +375,7 @@ fn event_words(e: &Event, st: Style, path: &dyn Fn(&str) -> String) -> (String, 
             model,
             format!("{} · {reason} · log {}", st.red("failed"), path(log)),
         ),
+        Event::Memory(m) => return ("memory".to_owned(), memory_words(m)),
         Event::Stopping { why, in_flight } => {
             let why = match why {
                 StopReason::Interrupt => "Ctrl-C",
@@ -449,44 +452,119 @@ fn seconds_live(d: Duration) -> String {
     }
 }
 
-/// The live status line: what the server does at this moment.
-pub fn live_line(a: &Activity, url: &str) -> String {
-    let busy: Vec<String> = a.models.iter().filter_map(busy).collect();
-    if a.stopping {
-        return match busy.is_empty() {
-            true => "stopping".to_owned(),
-            false => format!("stopping · {}", busy.join(" | ")),
-        };
-    }
-    if !busy.is_empty() {
-        return busy.join(" | ");
-    }
-    let loaded: Vec<u64> = a
+/// The measured memory of each model that holds some, and of all of them together. `None`
+/// when nothing is loaded or a size is not known: a partial sum would be a guess.
+fn measured(a: &Activity) -> Option<(String, u64)> {
+    let holding = a
         .models
         .iter()
-        .filter(|m| m.state == State::Ready)
-        .map(|m| m.bytes)
+        .filter(|m| matches!(m.state, State::Ready | State::Loading | State::Stopping));
+    let sizes: Vec<(&str, u64)> = holding
+        .map(|m| Some((m.name.as_str(), m.measured?)))
+        .collect::<Option<_>>()?;
+    let each: Vec<String> = sizes
+        .iter()
+        .map(|(name, bytes)| format!("{name} {}", gib1(*bytes)))
         .collect();
-    let mut o = if loaded.is_empty() {
-        "idle · no model loaded".to_owned()
-    } else {
-        format!(
-            "ready · {} loaded, {}",
-            plural(loaded.len(), "model"),
-            gib1(loaded.iter().sum())
-        )
-    };
+    let total = sizes.iter().map(|(_, bytes)| bytes).sum();
+    (!each.is_empty()).then(|| (each.join(", "), total))
+}
+
+/// The live status line, in at most `width` columns: what the server does at this moment,
+/// with the memory of each model if there is room for it, else of all models together.
+pub fn live_line(a: &Activity, url: &str, width: usize) -> String {
+    let options = live_options(a, url);
+    let fits = options.iter().find(|o| o.chars().count() <= width);
+    match fits.or(options.last()) {
+        Some(line) => cut(line, width),
+        None => String::new(),
+    }
+}
+
+/// The live line in the forms it can take, the most detailed one first.
+fn live_options(a: &Activity, url: &str) -> Vec<String> {
+    let busy: Vec<String> = a.models.iter().filter_map(busy).collect();
+    if a.stopping {
+        return vec![match busy.is_empty() {
+            true => "stopping".to_owned(),
+            false => format!("stopping · {}", busy.join(" | ")),
+        }];
+    }
+    let measured = measured(a);
+    if !busy.is_empty() {
+        let busy = busy.join(" | ");
+        let mut out = Vec::new();
+        if let Some((each, total)) = measured {
+            out.push(format!("{busy} · memory {each}"));
+            out.push(format!("{busy} · memory {}", gib1(total)));
+        }
+        out.push(busy);
+        return out;
+    }
     let failed: Vec<&str> = a
         .models
         .iter()
         .filter(|m| m.state == State::Failed)
         .map(|m| m.name.as_str())
         .collect();
+    let mut end = String::new();
     if !failed.is_empty() {
-        write!(o, " · {} failed", failed.join(", ")).unwrap();
+        write!(end, " · {} failed", failed.join(", ")).unwrap();
     }
-    write!(o, " · waiting for requests on {url}").unwrap();
-    o
+    end.push_str(" · waiting for requests");
+    let place = format!(" on {url}");
+    let loaded: Vec<u64> = a
+        .models
+        .iter()
+        .filter(|m| m.state == State::Ready)
+        .map(|m| m.bytes)
+        .collect();
+    if loaded.is_empty() {
+        return vec![format!("idle · no model loaded{end}{place}")];
+    }
+    let n = plural(loaded.len(), "model");
+    match measured {
+        Some((each, total)) => vec![
+            format!("ready · {n} loaded · {each}{end}{place}"),
+            // 80 columns: the sizes are worth more than the address, which is further up.
+            format!("ready · {each}{end}"),
+            format!("ready · {n} loaded, {}{end}{place}", gib1(total)),
+        ],
+        // The sampler has no number yet, or the platform gives none.
+        None => vec![format!(
+            "ready · {n} loaded, {} planned{end}{place}",
+            gib1(loaded.iter().sum())
+        )],
+    }
+}
+
+/// The split of memory in one line: the models as measured, the budget as planned.
+fn memory_words(m: &Memory) -> String {
+    let mut parts: Vec<String> = m
+        .models()
+        .iter()
+        .map(|s| {
+            let size = m.of(&s.name).map_or("unknown".to_owned(), gib);
+            let loading = match s.state {
+                State::Loading => " (loading)",
+                _ => "",
+            };
+            format!("{} {size}{loading}", s.name)
+        })
+        .collect();
+    if parts.is_empty() {
+        parts.push("no model loaded".to_owned());
+    }
+    format!("{} · {}", parts.join(" · "), budget_words(&m.budget))
+}
+
+/// `budget 14.50 GiB, 12.59 GiB left by plan`.
+pub fn budget_words(b: &Budget) -> String {
+    format!(
+        "budget {}, {} left by plan",
+        gib(b.bytes),
+        gib(b.left_bytes)
+    )
 }
 
 /// `s` in at most `width` columns; a cut line ends with `…`.
@@ -503,6 +581,7 @@ pub fn cut(s: &str, width: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    use loadmaster_serve::memory::{Pool, Share};
     use loadmaster_serve::metrics::traffic::Finished;
 
     use super::*;
@@ -575,6 +654,7 @@ mod tests {
             requests: 0,
             tok_s: None,
             bytes: GIB,
+            measured: None,
         }
     }
 
@@ -583,7 +663,7 @@ mod tests {
             stopping: false,
             models: models.to_vec(),
         };
-        live_line(&a, "http://127.0.0.1:8080")
+        live_line(&a, "http://127.0.0.1:8080", 200)
     }
 
     #[test]
@@ -619,11 +699,11 @@ mod tests {
         );
         assert_eq!(
             live(&[model("a", State::Ready), model("b", State::Ready)]),
-            "ready · 2 models loaded, 2.0 GiB · waiting for requests on http://127.0.0.1:8080"
+            "ready · 2 models loaded, 2.0 GiB planned · waiting for requests on http://127.0.0.1:8080"
         );
         assert_eq!(
             live(&[model("a", State::Ready), model("b", State::Failed)]),
-            "ready · 1 model loaded, 1.0 GiB · b failed · waiting for requests on http://127.0.0.1:8080"
+            "ready · 1 model loaded, 1.0 GiB planned · b failed · waiting for requests on http://127.0.0.1:8080"
         );
         // A swap: the outgoing model stops, and a request waits for the other one.
         let mut wanted = b;
@@ -636,7 +716,87 @@ mod tests {
             stopping: true,
             models: vec![model("a", State::Stopping)],
         };
-        assert_eq!(live_line(&stopping, ""), "stopping · unloading a");
+        assert_eq!(live_line(&stopping, "", 200), "stopping · unloading a");
+    }
+
+    #[test]
+    fn the_live_line_shows_memory_per_model_where_it_fits() {
+        let (mut a, mut b) = (model("a", State::Ready), model("b", State::Ready));
+        a.measured = Some(GIB * 3 / 2);
+        let with = |models: &[ModelActivity], width| {
+            let a = Activity {
+                stopping: false,
+                models: models.to_vec(),
+            };
+            live_line(&a, "http://x", width)
+        };
+        // One size is not known: the plan, and it says so.
+        assert_eq!(
+            with(&[a.clone(), b.clone()], 200),
+            "ready · 2 models loaded, 2.0 GiB planned · waiting for requests on http://x"
+        );
+        b.measured = Some(GIB / 2);
+        let both = [a.clone(), b.clone()];
+        let long =
+            "ready · 2 models loaded · a 1.5 GiB, b 0.5 GiB · waiting for requests on http://x";
+        assert_eq!(with(&both, long.chars().count()), long);
+        let middle = "ready · a 1.5 GiB, b 0.5 GiB · waiting for requests";
+        assert_eq!(with(&both, long.chars().count() - 1), middle);
+        assert_eq!(
+            with(&both, middle.chars().count() - 1),
+            "ready · 2 models loaded, 2.0 GiB · waiting for re…"
+        );
+        assert_eq!(with(&both, 20), "ready · 2 models lo…");
+        b.requests = 1;
+        let busy = [a, b];
+        assert_eq!(
+            with(&busy, 200),
+            "b working · 1 request · memory a 1.5 GiB, b 0.5 GiB"
+        );
+        assert_eq!(with(&busy, 40), "b working · 1 request · memory 2.0 GiB");
+        assert_eq!(with(&busy, 25), "b working · 1 request");
+    }
+
+    #[test]
+    fn the_memory_event_has_measured_models_and_the_planned_budget() {
+        let mut m = Memory {
+            budget: Budget {
+                bytes: 10 * GIB,
+                planned_bytes: 3 * GIB,
+                left_bytes: 7 * GIB,
+            },
+            pools: Vec::new(),
+        };
+        assert_eq!(
+            words(Event::Memory(m.clone())),
+            "14:03:22  memory  no model loaded · budget 10.00 GiB, 7.00 GiB left by plan\n"
+        );
+        let share = |name: &str, state, bytes| Share {
+            name: name.into(),
+            state,
+            bytes,
+            sampled: true,
+            planned_bytes: GIB,
+        };
+        m.pools.push(Pool {
+            gpu: None,
+            name: "system".into(),
+            total_bytes: 24 * GIB,
+            used_bytes: 12 * GIB,
+            other_bytes: None,
+            free_bytes: None,
+            models: vec![
+                share("a", State::Ready, Some(GIB * 3 / 2)),
+                share("b", State::Loading, Some(GIB / 4)),
+                share("c", State::Ready, None),
+            ],
+        });
+        let e = Event::Memory(m);
+        assert!(!is_problem(&e), "--quiet hides it");
+        assert_eq!(
+            words(e),
+            "14:03:22  memory  a 1.50 GiB · b 0.25 GiB (loading) · c unknown · budget 10.00 GiB, 7.00 GiB left by plan\n"
+        );
     }
 
     #[test]

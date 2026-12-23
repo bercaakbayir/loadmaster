@@ -148,6 +148,21 @@ impl Env {
         std::fs::read_to_string(self.dir.path().join("up.log")).unwrap()
     }
 
+    /// The line with the split of memory once only `model` is loaded, and ready.
+    fn memory_line(&self, model: &str) -> String {
+        let start = Instant::now();
+        loop {
+            let text = self.printed();
+            let part = format!("  memory      {model} ");
+            let mut lines = text.lines();
+            if let Some(l) = lines.find(|l| l.contains(&part) && !l.contains("(loading)")) {
+                return l.to_owned();
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "{text}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     fn ask(&self, model: &str, max_tokens: u32, prompt: &str) -> Response {
         client()
             .post(format!("{}/v1/chat/completions", self.base))
@@ -195,6 +210,8 @@ fn a_run_without_a_terminal_prints_one_plain_line_per_event() {
     // Refused: a name that is not in the lockfile, and a prompt that is too long.
     assert_eq!(env.ask("nope", 1, PROMPT).status(), 404);
     assert_eq!(env.ask("beta", 1, &PROMPT.repeat(1000)).status(), 400);
+    // The split of memory follows with the next sample.
+    let memory = env.memory_line("beta");
     // Swap back by hand, and stop a model.
     for path in ["swap/alpha", "unload/alpha"] {
         let r = client()
@@ -241,6 +258,10 @@ fn a_run_without_a_terminal_prints_one_plain_line_per_event() {
             "  alpha       unloading · the server stops",
             "loadmaster: stopped",
         ],
+    );
+    assert!(
+        memory.ends_with(" GiB · budget 11.00 GiB, 2.00 GiB left by plan"),
+        "{memory}"
     );
     // Plain text: no escape code, no carriage return, no live line, and nothing twice.
     assert!(!text.contains(['\x1b', '\r']), "{text}");
@@ -289,6 +310,8 @@ fn quiet_keeps_the_address_and_the_problems() {
     let env = Env::new();
     let mut up = env.up(&["--quiet"], env.log().into());
     env.ask("alpha", 2, PROMPT).bytes().unwrap();
+    // Longer than the time to the next sample, which has a memory line without `--quiet`.
+    std::thread::sleep(Duration::from_millis(2500));
     assert_eq!(env.ask("nope", 1, PROMPT).status(), 404);
     env.down();
     up.ends_well();
@@ -403,7 +426,7 @@ fn a_terminal_gets_a_live_line_under_the_events() {
     let mut up = env.up(&["-v"], tty.into());
     std::thread::sleep(Duration::from_millis(500));
     env.ask("alpha", 50, PROMPT).bytes().unwrap();
-    std::thread::sleep(Duration::from_millis(500));
+    std::thread::sleep(Duration::from_millis(3000));
     up.signal("-INT");
     up.ends_well();
     let (lines, live) = screen(&reader.join().unwrap());
@@ -417,7 +440,8 @@ fn a_terminal_gets_a_live_line_under_the_events() {
     shown("idle · no model loaded · waiting for requests on http://1");
     shown("loading alpha · 0.");
     shown("alpha generating · ");
-    shown("ready · 1 model loaded, 9.0 GiB · waiting for requests on ");
+    // Measured: the fake runtime is a small process, not the planned 9 GiB.
+    shown("ready · alpha 0.0 GiB · waiting for requests");
     // Never wider than the terminal, and the terminal is clean at the end.
     assert!(live.iter().all(|l| l.chars().count() < 60), "{live:#?}");
     assert_eq!(lines.last().unwrap(), "", "{lines:#?}");

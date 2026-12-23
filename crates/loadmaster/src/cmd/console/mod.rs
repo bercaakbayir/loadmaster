@@ -74,20 +74,9 @@ pub struct Console {
     done: Receiver<()>,
 }
 
-/// The width of the terminal on stderr.
-#[cfg(unix)]
+/// The width of the terminal on stderr, else that of a usual new window.
 fn columns() -> usize {
-    rustix::termios::tcgetwinsize(std::io::stderr())
-        .ok()
-        .map(|w| usize::from(w.ws_col))
-        .filter(|w| *w > 0)
-        .unwrap_or(80)
-}
-
-/// Not read on Windows: the width of a new console window.
-#[cfg(not(unix))]
-fn columns() -> usize {
-    80
+    ui::columns(std::io::stderr()).unwrap_or(80)
 }
 
 /// Is this process in front? A job in the background (`up &`) shares its terminal with the
@@ -241,10 +230,10 @@ impl Screen {
                 }
             }
             let live = (self.live && !last && in_front()).then(|| {
-                let line = text::live_line(&activity(), &self.look.url);
                 // One column stays free: a full line would wrap on some terminals.
+                let width = columns().saturating_sub(1);
                 self.style
-                    .bold(&text::cut(&line, columns().saturating_sub(1)))
+                    .bold(&text::live_line(&activity(), &self.look.url, width))
             });
             if let Some(out) = frame(&lines, live, &mut drawn) {
                 // A closed terminal is no reason to stop serving.

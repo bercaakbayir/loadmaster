@@ -22,6 +22,20 @@ pub fn print(s: &str) {
     let _ = out.write_all(s.as_bytes());
 }
 
+/// The width of the terminal behind `stream`; `None` when it is not a terminal, or on Windows.
+#[cfg(unix)]
+pub fn columns(stream: impl std::os::fd::AsFd) -> Option<usize> {
+    rustix::termios::tcgetwinsize(stream)
+        .ok()
+        .map(|w| usize::from(w.ws_col))
+        .filter(|w| *w > 0)
+}
+
+#[cfg(not(unix))]
+pub fn columns<T>(_stream: T) -> Option<usize> {
+    None
+}
+
 /// The style for text that is written straight to stderr. Follows `--color`, `NO_COLOR` and
 /// `TERM=dumb`.
 pub fn stderr_style() -> Style {

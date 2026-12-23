@@ -90,6 +90,7 @@ impl Sampling {
                 Some(Usage {
                     memory_bytes: now.memory_bytes,
                     gpu_memory_bytes: now.gpu_memory_bytes,
+                    gpu_memory: now.gpu_memory.clone(),
                     cpu_percent: cpu_percent.map(|p| (p * 10.0).round() / 10.0),
                     gpu_percent: now.gpu_percent,
                     processes: now.processes,
@@ -121,7 +122,13 @@ pub async fn run(sup: Arc<Supervisor>, sampler: Arc<dyn Sampler>) {
     let mut sampling = Sampling::default();
     loop {
         tokio::time::sleep(INTERVAL).await;
+        // The split is reported from the sample that is due anyway: a load or an unload
+        // never causes a reading of its own.
+        let changed = sup.take_memory_changed();
         sampling.tick(&sup, &sampler).await;
+        if changed {
+            sup.report_memory();
+        }
     }
 }
 
@@ -166,6 +173,7 @@ mod tests {
                     memory_bytes: Some(5 << 30),
                     cpu_seconds: Some(cpu_seconds),
                     gpu_memory_bytes: Some(9 << 30),
+                    gpu_memory: None,
                     gpu_percent: None,
                 },
             )]),
@@ -193,6 +201,7 @@ mod tests {
             Usage {
                 memory_bytes: Some(5 << 30),
                 gpu_memory_bytes: Some(9 << 30),
+                gpu_memory: None,
                 cpu_percent: None,
                 // The fake platform gives no GPU use: unknown, not 0.
                 gpu_percent: None,

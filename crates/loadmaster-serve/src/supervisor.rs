@@ -5,12 +5,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, oneshot, watch};
 
 use crate::events::{
     Activity, Blocker, Cause, Event, ModelActivity, Sink, StopReason, Unload, Wait,
 };
+use crate::memory::{self, Budget, Memory};
 use crate::metrics::Metrics;
 use crate::metrics::queue::Outcome;
 use crate::process::{self, LaunchSpec, NotReady};
@@ -61,7 +62,7 @@ pub struct Group {
     pub return_after: Duration,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
     Stopped,
@@ -239,6 +240,8 @@ pub struct Supervisor {
     /// Told about each step; unset: nobody listens.
     events: std::sync::OnceLock<Sink>,
     stopping: AtomicBool,
+    /// A model got ready or was unloaded since the last memory report.
+    memory_changed: AtomicBool,
 }
 
 impl Supervisor {
@@ -263,6 +266,46 @@ impl Supervisor {
         }
     }
 
+    /// How memory is shared out: the newest sample, and the budget as the queue sees it.
+    pub fn memory(&self) -> Memory {
+        let resident = |s: State| matches!(s, State::Ready | State::Loading | State::Stopping);
+        let mut planned_bytes = 0;
+        let mut loaded = Vec::new();
+        for m in &self.models {
+            let (state, pid) = {
+                let s = m.slot.lock().unwrap();
+                (s.state, s.pid)
+            };
+            if resident(state) {
+                planned_bytes += m.spec.bytes;
+                if pid.is_some() {
+                    loaded.push(memory::Loaded {
+                        name: m.spec.name.clone(),
+                        state,
+                        planned_bytes: m.spec.bytes,
+                        usage: self.metrics.resources.usage(&m.spec.name),
+                    });
+                }
+            }
+        }
+        let budget = Budget {
+            bytes: self.opts.budget,
+            planned_bytes,
+            left_bytes: self.opts.budget.saturating_sub(planned_bytes),
+        };
+        memory::split(budget, self.metrics.resources.machine().as_ref(), &loaded)
+    }
+
+    pub(crate) fn take_memory_changed(&self) -> bool {
+        self.memory_changed.swap(false, Ordering::SeqCst)
+    }
+
+    pub(crate) fn report_memory(&self) {
+        if !self.stopping.load(Ordering::SeqCst) {
+            self.emit(|| Event::Memory(self.memory()));
+        }
+    }
+
     /// What every model does now, for a live display.
     pub fn activity(&self) -> Activity {
         let mut waiting = vec![0; self.models.len()];
@@ -272,6 +315,7 @@ impl Supervisor {
             requests.for_each(|w| waiting[w.model] += 1);
         }
         let now = Instant::now();
+        let memory = self.memory();
         Activity {
             stopping: self.stopping.load(Ordering::SeqCst),
             models: self
@@ -293,6 +337,7 @@ impl Supervisor {
                         requests: traffic.as_ref().map_or(0, |t| t.requests),
                         tok_s: traffic.and_then(|t| t.tok_s),
                         bytes: m.spec.bytes,
+                        measured: memory.of(&m.spec.name),
                     }
                 })
                 .collect(),
@@ -358,6 +403,7 @@ impl Supervisor {
             context: std::sync::OnceLock::new(),
             events: std::sync::OnceLock::new(),
             stopping: AtomicBool::new(false),
+            memory_changed: AtomicBool::new(false),
         })
     }
 
@@ -732,6 +778,7 @@ impl Supervisor {
                         s.port = Some(port);
                         s.last_used = Instant::now();
                     });
+                    self.memory_changed.store(true, Ordering::SeqCst);
                     tokio::select! {
                         status = child.wait() => {
                             // Its memory is free from here until a restart is ready.
@@ -764,6 +811,7 @@ impl Supervisor {
             let restarts = {
                 let mut s = m.slot.lock().unwrap();
                 s.port = None;
+                s.pid = None;
                 if s.restarts < self.opts.max_restarts {
                     s.restarts += 1;
                     Some(s.restarts)
@@ -817,6 +865,7 @@ impl Supervisor {
             s.pid = None;
             s.stop = None;
         });
+        self.process_gone(&spec.name);
     }
 
     fn stopped(self: &Arc<Self>, idx: usize) {
@@ -827,6 +876,13 @@ impl Supervisor {
             s.pid = None;
             s.stop = None;
         });
+        self.process_gone(&self.models[idx].spec.name);
+    }
+
+    /// The numbers of a process that ended are not those of the next one.
+    fn process_gone(&self, name: &str) {
+        self.metrics.resources.set(name, None);
+        self.memory_changed.store(true, Ordering::SeqCst);
     }
 
     async fn stop_idx(&self, idx: usize) {

@@ -62,10 +62,9 @@ the `resources` metric source.
     numbers repeat in each sampled model; the shape of the answer did not change.
     `status --json` prints it as it is. The planned footprint is `resident_bytes`, as
     before.
-  - `loadmaster status`: a `RESOURCES` table after the traffic table. One row per loaded
-    model with measured memory, GPU memory, the planned footprint, CPU and GPU; a `total`
-    row; a `machine` line with memory in use against capacity, split into the models and
-    other processes; and one line per GPU with the same split.
+  - `loadmaster status`: a `MEMORY` section (see below), then a `RESOURCES` table with CPU
+    and GPU use: one row per loaded model, a `total` row, the CPUs of the machine and the use
+    of each GPU.
   - `/metrics`: `loadmaster_model_memory_bytes`, `loadmaster_model_gpu_memory_bytes`,
     `loadmaster_model_cpu_percent`, `loadmaster_model_gpu_percent` per model, and
     `loadmaster_host_memory_total_bytes`, `loadmaster_host_memory_used_bytes`,
@@ -76,6 +75,37 @@ the `resources` metric source.
   task and both outputs are tested with it and with fixed JSON: no GPU. The parsers of
   `ps` and `/proc/<pid>/stat` have their own tests. One end-to-end test runs
   `loadmaster up` with a fake runtime and reads the memory of that real process.
+
+**How memory is shared out** (added 2026-12-23). `crates/loadmaster-serve/src/memory.rs`
+turns the newest sample into pools: one per GPU with memory of its own, then the machine's
+memory. On Apple Silicon there is only the machine's. Each model in the status JSON has the
+result as `memory`:
+
+- `pools[]`: `gpu` (the index, or null), `name`, `total_bytes`, `used_bytes`, `other_bytes`,
+  `free_bytes` and `models[]` (`name`, `state`, `bytes`, `sampled`, `planned_bytes`).
+- `budget`: `bytes`, `planned_bytes`, `left_bytes`.
+
+The rules:
+
+- **Measured and planned stay apart.** Sizes in a pool are measured. The budget is fixed when
+  `up` starts, and what is left is the budget less the planned footprints of the models that
+  hold memory. The queue decides with these numbers, so they are shown, and the text says "by
+  plan". The budget left can be larger than the free memory when other programs grew since.
+- `other` is the used memory less the models. `free` is what the system says it can still
+  give, so it includes caches that the system can drop.
+- **An unknown size is not drawn.** When the memory of one model is unknown there is no bar.
+  The text names the model, and `other` is unknown too.
+- **Mapped files.** The system can count a mapped model file as memory of the model and also
+  as available. When the models together hold more than the used memory, `other` and `free`
+  cannot be told apart, and the bar has one part for both. A smaller overlap cannot be seen:
+  then `other` reads too low.
+- **NVIDIA.** `gpu_memory` in `resources` has the memory of a model per GPU. A GPU that does
+  not list its processes is unknown now; it counted as 0 before.
+- **Text.** The bar has at most 80 columns and gives each part at least one cell. Sizes and
+  percentages are rounded together, so the rows add up to the total. Each part has its own
+  character, so the bar reads without colour.
+- **`up`** prints the split with the first sample after a load or an unload, up to 2 seconds
+  later. It starts no reading of its own, so the cost of sampling is the same as before.
 
 ## Consequences
 

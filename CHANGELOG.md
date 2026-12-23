@@ -14,9 +14,9 @@ load on a GPU yet.
 
 ### Changes that affect scripts and clients
 - `status`: the text output has new sections after the model table (`GROUP`, `TRAFFIC`,
-  `RESOURCES`, `QUEUE`). A script that reads the text to the end must stop at the first
+  `MEMORY`, `RESOURCES`, `QUEUE`). A script that reads the text to the end must stop at the first
   blank line, or use `--json`. In `status --json` and `/loadmaster/status` each model gains
-  `traffic`, `resources`, `queue`, `group` and `slots`; no field was removed or renamed.
+  `traffic`, `memory`, `resources`, `queue`, `group` and `slots`; no field was removed or renamed.
 - The proxy holds a request that needs a load, a free slot or a swap in a queue, for up to
   `proxy.queue_timeout_s` (default: `load_timeout_s`). Then it answers 503 with what the
   request waited for and a `Retry-After` header. A client with a short timeout of its own
@@ -51,9 +51,14 @@ load on a GPU yet.
 - Measured resources per loaded model: memory and CPU of the runtime's process tree
   (`/proc` on Linux, `ps` on macOS), GPU memory and GPU use from NVML, next to the planned
   footprint, with a total and the machine split into the models and other processes. In
-  `status` (`RESOURCES`), the status JSON and `/metrics`. A number that the platform cannot
+  `status` (`MEMORY`, `RESOURCES`), the status JSON and `/metrics`. A number that the platform cannot
   give is `unknown` (`null` in JSON), never a guess (ADR 0020). Windows has no per-process
   numbers: `up` and `status` say so.
+- `status`: a `MEMORY` section with a bar of the machine, or of each NVIDIA GPU, divided into
+  the loaded models, other processes and free memory, and a row per part. It names the budget
+  and what is left of it by plan. `up` prints the split after a load and an unload, and the
+  live line has the memory of each model. The status JSON has the same numbers in `memory`,
+  and the GPU memory of a model per GPU in `resources.gpu_memory` (ADR 0020).
 - `loadmaster history [MODEL] [--since] [--until] [--json] [--samples]`: usage (time loaded,
   loads, evictions, requests, tokens) and a resource fingerprint (peak and mean memory, CPU
   and GPU, load time, speed, and the measured peak against the plan) per model and in

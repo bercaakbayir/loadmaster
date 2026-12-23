@@ -21,8 +21,11 @@ the numbers that the traffic metrics already count (ADR 0019).
 1. A start block: address, each model with its context and planned memory, what happens now
    (nothing is loaded, or what is loading), the next commands, and one `curl` line to copy.
 2. One line per event: local time, model name, what happened.
+   After a load or an unload there is also a line with the measured memory of each model and
+   the budget left by plan (ADR 0020).
 3. On a terminal, one live line under the events with the current state. A load shows the
-   time it has taken. No runtime reports its progress, so there is no percentage.
+   time it has taken. No runtime reports its progress, so there is no percentage. The line has
+   the measured memory of each model when the terminal is wide enough, else the total.
 
 **When.** The live line needs a terminal on stderr, `TERM` set and not `dumb`, and this
 process in the foreground: `up &` shares its terminal with a shell prompt. Everywhere else

@@ -7,6 +7,7 @@
 
 use std::time::Duration;
 
+use crate::memory::Memory;
 use crate::metrics::traffic::Finished;
 use crate::supervisor::{Error, State};
 
@@ -156,6 +157,8 @@ pub enum Event {
         reason: String,
         log: String,
     },
+    /// A model got ready or was unloaded: how memory is shared out in the sample after it.
+    Memory(Memory),
     /// The server takes no new connections. Responses that still stream finish first.
     Stopping {
         why: StopReason,
@@ -178,6 +181,8 @@ pub struct ModelActivity {
     pub tok_s: Option<f64>,
     /// The memory planned for it.
     pub bytes: u64,
+    /// The memory it was measured with; `None` when that is not known.
+    pub measured: Option<u64>,
 }
 
 /// What the server does at one moment.

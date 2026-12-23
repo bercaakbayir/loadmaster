@@ -1,28 +1,17 @@
-//! What each loaded model uses now: measured memory next to the planned footprint, GPU
-//! memory, CPU and GPU use, then a total and the machine (ADR 0020). A number that the
-//! platform cannot give is printed as `unknown`. With no model sampled, the section prints
-//! nothing.
+//! How busy each loaded model keeps the CPUs and the GPUs, then a total and the machine (ADR
+//! 0020). A number that the platform cannot give is printed as `unknown`. With no model
+//! sampled, the section prints nothing. Memory has a section of its own (`memory.rs`).
 
 use std::fmt::Write;
 
-use loadmaster_plan::gib;
 use serde_json::Value;
 
 use super::Context;
 
 const UNKNOWN: &str = "unknown";
 
-fn bytes(v: Option<u64>) -> String {
-    v.map_or(UNKNOWN.into(), gib)
-}
-
 fn percent(v: Option<f64>) -> String {
     v.map_or(UNKNOWN.into(), |p| format!("{p:.0}%"))
-}
-
-/// The sum, or unknown when any part is unknown: a partial sum would be a guess.
-fn sum<T: std::iter::Sum<T>>(parts: impl Iterator<Item = Option<T>>) -> Option<T> {
-    parts.sum()
 }
 
 pub(super) fn render(cx: &Context) -> String {
@@ -31,16 +20,13 @@ pub(super) fn render(cx: &Context) -> String {
 
 /// `unsupported`: why this platform has no sampler, when it has none.
 fn render_on(cx: &Context, unsupported: Option<&str>) -> String {
-    let rows: Vec<(&str, &Value, u64)> = cx
+    let rows: Vec<(&str, &Value)> = cx
         .models
         .iter()
         .filter(|m| m["resources"]["sampled"] == true)
         .map(|m| {
-            (
-                m["name"].as_str().unwrap_or("?"),
-                &m["resources"],
-                m["resident_bytes"].as_u64().unwrap_or(0),
-            )
+            let name = m["name"].as_str().unwrap_or("?");
+            (name, &m["resources"])
         })
         .collect();
     if rows.is_empty() {
@@ -56,90 +42,37 @@ fn render_on(cx: &Context, unsupported: Option<&str>) -> String {
         };
     }
     let mut out = String::from("\n");
-    let line = |out: &mut String, cells: [&str; 6]| {
-        let _ = writeln!(
-            out,
-            "{:<28} {:>10} {:>10} {:>10} {:>8} {:>8}",
-            cells[0], cells[1], cells[2], cells[3], cells[4], cells[5]
-        );
+    let line = |out: &mut String, name: &str, cpu: &str, gpu: &str| {
+        let _ = writeln!(out, "{name:<28} {cpu:>8} {gpu:>8}");
     };
-    line(
-        &mut out,
-        ["RESOURCES", "MEMORY", "GPU MEM", "PLANNED", "CPU", "GPU"],
-    );
-    for (name, r, planned) in &rows {
-        line(
-            &mut out,
-            [
-                name,
-                &bytes(r["memory_bytes"].as_u64()),
-                &bytes(r["gpu_memory_bytes"].as_u64()),
-                &gib(*planned),
-                &percent(r["cpu_percent"].as_f64()),
-                &percent(r["gpu_percent"].as_f64()),
-            ],
-        );
+    line(&mut out, "RESOURCES", "CPU", "GPU");
+    for (name, r) in &rows {
+        let (cpu, gpu) = (r["cpu_percent"].as_f64(), r["gpu_percent"].as_f64());
+        line(&mut out, name, &percent(cpu), &percent(gpu));
     }
-    let memory = sum(rows.iter().map(|(_, r, _)| r["memory_bytes"].as_u64()));
-    let gpu_memory = sum(rows.iter().map(|(_, r, _)| r["gpu_memory_bytes"].as_u64()));
+    // Unknown when any part is unknown: a partial sum would be a guess.
+    let sum = |key: &str| -> Option<f64> { rows.iter().map(|(_, r)| r[key].as_f64()).sum() };
     line(
         &mut out,
-        [
-            "total",
-            &bytes(memory),
-            &bytes(gpu_memory),
-            &gib(rows.iter().map(|(_, _, planned)| planned).sum()),
-            &percent(sum(rows.iter().map(|(_, r, _)| r["cpu_percent"].as_f64()))),
-            &percent(sum(rows.iter().map(|(_, r, _)| r["gpu_percent"].as_f64()))),
-        ],
+        "total",
+        &percent(sum("cpu_percent")),
+        &percent(sum("gpu_percent")),
     );
-    // The machine: capacity, what is in use, and how much of that is not the models.
     let machine = &rows[0].1["machine"];
-    let split = |used: u64, models: Option<u64>| match models {
-        Some(m) => format!(
-            "models {}, other processes {}",
-            gib(m),
-            gib(used.saturating_sub(m))
-        ),
-        None => "the models' share is unknown".to_owned(),
-    };
-    if let (Some(total), Some(used)) = (
-        machine["memory_total_bytes"].as_u64(),
-        machine["memory_used_bytes"].as_u64(),
-    ) {
-        let _ = writeln!(
-            out,
-            "{:<28} memory {} of {} in use ({}){}",
-            "machine",
-            gib(used),
-            gib(total),
-            split(used, memory),
-            machine["cpus"]
-                .as_u64()
-                .map_or(String::new(), |n| format!(", {n} CPUs")),
-        );
+    if let Some(n) = machine["cpus"].as_u64() {
+        let _ = writeln!(out, "{:<28} {n} CPUs, 100% is one of them", "machine");
     }
     for g in machine["gpus"].as_array().into_iter().flatten() {
-        let label = format!("gpu {}", g["index"].as_u64().unwrap_or(0));
-        let name = g["name"].as_str().unwrap_or("?");
-        let use_now = match g["percent"].as_f64() {
-            Some(p) => format!("{p:.0}% in use"),
-            None => "use unknown".to_owned(),
-        };
-        let _ = match (g["total_bytes"].as_u64(), g["used_bytes"].as_u64()) {
-            (Some(total), Some(used)) => writeln!(
-                out,
-                "{label:<28} {name}: memory {} of {} in use ({}), {use_now}",
-                gib(used),
-                gib(total),
-                split(used, gpu_memory),
-            ),
-            // Unified memory: the GPU's memory is the machine's memory above.
-            _ => writeln!(
-                out,
-                "{label:<28} {name}: memory is shared with the system, {use_now}"
-            ),
-        };
+        let _ = writeln!(
+            out,
+            "{:<28} {}: {}",
+            format!("gpu {}", g["index"].as_u64().unwrap_or(0)),
+            g["name"].as_str().unwrap_or("?"),
+            match g["percent"].as_f64() {
+                Some(p) => format!("{p:.0}% in use"),
+                None => "use unknown".to_owned(),
+            }
+        );
     }
     out
 }
@@ -163,6 +96,8 @@ mod tests {
             models: models.as_array().unwrap(),
             lock: &lock,
             rt: &rt,
+            style: crate::ui::Style::PLAIN,
+            columns: None,
         };
         render_on(&cx, unsupported)
     }
@@ -210,12 +145,12 @@ mod tests {
         ]);
         let expected = concat!(
             "\n",
-            "RESOURCES                        MEMORY    GPU MEM    PLANNED      CPU      GPU\n",
-            "alpha                          3.00 GiB   9.00 GiB  10.00 GiB     312%      80%\n",
-            "beta                           1.00 GiB   5.00 GiB   5.00 GiB      12%       7%\n",
-            "total                          4.00 GiB  14.00 GiB  15.00 GiB     324%      87%\n",
-            "machine                      memory 20.00 GiB of 64.00 GiB in use (models 4.00 GiB, other processes 16.00 GiB), 16 CPUs\n",
-            "gpu 0                        RTX 4090: memory 16.00 GiB of 24.00 GiB in use (models 14.00 GiB, other processes 2.00 GiB), 87% in use\n",
+            "RESOURCES                         CPU      GPU\n",
+            "alpha                            312%      80%\n",
+            "beta                              12%       7%\n",
+            "total                            324%      87%\n",
+            "machine                      16 CPUs, 100% is one of them\n",
+            "gpu 0                        RTX 4090: 87% in use\n",
         );
         assert_eq!(text(&models), expected, "\n{}", text(&models));
     }
@@ -239,12 +174,12 @@ mod tests {
         ]);
         let expected = concat!(
             "\n",
-            "RESOURCES                        MEMORY    GPU MEM    PLANNED      CPU      GPU\n",
-            "alpha                          5.00 GiB    unknown   6.00 GiB     250%  unknown\n",
-            "beta                           2.00 GiB    unknown   2.00 GiB  unknown  unknown\n",
-            "total                          7.00 GiB    unknown   8.00 GiB  unknown  unknown\n",
-            "machine                      memory 30.00 GiB of 48.00 GiB in use (models 7.00 GiB, other processes 23.00 GiB), 14 CPUs\n",
-            "gpu 0                        Apple M4 Pro: memory is shared with the system, use unknown\n",
+            "RESOURCES                         CPU      GPU\n",
+            "alpha                            250%  unknown\n",
+            "beta                          unknown  unknown\n",
+            "total                         unknown  unknown\n",
+            "machine                      14 CPUs, 100% is one of them\n",
+            "gpu 0                        Apple M4 Pro: use unknown\n",
         );
         assert_eq!(text(&models), expected, "\n{}", text(&models));
         // Nothing sampled: nothing printed.

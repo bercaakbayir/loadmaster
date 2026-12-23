@@ -131,6 +131,8 @@ mod tests {
             models: models.as_array().unwrap(),
             lock: &lock,
             rt: &rt,
+            style: crate::ui::Style::PLAIN,
+            columns: None,
         };
         let expected = concat!(
             "\n",
@@ -148,6 +150,8 @@ mod tests {
             models: none.as_array().unwrap(),
             lock: &lock,
             rt: &rt,
+            style: crate::ui::Style::PLAIN,
+            columns: None,
         };
         assert_eq!(render(&cx), "");
     }

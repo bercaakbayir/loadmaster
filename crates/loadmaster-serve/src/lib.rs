@@ -4,6 +4,7 @@
 pub mod context;
 pub mod events;
 pub mod evict;
+pub mod memory;
 pub mod metrics;
 pub mod process;
 pub mod proxy;

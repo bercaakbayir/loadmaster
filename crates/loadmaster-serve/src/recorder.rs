@@ -272,6 +272,7 @@ mod tests {
             Some(resources::Usage {
                 memory_bytes: Some(5 * GIB),
                 gpu_memory_bytes: None,
+                gpu_memory: None,
                 cpu_percent: Some(250.0),
                 gpu_percent: None,
                 processes: 1,

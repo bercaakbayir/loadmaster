@@ -74,6 +74,8 @@ struct ModelStatus {
     model: crate::supervisor::Status,
     #[serde(flatten)]
     sections: serde_json::Map<String, Value>,
+    /// How memory is shared out. The answer is a list of models, so this repeats in each.
+    memory: crate::memory::Memory,
 }
 
 pub fn router(sup: Arc<Supervisor>, routes: Routes, shutdown: Arc<Notify>) -> Router {
@@ -162,12 +164,14 @@ async fn metrics(State(app): State<App>) -> Response {
 }
 
 async fn status(State(app): State<App>) -> Response {
+    let memory = app.sup.memory();
     let models: Vec<ModelStatus> = app
         .sup
         .status()
         .into_iter()
         .map(|model| ModelStatus {
             sections: app.sup.metrics.status(&model.name),
+            memory: memory.clone(),
             model,
         })
         .collect();

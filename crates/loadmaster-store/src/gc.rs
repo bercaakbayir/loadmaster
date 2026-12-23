@@ -85,9 +85,23 @@ fn identity(real: &Path, meta: &std::fs::Metadata) -> (u64, u64, PathBuf) {
     (meta.dev(), meta.ino(), PathBuf::new())
 }
 
+/// Windows: the volume serial number and the file index. The index is only sure to stay the
+/// same while the file is open, so each file stays open for as long as identities are
+/// compared (ADR 0032).
 #[cfg(not(unix))]
-fn identity(real: &Path, _meta: &std::fs::Metadata) -> (u64, u64, PathBuf) {
-    (0, 0, real.to_owned())
+#[derive(PartialEq, Eq, Hash)]
+enum Identity {
+    File(same_file::Handle),
+    /// A file that cannot be opened. It is reported as unreadable if its hash is needed.
+    Path(PathBuf),
+}
+
+#[cfg(not(unix))]
+fn identity(real: &Path, _meta: &std::fs::Metadata) -> Identity {
+    match same_file::Handle::from_path(real) {
+        Ok(file) => Identity::File(file),
+        Err(_) => Identity::Path(real.to_owned()),
+    }
 }
 
 /// The sha256 a store already gives a blob in its name: `<64 hex>` in the HF cache (LFS
@@ -151,6 +165,8 @@ pub fn find(scan: &Scan, keep: &[Store], hashing: &mut dyn FnMut(&Path, u64)) ->
             });
         }
     }
+    // No more files to compare: on Windows this closes them.
+    drop(seen);
     let rank = |s: Store| {
         keep.iter()
             .position(|k| *k == s)
@@ -274,4 +290,76 @@ pub fn reclaim(group: &Group, action: Action) -> Vec<Outcome> {
             }
         })
         .collect()
+}
+
+// Here and not in `tests/`: the Windows CI job runs only unit tests, and the identity of a
+// file is what differs there.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Roots;
+
+    fn model() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/gguf/qwen3-8b/Qwen3-8B-Q4_K_M.gguf")
+    }
+
+    fn run(roots: &Roots) -> Report {
+        find(&crate::scan(roots), &[], &mut |_, _| {})
+    }
+
+    #[test]
+    fn hard_links_are_one_file_and_a_copy_is_a_duplicate() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str| dir.path().join(name);
+        let roots = Roots {
+            extra: vec![dir.path().to_owned()],
+            ..Roots::default()
+        };
+        std::fs::copy(model(), file("a.gguf")).unwrap();
+        std::fs::hard_link(file("a.gguf"), file("b.gguf")).unwrap();
+        assert_eq!(crate::scan(&roots).entries.len(), 2);
+        let r = run(&roots);
+        assert_eq!((r.duplicates.len(), r.wasted_bytes), (0, 0), "{r:?}");
+
+        std::fs::copy(model(), file("c.gguf")).unwrap();
+        let r = run(&roots);
+        let size = std::fs::metadata(model()).unwrap().len();
+        assert_eq!((r.duplicates.len(), r.wasted_bytes), (1, size), "{r:?}");
+        assert_eq!(r.duplicates[0].copies.len(), 2, "{r:?}");
+        assert!(r.unreadable.is_empty(), "{r:?}");
+
+        // After `gc --link` nothing is wasted, and every name is still there.
+        for done in reclaim(&r.duplicates[0], Action::Link) {
+            assert_eq!((done.error, done.freed_bytes), (None, size));
+        }
+        let r = run(&roots);
+        assert_eq!((r.duplicates.len(), r.wasted_bytes), (0, 0), "{r:?}");
+        assert_eq!(crate::scan(&roots).entries.len(), 3);
+    }
+
+    /// `pull` on Windows puts a hard link to the blob in the snapshot.
+    #[test]
+    fn a_pulled_model_is_no_duplicate_of_its_own_blob() {
+        let dir = tempfile::tempdir().unwrap();
+        let hub = dir.path().join("hub");
+        let repo = hub.join("models--org--repo");
+        let (blobs, snapshot) = (repo.join("blobs"), repo.join("snapshots/abc"));
+        for d in [&blobs, &snapshot, &repo.join("refs")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(repo.join("refs/main"), "abc").unwrap();
+        // The blob, under a name that a scan of the directory finds.
+        let blob = blobs.join("blob.gguf");
+        std::fs::copy(model(), &blob).unwrap();
+        std::fs::hard_link(&blob, snapshot.join("m.gguf")).unwrap();
+        let roots = Roots {
+            hf_hub: Some(hub),
+            extra: vec![blobs],
+            ..Roots::default()
+        };
+        assert_eq!(crate::scan(&roots).entries.len(), 2);
+        let r = run(&roots);
+        assert_eq!((r.duplicates.len(), r.wasted_bytes), (0, 0), "{r:?}");
+    }
 }

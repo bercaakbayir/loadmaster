@@ -139,6 +139,8 @@ load on a GPU yet.
 - `up`: a closed terminal (SIGHUP) stops the runtimes too, and a runtime started by a wrapper
   script is stopped with its children.
 - `up`: Ctrl-C no longer restarts a runtime that ended because of the same Ctrl-C.
+- On Windows, `gc` counts two hard links to one file as one file, as on Linux and macOS
+  (ADR 0032).
 - `-v` log lines have no colour codes when stderr is not a terminal.
 - `scan`: two Ollama tags on one model file were listed as one model, so the second tag did
   not resolve by name in `plan`, `add` and `outdated`.
@@ -150,7 +152,6 @@ load on a GPU yet.
 - The memory budget of several models loaded together is not validated: the headroom
   covers the driver and one CUDA context, but each model is a process with its own
   (`plan` prints this warning; ADR 0029).
-- On Windows, `gc` counts two hard links to one file as duplicates.
 
 ## [0.3.0] - 2026-11-06
 

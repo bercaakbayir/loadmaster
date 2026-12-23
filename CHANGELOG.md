@@ -104,6 +104,13 @@ load on a GPU yet.
   not evict each other or unload when idle; a request for another model still works, and
   the group returns after it. `status` shows the group and which members are ready.
 
+- `up` says what it is doing. At the start: the address, each model with its context and
+  planned memory, and a `curl` line to try. Then one line per event: a load and its reason,
+  ready, a request that waits and for what, a finished response with its speed, an eviction,
+  a crash, a refused request. On a terminal a live line under them shows the current state.
+  Output that nobody reads never holds up a request. `--quiet` keeps the address, warnings
+  and errors (ADR 0030).
+
 ### Changed
 - `proxy.rs` and `metrics.rs` in `loadmaster-serve` are now `proxy/` (precheck, admit,
   observe) and `metrics/` (one source per kind of number). The `status` text is built from
@@ -116,6 +123,8 @@ load on a GPU yet.
   and the Dockerfile document where the state database is kept.
 
 ### Fixed
+- `up`: Ctrl-C no longer restarts a runtime that ended because of the same Ctrl-C.
+- `-v` log lines have no colour codes when stderr is not a terminal.
 - `scan`: two Ollama tags on one model file were listed as one model, so the second tag did
   not resolve by name in `plan`, `add` and `outdated`.
 - `Cargo.lock`: `serde_json` 1.0.157 (RUSTSEC-2026-0649, -0650, -0659) and `url` 2.5.9

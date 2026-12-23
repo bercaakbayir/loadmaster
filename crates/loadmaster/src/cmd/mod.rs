@@ -1,4 +1,5 @@
 pub mod bench;
+pub mod console;
 pub mod fake;
 pub mod gc;
 pub mod gpu;

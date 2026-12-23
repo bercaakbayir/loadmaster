@@ -7,6 +7,9 @@ use std::sync::Arc;
 use loadmaster_lock::{Lockfile, Verify};
 use loadmaster_probe::{Options, fixture, known};
 use loadmaster_serve::Supervisor;
+use loadmaster_serve::events::Cause;
+
+use super::console::Reporter;
 
 /// One model to verify: its name and the chat-template hash of its model file.
 pub struct Target {
@@ -25,13 +28,19 @@ pub fn runtime_label(d: &loadmaster_probe::detect::Detected) -> String {
     }
 }
 
-pub async fn run(sup: Arc<Supervisor>, targets: Vec<Target>, listen: String, lock_path: PathBuf) {
+pub async fn run(
+    sup: Arc<Supervisor>,
+    targets: Vec<Target>,
+    listen: String,
+    lock_path: PathBuf,
+    out: Reporter,
+) {
     let c = super::probe::client(&format!("http://{listen}"), None);
     let fixtures = fixture::builtin();
     let issues = known::builtin();
     for t in targets {
-        if let Err(e) = sup.swap(&t.name).await {
-            eprintln!("verify {}: {e}", t.name);
+        if let Err(e) = sup.load(&t.name, Cause::Verify).await {
+            out.text(format!("verify {}: {e}\n", t.name));
             continue;
         }
         let opts = Options {
@@ -59,8 +68,8 @@ pub async fn run(sup: Arc<Supervisor>, targets: Vec<Target>, listen: String, loc
             }
             None => runtime_label(&report.detected),
         };
-        eprintln!(
-            "verify {}: {} ({label}){}",
+        out.text(format!(
+            "verify {}: {} ({label}){}\n",
             t.name,
             report.verdict,
             if report.failures.is_empty() {
@@ -68,7 +77,7 @@ pub async fn run(sup: Arc<Supervisor>, targets: Vec<Target>, listen: String, loc
             } else {
                 format!(": {}", report.failures.join(", "))
             }
-        );
+        ));
         let verify = Verify {
             probe_version: report.probe_version.clone(),
             verdict: report.verdict.clone(),
@@ -83,11 +92,15 @@ pub async fn run(sup: Arc<Supervisor>, targets: Vec<Target>, listen: String, loc
                     m.verify = Some(verify);
                 }
                 if let Err(e) = lock.save(&lock_path, true) {
-                    eprintln!("verify {}: writing {}: {e}", t.name, lock_path.display());
+                    out.text(format!(
+                        "verify {}: writing {}: {e}\n",
+                        t.name,
+                        lock_path.display()
+                    ));
                 }
             }
-            Err(e) => eprintln!("verify {}: {e}", t.name),
+            Err(e) => out.text(format!("verify {}: {e}\n", t.name)),
         }
     }
-    eprintln!("verify: done");
+    out.text("verify: done\n");
 }

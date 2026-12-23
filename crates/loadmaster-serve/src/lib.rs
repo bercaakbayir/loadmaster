@@ -2,6 +2,7 @@
 //! health checks and `/metrics`.
 
 pub mod context;
+pub mod events;
 pub mod evict;
 pub mod metrics;
 pub mod process;
@@ -14,6 +15,7 @@ pub mod supervisor;
 use std::sync::Arc;
 use std::time::Duration;
 
+use events::StopReason;
 pub use proxy::Routes;
 pub use supervisor::{Group, ModelSpec, Options, QueueOptions, State, Status, Supervisor};
 use tokio::sync::Notify;
@@ -70,20 +72,22 @@ pub async fn serve_recording(
     for name in preload {
         let sup = Arc::clone(&sup);
         tokio::spawn(async move {
-            if let Err(e) = sup.swap(&name).await {
-                tracing::warn!("preloading {name}: {e}");
+            if let Err(e) = sup.preload(&name).await {
+                tracing::info!("preloading {name}: {e}");
             }
         });
     }
 
     let signal = {
         let shutdown = Arc::clone(&shutdown);
+        let sup = Arc::clone(&sup);
         async move {
-            tokio::select! {
-                _ = shutdown.notified() => {}
-                _ = tokio::signal::ctrl_c() => {}
-                _ = terminate() => {}
-            }
+            let why = tokio::select! {
+                _ = shutdown.notified() => StopReason::Down,
+                _ = tokio::signal::ctrl_c() => StopReason::Interrupt,
+                _ = terminate() => StopReason::Terminate,
+            };
+            sup.stopping(why);
         }
     };
     let result = axum::serve(listener, app)

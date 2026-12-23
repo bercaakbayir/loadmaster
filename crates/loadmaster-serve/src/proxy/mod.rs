@@ -228,7 +228,7 @@ async fn forward(
             backend = backend.header(k, v);
         }
     }
-    let watch = observe::start(&app, &req);
+    let mut watch = observe::start(&app, &req);
     let resp = match backend.send().await {
         Ok(r) => r,
         Err(e) => {
@@ -239,6 +239,7 @@ async fn forward(
             );
         }
     };
+    watch.answered(resp.status().as_u16());
     let mut out = Response::builder().status(resp.status().as_u16());
     for (k, v) in resp.headers() {
         if !HOP.contains(&k.as_str()) {

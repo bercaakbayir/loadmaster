@@ -26,6 +26,7 @@
 //! [`BUSY_TIMEOUT`] for another writer.
 
 pub mod bench;
+pub mod clock;
 pub mod history;
 mod locate;
 mod migrate;

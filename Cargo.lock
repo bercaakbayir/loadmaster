@@ -1253,6 +1253,7 @@ dependencies = [
  "loadmaster-state",
  "loadmaster-store",
  "reqwest",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

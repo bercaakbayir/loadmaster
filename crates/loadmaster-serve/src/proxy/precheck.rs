@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use super::{App, Request, error};
 use crate::context::Verdict;
+use crate::events::Event;
 
 /// The request to serve, or the response that refuses it.
 // The refusal is a whole response, made once for a refused request: no need to box it.
@@ -42,6 +43,9 @@ pub(super) fn run(app: &App, body: &Bytes) -> Result<Request, Response> {
         ));
     };
     let Some(model) = app.routes.by_name.get(&requested).cloned() else {
+        app.sup.emit(|| Event::UnknownModel {
+            requested: requested.clone(),
+        });
         return Err(error(
             StatusCode::NOT_FOUND,
             format!("no model or alias `{requested}` in models.lock"),
@@ -52,9 +56,18 @@ pub(super) fn run(app: &App, body: &Bytes) -> Result<Request, Response> {
         None | Some(Verdict::Fits) => model,
         Some(Verdict::Route { to }) => {
             tracing::info!("prompt too long for {model}: sending the request to {to}");
+            app.sup.emit(|| Event::Rerouted {
+                model,
+                to: to.clone(),
+            });
             to
         }
         Some(Verdict::TooLong(e)) => {
+            app.sup.emit(|| Event::TooLong {
+                model,
+                prompt_tokens: e.prompt.tokens,
+                ctx: e.ctx,
+            });
             // OpenAI's status and code for a prompt over the context window.
             return Err(error(
                 StatusCode::BAD_REQUEST,

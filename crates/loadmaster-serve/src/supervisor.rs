@@ -8,6 +8,9 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tokio::sync::{Notify, oneshot, watch};
 
+use crate::events::{
+    Activity, Blocker, Cause, Event, ModelActivity, Sink, StopReason, Unload, Wait,
+};
 use crate::metrics::Metrics;
 use crate::metrics::queue::Outcome;
 use crate::process::{self, LaunchSpec, NotReady};
@@ -75,6 +78,8 @@ struct Slot {
     restarts: u32,
     error: Option<String>,
     last_used: Instant,
+    /// When the current load attempt began.
+    loading_since: Instant,
     stop: Option<watch::Sender<bool>>,
 }
 
@@ -165,10 +170,17 @@ impl Drop for Lease {
 /// What a waiting request is answered with: the port of its ready model, or why not.
 type Answer = Result<u16, Error>;
 
+/// The way back to a waiting request, and who sent it.
+struct Waiter {
+    tx: oneshot::Sender<Answer>,
+    model: usize,
+    cause: Cause,
+}
+
 /// The queue and the way back to each waiting request.
 struct Sched {
     queue: Queue,
-    answer: HashMap<u64, oneshot::Sender<Answer>>,
+    answer: HashMap<u64, Waiter>,
     closed: bool,
 }
 
@@ -224,6 +236,9 @@ pub struct Supervisor {
     pub metrics: Metrics,
     /// What the proxy checks prompt sizes against (ADR 0028); unset: no check.
     context: std::sync::OnceLock<crate::context::Table>,
+    /// Told about each step; unset: nobody listens.
+    events: std::sync::OnceLock<Sink>,
+    stopping: AtomicBool,
 }
 
 impl Supervisor {
@@ -235,6 +250,66 @@ impl Supervisor {
 
     pub fn context_table(&self) -> Option<&crate::context::Table> {
         self.context.get()
+    }
+
+    /// Tell `sink` about every [`Event`] from here on. Set it once, before serving.
+    pub fn set_events(&self, sink: Sink) {
+        let _ = self.events.set(sink);
+    }
+
+    pub(crate) fn emit(&self, event: impl FnOnce() -> Event) {
+        if let Some(sink) = self.events.get() {
+            sink(event());
+        }
+    }
+
+    /// What every model does now, for a live display.
+    pub fn activity(&self) -> Activity {
+        let mut waiting = vec![0; self.models.len()];
+        {
+            let sched = self.sched.lock().unwrap();
+            let requests = sched.answer.values().filter(|w| w.cause == Cause::Request);
+            requests.for_each(|w| waiting[w.model] += 1);
+        }
+        let now = Instant::now();
+        Activity {
+            stopping: self.stopping.load(Ordering::SeqCst),
+            models: self
+                .models
+                .iter()
+                .zip(waiting)
+                .map(|(m, waiting)| {
+                    let (state, since) = {
+                        let s = m.slot.lock().unwrap();
+                        (s.state, s.loading_since)
+                    };
+                    let traffic = self.metrics.traffic.snapshot(&m.spec.name, now);
+                    ModelActivity {
+                        name: m.spec.name.clone(),
+                        state,
+                        loading_for: (state == State::Loading)
+                            .then(|| now.saturating_duration_since(since)),
+                        waiting,
+                        requests: traffic.as_ref().map_or(0, |t| t.requests),
+                        tok_s: traffic.and_then(|t| t.tok_s),
+                        bytes: m.spec.bytes,
+                    }
+                })
+                .collect(),
+        }
+    }
+
+    /// The server was told to stop: say so, before it waits for the running responses.
+    pub(crate) fn stopping(&self, why: StopReason) {
+        self.stopping.store(true, Ordering::SeqCst);
+        self.emit(|| Event::Stopping {
+            why,
+            in_flight: self
+                .models
+                .iter()
+                .map(|m| m.in_flight.load(Ordering::SeqCst))
+                .sum(),
+        });
     }
 
     pub fn new(opts: Options, specs: Vec<ModelSpec>) -> Arc<Self> {
@@ -264,6 +339,7 @@ impl Supervisor {
                         restarts: 0,
                         error: None,
                         last_used: Instant::now(),
+                        loading_since: Instant::now(),
                         stop: None,
                     }),
                     changed: Notify::new(),
@@ -280,6 +356,8 @@ impl Supervisor {
             http: reqwest::Client::new(),
             metrics: Metrics::new(&names),
             context: std::sync::OnceLock::new(),
+            events: std::sync::OnceLock::new(),
+            stopping: AtomicBool::new(false),
         })
     }
 
@@ -306,6 +384,10 @@ impl Supervisor {
     /// their requests to make room. It waits at most `queue_timeout`; a load that started
     /// goes on after the request gave up.
     pub async fn acquire(self: &Arc<Self>, name: &str) -> Result<Lease, Error> {
+        self.acquire_for(name, Cause::Request).await
+    }
+
+    async fn acquire_for(self: &Arc<Self>, name: &str, cause: Cause) -> Result<Lease, Error> {
         let idx = self.index(name)?;
         self.models[idx].held.store(false, Ordering::SeqCst);
         self.metrics.request(name);
@@ -316,7 +398,14 @@ impl Supervisor {
                 return Err(Error::Closed);
             }
             let seq = sched.queue.push(idx);
-            sched.answer.insert(seq, tx);
+            sched.answer.insert(
+                seq,
+                Waiter {
+                    tx,
+                    model: idx,
+                    cause: cause.clone(),
+                },
+            );
             seq
         };
         self.metrics.queue.enter(name, seq);
@@ -328,6 +417,9 @@ impl Supervisor {
             outcome: Outcome::Left,
         };
         self.pump();
+        if self.events.get().is_some() {
+            self.report_wait(idx, seq, &cause);
+        }
         let answer = match tokio::time::timeout(self.queue_timeout, &mut ticket.rx).await {
             Ok(answer) => answer.unwrap_or(Err(Error::Closed)),
             Err(_) => {
@@ -342,7 +434,60 @@ impl Supervisor {
                 }
             }
         };
+        if let Err(error) = &answer
+            && *error != Error::Closed
+        {
+            self.emit(|| Event::Refused {
+                model: name.to_owned(),
+                cause,
+                error: error.clone(),
+            });
+        }
         answer.map(|port| ticket.lease(port))
+    }
+
+    /// Tell the event sink what request `seq` waits for, if it has no answer yet.
+    fn report_wait(&self, idx: usize, seq: u64, cause: &Cause) {
+        // A load that nobody asked for by hand has its own event; its wait is no news.
+        if !matches!(cause, Cause::Request | Cause::Swap) {
+            return;
+        }
+        let sched = self.sched.lock().unwrap();
+        if !sched.answer.contains_key(&seq) {
+            return;
+        }
+        let (views, _) = self.views();
+        self.emit(|| Event::Waiting {
+            model: self.models[idx].spec.name.clone(),
+            cause: cause.clone(),
+            wait: self.wait_for(&sched.queue, idx, &views),
+            ahead: sched.queue.ahead(seq),
+        });
+    }
+
+    /// What a request for model `idx` waits for now.
+    fn wait_for(&self, queue: &Queue, idx: usize, views: &[ModelView]) -> Wait {
+        match queue.blocked(idx, views, self.opts.budget) {
+            Blocked::Loading => Wait::Loading,
+            Blocked::Slots => Wait::Slots(views[idx].slots),
+            Blocked::Swap(mut out) => {
+                if out.is_empty() {
+                    // Only models that are already on their way out.
+                    out = (0..views.len())
+                        .filter(|&i| views[i].state == State::Stopping)
+                        .collect();
+                }
+                Wait::Room(
+                    out.into_iter()
+                        .map(|i| Blocker {
+                            model: self.models[i].spec.name.clone(),
+                            in_flight: views[i].in_flight,
+                            state: views[i].state,
+                        })
+                        .collect(),
+                )
+            }
+        }
     }
 
     /// The error for a request that waited the whole limit: it says what it waited for.
@@ -350,23 +495,20 @@ impl Supervisor {
         let sched = self.sched.lock().unwrap();
         let (views, _) = self.views();
         let ahead = sched.queue.ahead(seq);
-        let name = |i: usize| self.models[i].spec.name.as_str();
-        let blocked = sched.queue.blocked(idx, &views, self.opts.budget);
-        let mut why = match &blocked {
-            Blocked::Loading => "it is still loading".to_owned(),
-            Blocked::Slots => match views[idx].slots {
-                Some(1) => "its one parallel slot is in use".to_owned(),
-                Some(n) => format!("its {n} parallel slots are in use"),
-                None => "it had no free slot".to_owned(),
-            },
-            Blocked::Swap(out) => {
+        let wait = self.wait_for(&sched.queue, idx, &views);
+        let mut why = match &wait {
+            Wait::Loading => "it is still loading".to_owned(),
+            Wait::Slots(Some(1)) => "its one parallel slot is in use".to_owned(),
+            Wait::Slots(Some(n)) => format!("its {n} parallel slots are in use"),
+            Wait::Slots(None) => "it had no free slot".to_owned(),
+            Wait::Room(out) => {
                 let busy: Vec<String> = out
                     .iter()
-                    .filter(|&&v| views[v].in_flight > 0 || views[v].state == State::Loading)
-                    .map(|&v| match views[v].in_flight {
-                        0 => format!("`{}` (loading)", name(v)),
-                        1 => format!("`{}` (1 request in flight)", name(v)),
-                        n => format!("`{}` ({n} requests in flight)", name(v)),
+                    .filter(|b| b.in_flight > 0 || b.state == State::Loading)
+                    .map(|b| match b.in_flight {
+                        0 => format!("`{}` (loading)", b.model),
+                        1 => format!("`{}` (1 request in flight)", b.model),
+                        n => format!("`{}` ({n} requests in flight)", b.model),
                     })
                     .collect();
                 if busy.is_empty() {
@@ -385,10 +527,10 @@ impl Supervisor {
             n => why.push_str(&format!(", and {n} requests are ahead of it")),
         }
         Error::Timeout {
-            name: name(idx).to_owned(),
+            name: self.models[idx].spec.name.clone(),
             limit: self.queue_timeout,
             why,
-            loading: blocked == Blocked::Loading,
+            loading: wait == Wait::Loading,
         }
     }
 
@@ -419,8 +561,8 @@ impl Supervisor {
         let mut sched = self.sched.lock().unwrap();
         if sched.closed {
             for seq in sched.queue.drain() {
-                if let Some(tx) = sched.answer.remove(&seq) {
-                    let _ = tx.send(Err(Error::Closed));
+                if let Some(w) = sched.answer.remove(&seq) {
+                    let _ = w.tx.send(Err(Error::Closed));
                 }
             }
             return;
@@ -430,13 +572,13 @@ impl Supervisor {
             match action {
                 Action::Grant { seq, model } => {
                     let m = &self.models[model];
-                    let (Some(tx), Some(port)) = (sched.answer.remove(&seq), ports[model]) else {
+                    let (Some(w), Some(port)) = (sched.answer.remove(&seq), ports[model]) else {
                         continue;
                     };
                     m.in_flight.fetch_add(1, Ordering::SeqCst);
                     m.lru
                         .store(self.tick.fetch_add(1, Ordering::SeqCst), Ordering::SeqCst);
-                    if tx.send(Ok(port)).is_err() {
+                    if w.tx.send(Ok(port)).is_err() {
                         // The request left; its ticket pumps again once we are done here.
                         m.in_flight.fetch_sub(1, Ordering::SeqCst);
                     }
@@ -444,8 +586,8 @@ impl Supervisor {
                 Action::Fail { seq, model } => {
                     let m = &self.models[model];
                     let reason = m.slot.lock().unwrap().error.clone().unwrap_or_default();
-                    if let Some(tx) = sched.answer.remove(&seq) {
-                        let _ = tx.send(Err(Error::Failed {
+                    if let Some(w) = sched.answer.remove(&seq) {
+                        let _ = w.tx.send(Err(Error::Failed {
                             name: m.spec.name.clone(),
                             reason,
                             log: m.spec.launch.log.display().to_string(),
@@ -458,8 +600,8 @@ impl Supervisor {
                     need,
                     available,
                 } => {
-                    if let Some(tx) = sched.answer.remove(&seq) {
-                        let _ = tx.send(Err(Error::CannotFit {
+                    if let Some(w) = sched.answer.remove(&seq) {
+                        let _ = w.tx.send(Err(Error::CannotFit {
                             name: self.models[model].spec.name.clone(),
                             need,
                             available,
@@ -471,10 +613,22 @@ impl Supervisor {
                     {
                         let mut s = self.models[model].slot.lock().unwrap();
                         s.state = State::Loading;
+                        s.loading_since = Instant::now();
                         s.error = None;
                         s.stop = Some(tx);
                     }
                     self.models[model].changed.notify_waiters();
+                    self.emit(|| Event::Loading {
+                        model: self.models[model].spec.name.clone(),
+                        // The oldest request for the model is the one that started it.
+                        cause: sched
+                            .answer
+                            .iter()
+                            .filter(|(_, w)| w.model == model)
+                            .min_by_key(|(seq, _)| **seq)
+                            .map_or(Cause::Request, |(_, w)| w.cause.clone()),
+                        bytes: self.models[model].spec.bytes,
+                    });
                     tokio::spawn(Arc::clone(self).instance(model, rx));
                 }
                 Action::Stop { model, to_load } => {
@@ -484,6 +638,10 @@ impl Supervisor {
                         self.models[to_load].spec.name
                     );
                     self.metrics.eviction(name);
+                    self.emit(|| Event::Unloading {
+                        model: name.clone(),
+                        why: Unload::Evicted(self.models[to_load].spec.name.clone()),
+                    });
                     self.begin_stop(model);
                 }
             }
@@ -506,12 +664,27 @@ impl Supervisor {
     /// like a request, so models that are serving finish first. A `failed` model gets a
     /// fresh set of restarts.
     pub async fn swap(self: &Arc<Self>, name: &str) -> Result<(), Error> {
+        self.load(name, Cause::Swap).await
+    }
+
+    /// [`Supervisor::swap`] for the models that `up` loads at the start.
+    pub(crate) async fn preload(self: &Arc<Self>, name: &str) -> Result<(), Error> {
+        let grouped = self.models[self.index(name)?].group;
+        let cause = match &self.group {
+            Some(g) if grouped => Cause::Group(g.name.clone()),
+            _ => Cause::KeepWarm,
+        };
+        self.load(name, cause).await
+    }
+
+    /// [`Supervisor::swap`], with the reason for the load.
+    pub async fn load(self: &Arc<Self>, name: &str, cause: Cause) -> Result<(), Error> {
         let idx = self.index(name)?;
         let state = self.models[idx].slot.lock().unwrap().state;
         if state == State::Failed {
             self.unload(name).await?;
         }
-        drop(self.acquire(name).await?);
+        drop(self.acquire_for(name, cause).await?);
         Ok(())
     }
 
@@ -544,11 +717,16 @@ impl Supervisor {
             };
             let exit = match ready {
                 Ok(()) => {
-                    self.metrics.loaded(&name, started.elapsed(), m.spec.bytes);
+                    let took = started.elapsed();
+                    self.metrics.loaded(&name, took, m.spec.bytes);
                     tracing::info!(
                         "{name} ready on port {port} after {:.1}s",
-                        started.elapsed().as_secs_f64()
+                        took.as_secs_f64()
                     );
+                    self.emit(|| Event::Ready {
+                        model: name.clone(),
+                        took,
+                    });
                     self.set(idx, |s| {
                         s.state = State::Ready;
                         s.port = Some(port);
@@ -567,12 +745,22 @@ impl Supervisor {
                         }
                     }
                 }
-                Err(NotReady::Exited(code)) => format!("exited before ready (code {code:?})"),
+                Err(NotReady::Exited(Some(code))) => {
+                    format!("exited before ready (exit code {code})")
+                }
+                Err(NotReady::Exited(None)) => {
+                    "exited before ready (killed by a signal)".to_owned()
+                }
                 Err(NotReady::Timeout) => {
                     process::stop(&mut child, self.opts.stop_grace).await;
                     format!("not ready after {}s", self.opts.load_timeout.as_secs())
                 }
             };
+            if self.stopping.load(Ordering::SeqCst) {
+                // Ctrl-C in a terminal goes to the runtimes too: this is no crash.
+                self.report_unload(idx, Unload::Shutdown);
+                return self.stopped(idx);
+            }
             let restarts = {
                 let mut s = m.slot.lock().unwrap();
                 s.port = None;
@@ -584,18 +772,29 @@ impl Supervisor {
                 }
             };
             let Some(restarts) = restarts else {
-                tracing::warn!("{name} {exit}; giving up");
+                tracing::info!("{name} {exit}; giving up");
                 return self.fail(
                     idx,
                     format!("{exit}; gave up after {} restarts", self.opts.max_restarts),
                 );
             };
-            tracing::warn!(
+            tracing::info!(
                 "{name} {exit}; restart {restarts}/{}",
                 self.opts.max_restarts
             );
-            self.set(idx, |s| s.state = State::Loading);
             let delay = self.opts.backoff * 2u32.pow(restarts.saturating_sub(1).min(6));
+            self.emit(|| Event::Restarting {
+                model: name.clone(),
+                reason: exit,
+                attempt: restarts,
+                max: self.opts.max_restarts,
+                delay,
+                log: m.spec.launch.log.display().to_string(),
+            });
+            self.set(idx, |s| {
+                s.state = State::Loading;
+                s.loading_since = Instant::now();
+            });
             tokio::select! {
                 _ = tokio::time::sleep(delay) => {}
                 _ = stop.changed() => return self.stopped(idx),
@@ -604,7 +803,13 @@ impl Supervisor {
     }
 
     fn fail(self: &Arc<Self>, idx: usize, reason: String) {
-        self.metrics.unloaded(&self.models[idx].spec.name);
+        let spec = &self.models[idx].spec;
+        self.metrics.unloaded(&spec.name);
+        self.emit(|| Event::Failed {
+            model: spec.name.clone(),
+            reason: reason.clone(),
+            log: spec.launch.log.display().to_string(),
+        });
         self.set(idx, |s| {
             s.state = State::Failed;
             s.error = Some(reason);
@@ -655,10 +860,23 @@ impl Supervisor {
         }
     }
 
+    /// Say that a model is about to be unloaded, if it is loaded and nobody said so yet.
+    fn report_unload(&self, idx: usize, why: Unload) {
+        let m = &self.models[idx];
+        let state = m.slot.lock().unwrap().state;
+        if matches!(state, State::Loading | State::Ready) {
+            self.emit(|| Event::Unloading {
+                model: m.spec.name.clone(),
+                why,
+            });
+        }
+    }
+
     /// Unload a model now, also when it is serving (also clears a `failed` state).
     pub async fn unload(&self, name: &str) -> Result<(), Error> {
         let idx = self.index(name)?;
         self.models[idx].held.store(true, Ordering::SeqCst);
+        self.report_unload(idx, Unload::Asked);
         self.stop_idx(idx).await;
         Ok(())
     }
@@ -668,6 +886,7 @@ impl Supervisor {
         self.sched.lock().unwrap().closed = true;
         self.pump();
         for i in 0..self.models.len() {
+            self.report_unload(i, Unload::Shutdown);
             self.stop_idx(i).await;
         }
     }
@@ -690,6 +909,7 @@ impl Supervisor {
                         && s.last_used.elapsed() >= idle
                 };
                 if expired {
+                    self.report_unload(i, Unload::Idle(idle));
                     self.begin_stop(i);
                 }
                 expired
@@ -741,11 +961,12 @@ impl Supervisor {
         for name in missing {
             tracing::info!("group {}: loading {name}", group.name);
             let sup = Arc::clone(self);
+            let cause = Cause::Group(group.name.clone());
             tokio::spawn(async move {
-                match sup.acquire(&name).await {
+                match sup.acquire_for(&name, cause).await {
                     Ok(lease) => drop(lease),
                     Err(e) => {
-                        tracing::warn!("group: {e}");
+                        tracing::info!("group: {e}");
                         // Trying again each second would not make it fit.
                         if let (Error::CannotFit { .. }, Ok(i)) = (e, sup.index(&name)) {
                             sup.models[i].held.store(true, Ordering::SeqCst);

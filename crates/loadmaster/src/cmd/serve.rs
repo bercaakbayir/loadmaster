@@ -12,8 +12,10 @@ use loadmaster_serve::process::LaunchSpec;
 use loadmaster_serve::{Group, ModelSpec, Options, QueueOptions, Routes, Supervisor};
 use serde_json::Value;
 
+use super::console::text::{self, Start, StartModel};
+use super::console::{Console, Look};
 use super::lock::Stores;
-use crate::UpArgs;
+use crate::{UpArgs, ui};
 
 pub(super) fn runtime() -> anyhow::Result<tokio::runtime::Runtime> {
     Ok(tokio::runtime::Builder::new_multi_thread()
@@ -292,6 +294,42 @@ pub fn up(args: UpArgs) -> anyhow::Result<ExitCode> {
     let listen = lock.proxy.listen.clone();
     let verify = args.verify;
     let lock_path = args.lock.lock.clone();
+    let start = Start {
+        listen: listen.clone(),
+        models: lock
+            .models
+            .iter()
+            .zip(&specs)
+            .zip(&targets)
+            .map(|((m, spec), target)| StartModel {
+                name: m.name.clone(),
+                ctx: m.slot_ctx(),
+                slots: m.slots(),
+                bytes: spec.bytes,
+                embedding: target.embedding,
+            })
+            .collect(),
+        budget,
+        gpu: gpu.name.clone(),
+        logs: ui::tilde(&logs.display().to_string()),
+        preload_why: match &args.group {
+            _ if verify => "to check each one, --verify".to_owned(),
+            Some(g) => format!("group {g}"),
+            None => "keep_warm".to_owned(),
+        },
+        preload: if verify {
+            lock.models.iter().map(|m| m.name.clone()).collect()
+        } else {
+            preload.clone()
+        },
+        lock_arg: if lock_path == Path::new(loadmaster_lock::FILE_NAME) {
+            String::new()
+        } else {
+            let file = lock_path.display().to_string();
+            format!(" --lock {}", loadmaster_plan::emit::shell_join(&[file]))
+        },
+    };
+    let quiet = args.quiet;
 
     runtime()?.block_on(async move {
         let listener = tokio::net::TcpListener::bind(&listen)
@@ -299,15 +337,23 @@ pub fn up(args: UpArgs) -> anyhow::Result<ExitCode> {
             .with_context(|| format!("binding {listen} (is another `loadmaster up` running?)"))?;
         let sup = Supervisor::with_queue(opts, queue, specs);
         sup.set_context_table(context_table);
-        eprintln!(
-            "loadmaster: serving {} models on http://{listen} ({} budget on {}); logs in {}",
-            lock.models.len(),
-            gib(budget),
-            gpu.name,
-            logs.display()
-        );
-        if let Some(why) = loadmaster_hw::sample::unsupported() {
-            eprintln!("note: {why}");
+        let look = Look {
+            quiet,
+            url: text::url(&listen),
+            names: text::name_width(sup.names()),
+        };
+        let watched = std::sync::Arc::clone(&sup);
+        let console = Console::start(look, move || watched.activity());
+        let out = console.reporter();
+        out.text(if quiet {
+            text::start_line(&start)
+        } else {
+            text::start_block(&start, ui::stderr_style())
+        });
+        let events = console.reporter();
+        sup.set_events(Box::new(move |e| events.event(e)));
+        if let Some(why) = loadmaster_hw::sample::unsupported().filter(|_| !quiet) {
+            out.text(format!("note: {why}\n"));
         }
         if verify {
             tokio::spawn(super::verify::run(
@@ -315,6 +361,7 @@ pub fn up(args: UpArgs) -> anyhow::Result<ExitCode> {
                 targets,
                 listen.clone(),
                 lock_path,
+                out.clone(),
             ));
         }
         // The history goes to the state database. A database that cannot be opened is
@@ -324,11 +371,17 @@ pub fn up(args: UpArgs) -> anyhow::Result<ExitCode> {
         let history = match history {
             Ok(db) => Some(db),
             Err(e) => {
-                eprintln!("warning: no history will be recorded: {e}");
+                out.text(format!("warning: no history will be recorded: {e}\n"));
                 None
             }
         };
-        loadmaster_serve::serve_recording(listener, sup, routes, preload, history).await?;
+        let served =
+            loadmaster_serve::serve_recording(listener, sup, routes, preload, history).await;
+        if served.is_ok() && !quiet {
+            out.text("loadmaster: stopped\n");
+        }
+        console.finish();
+        served?;
         anyhow::Ok(())
     })?;
     Ok(ExitCode::SUCCESS)

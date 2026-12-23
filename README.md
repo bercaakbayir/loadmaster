@@ -196,6 +196,32 @@ $ lm up --verify                     # serve on 127.0.0.1:8080, probe each model
 $ lm status                          # what is loaded, its footprint, its probe verdict
 ```
 
+`lm up` says what it is doing: one line per event, and on a terminal a live line at the bottom
+(`--quiet` keeps only the address, warnings and errors):
+
+```console
+$ lm up
+loadmaster: serving 2 models on http://127.0.0.1:8080
+
+  qwen2.5:0.5b  ctx 4096    0.5 GiB planned
+  llama3.2:1b   ctx 4096    1.4 GiB planned
+
+  memory  9.4 GiB budget on Apple M5 Pro
+  logs    ~/.loadmaster/logs
+  now     no model is loaded yet; a model loads on its first request
+  more    lm status · lm history
+  stop    Ctrl-C, or lm down
+
+Try it:
+curl http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"qwen2.5:0.5b","messages":[{"role":"user","content":"Hello"}]}'
+
+08:33:05  llama3.2:1b   loading for a request · 1.4 GiB planned
+08:33:05  llama3.2:1b   request waits · the model is loading
+08:33:06  llama3.2:1b   ready · loaded in 1.8 s
+08:33:11  llama3.2:1b   finished · 300 tokens · 70.8 tok/s · first token 0.04 s · 4.3 s total
+ready · 1 model loaded, 1.4 GiB · waiting for requests on http://127.0.0.1:8080
+```
+
 **Check that tool calls work** on any OpenAI-compatible endpoint (`--embeddings` for an
 embedding model):
 
@@ -443,7 +469,7 @@ same way tomorrow.
 | `loadmaster pull ollama://name[:tag] [--list]` | The same from the Ollama registry, into Ollama's store; no daemon needed |
 | `loadmaster init <names…\|--all>` / `add <model>` | Write `models.lock` with frozen flags and footprints |
 | `loadmaster plan <name> --update` | Re-plan one lockfile entry and show the diff |
-| `loadmaster up [--verify] [--group NAME]` / `down` / `swap <name>` | Serve every model on one OpenAI-compatible port, with one request queue, evicting by footprint; `--group` keeps a planned set loaded together |
+| `loadmaster up [--verify] [--group NAME] [--quiet]` / `down` / `swap <name>` | Serve every model on one OpenAI-compatible port, with one request queue, evicting by footprint; `--group` keeps a planned set loaded together, `--quiet` prints only problems |
 | `loadmaster status [--json]` | What is loaded, live tok/s, measured memory, CPU and GPU next to the plan, and the queue |
 | `loadmaster import llama-swap <config.yaml>` | Convert a llama-swap config into `models.lock` |
 | `loadmaster probe <url> --model <name> [--embeddings] [--json]` | Tool-call and structured-output conformance (or embedding checks); exit 0 pass, 1 partial, 2 fail |

@@ -362,11 +362,11 @@ pub fn record(db: &mut Db, batch: &Batch) -> Result<(), Error> {
     tx.commit().map_err(sqlite)
 }
 
-/// The retention rule: delete raw samples older than [`RAW_KEEP`], and hour rows and
-/// events older than [`HOURS_KEEP`], counted back from `now`. Gives the rows deleted.
+/// The retention rule: delete raw samples older than [`RAW_KEEP`], and hour rows, those
+/// per project (ADR 0037) and events older than [`HOURS_KEEP`], counted back from `now`. Gives the rows deleted.
 pub fn prune(db: &mut Db, now: i64) -> Result<usize, Error> {
     let conn = db.conn();
-    let mut deleted = 0;
+    let mut deleted = crate::clients::prune(db, hour_of(now - HOURS_KEEP))?;
     for (sql, before) in [
         ("DELETE FROM history_samples WHERE at < ?1", now - RAW_KEEP),
         (

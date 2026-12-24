@@ -850,3 +850,92 @@ fn history_survives_a_restart_and_holds_no_text() {
         );
     }
 }
+
+#[test]
+fn requests_are_counted_per_project_and_no_key_is_stored() {
+    let env = paced_env();
+    let http = client();
+    let mut up = env.up();
+    wait_for(&format!("{}/health", env.base));
+    let ask = |headers: &[(&'static str, &str)]| {
+        let mut r = http.post(format!("{}/v1/chat/completions", env.base)).json(
+            &serde_json::json!({ "model": "alpha", "stream": true, "max_tokens": 5,
+                "messages": [{ "role": "user", "content": "zebracorn umbrella" }] }),
+        );
+        for (k, v) in headers {
+            r = r.header(*k, *v);
+        }
+        assert!(r.send().unwrap().bytes().unwrap().ends_with(b"[DONE]\n\n"));
+    };
+    let secret = ("authorization", "Bearer sk-Qx7fVerySecretValue42");
+    ask(&[("x-loadmaster-project", "shop"), secret]);
+    ask(&[("authorization", "Bearer lm-shop")]);
+    ask(&[("user-agent", "curl/8.7.1"), secret]);
+    ask(&[secret, ("x-api-key", "Zk9OtherSecret")]);
+    ask(&[]);
+
+    let project = |v: &serde_json::Value, name: &str| {
+        let all = v[0]["projects"].as_array().unwrap();
+        all.iter().find(|p| p["project"] == name).cloned()
+    };
+    let o = env.cli(&["status", "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    let shop = project(&v, "shop").unwrap();
+    assert_eq!((&shop["requests"], &shop["errors"]), (&2.into(), &0.into()));
+    assert_eq!(shop["gen_tokens"], 10, "{v}");
+    assert_eq!(project(&v, "curl").unwrap()["requests"], 1);
+    assert_eq!(project(&v, "unknown").unwrap()["requests"], 2);
+    let get = |path: &str| {
+        let r = http.get(format!("{}{path}", env.base)).send().unwrap();
+        r.text().unwrap()
+    };
+    let metrics = get("/metrics");
+    assert!(
+        metrics.contains("loadmaster_project_requests_total{model=\"alpha\",project=\"shop\"} 2"),
+        "{metrics}"
+    );
+    let events = get("/loadmaster/events");
+    assert!(events.contains("\"project\":\"shop\""), "{events}");
+    let no_secret = |what: &str, text: &str| {
+        for part in [
+            "Qx7f",
+            "VerySecret",
+            "Zk9O",
+            "OtherSecret",
+            "zebracorn",
+            "tok tok",
+        ] {
+            assert!(!text.contains(part), "{part} in {what}");
+        }
+    };
+    no_secret("events", &events);
+    no_secret("metrics", &metrics);
+
+    // The database is searched while `up` runs, when the WAL still holds the rows.
+    let db_file = env.dir.path().join("state.db");
+    let stored = || {
+        let db = loadmaster_state::Db::open(&db_file).unwrap();
+        loadmaster_state::clients::usage(&db, 0, i64::MAX / 2).unwrap()
+    };
+    let start = Instant::now();
+    while stored().iter().map(|u| u.requests).sum::<u64>() < 5 {
+        assert!(start.elapsed() < Duration::from_secs(30), "{:?}", stored());
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    let search = || {
+        for f in ["state.db", "state.db-wal"] {
+            let bytes = std::fs::read(env.dir.path().join(f)).unwrap_or_default();
+            no_secret(f, &String::from_utf8_lossy(&bytes));
+        }
+    };
+    search();
+    assert!(env.cli(&["down"]).status.success());
+    assert!(up.0.wait().unwrap().success());
+    search();
+    let rows: Vec<_> = stored()
+        .into_iter()
+        .map(|u| (u.project, u.model, u.requests, u.gen_tokens))
+        .collect();
+    let row = |p: &str, n: u64| (p.to_owned(), "alpha".to_owned(), n, 5 * n);
+    assert_eq!(rows, [row("curl", 1), row("shop", 2), row("unknown", 2)]);
+}

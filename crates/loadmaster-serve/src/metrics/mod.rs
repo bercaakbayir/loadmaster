@@ -4,9 +4,10 @@
 //! Both are built from metric sources, in the order of [`Metrics::sources`]. Each source
 //! has its own file and keeps its own numbers. A feature that measures something fills in
 //! its source file and edits nothing else: [`lifecycle`] holds the load and eviction
-//! counters, [`traffic`] the live speed, [`resources`] the measured memory, CPU and GPU, and
-//! [`queue`] the request queue.
+//! counters, [`traffic`] the live speed, [`resources`] the measured memory, CPU and GPU, [`queue`] the
+//! request queue, and [`clients`] the requests per project.
 
+pub mod clients;
 pub mod lifecycle;
 pub mod queue;
 pub mod resources;
@@ -34,6 +35,7 @@ pub struct Metrics {
     pub traffic: traffic::Traffic,
     pub resources: resources::Resources,
     pub queue: queue::Queue,
+    pub clients: clients::Clients,
 }
 
 impl Metrics {
@@ -43,12 +45,19 @@ impl Metrics {
             traffic: traffic::Traffic::new(names),
             resources: resources::Resources::new(names),
             queue: queue::Queue::new(names),
+            clients: clients::Clients::default(),
         }
     }
 
     /// Every source, in the order of the output.
-    fn sources(&self) -> [&dyn Source; 4] {
-        [&self.lifecycle, &self.traffic, &self.resources, &self.queue]
+    fn sources(&self) -> [&dyn Source; 5] {
+        [
+            &self.lifecycle,
+            &self.traffic,
+            &self.resources,
+            &self.queue,
+            &self.clients,
+        ]
     }
 
     pub fn request(&self, name: &str) {
@@ -130,12 +139,12 @@ mod tests {
     }
 
     #[test]
-    fn each_model_has_traffic_resources_and_queue_sections() {
+    fn each_model_has_a_section_per_source() {
         let sections = after_some_events().status("alpha");
         let keys: Vec<&str> = sections.keys().map(String::as_str).collect();
-        assert_eq!(keys, ["queue", "resources", "traffic"]);
-        for key in keys {
-            assert!(sections[key].is_object(), "{key}");
+        assert_eq!(keys, ["projects", "queue", "resources", "traffic"]);
+        for key in &keys[1..] {
+            assert!(sections[*key].is_object(), "{key}");
         }
     }
 }

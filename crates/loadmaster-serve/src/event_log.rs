@@ -132,6 +132,7 @@ mod tests {
             },
             Event::Finished {
                 model: model.clone(),
+                project: "shop".into(),
                 end: End::Complete(200),
                 measured: Finished {
                     gen_tokens: Some(12),

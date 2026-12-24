@@ -25,6 +25,7 @@ use axum::routing::{get, post};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 
+use crate::metrics::traffic::Finished;
 use crate::queue::RETRY_AFTER_S;
 use crate::supervisor::{Error, RESPONSE_GRACE, Supervisor};
 
@@ -66,10 +67,12 @@ struct Request {
     model: String,
     /// The parsed body. Its `model` is still the name or alias the client sent.
     json: Value,
+    /// Who sent it, from the [`client`] stage.
+    project: String,
 }
 
 /// One model's entry in `/loadmaster/status`: the supervisor's state, then one object per
-/// metric source that has a status section (`traffic`, `resources`, `queue`).
+/// metric source that has a status section (`traffic`, `resources`, `queue`, `projects`).
 #[derive(serde::Serialize)]
 struct ModelStatus {
     #[serde(flatten)]
@@ -273,10 +276,17 @@ async fn forward(
         Ok(r) => r,
         Err(refused) => return refused,
     };
-    client::run(&mut req, &headers);
+    client::run(&app, &mut req, &headers);
     let lease = match admit::run(&app, &req).await {
         Ok(l) => l,
-        Err(refused) => return refused,
+        Err(refused) => {
+            let nothing = Finished::default();
+            app.sup
+                .metrics
+                .clients
+                .finish(&req.model, &req.project, &nothing, true);
+            return refused;
+        }
     };
     // Backends see the lockfile name (vLLM only answers to its served name).
     req.json["model"] = Value::String(req.model.clone());

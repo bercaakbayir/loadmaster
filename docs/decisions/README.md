@@ -66,7 +66,7 @@ feature, and its row gets a link then. A new decision outside this list starts a
 |---|---|
 | 0035 | Model score |
 | 0036 | Speed from measurements and calibration |
-| 0037 | Requests per project |
+| [0037](0037-project-labels.md) | Requests per project (written) |
 | 0038 | Disk report and removal |
 | 0039 | `connect`: connection details for a project |
 | 0040 | `test`: one command to test a model |

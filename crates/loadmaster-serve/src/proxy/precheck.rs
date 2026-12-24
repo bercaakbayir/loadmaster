@@ -76,5 +76,9 @@ pub(super) fn run(app: &App, body: &Bytes) -> Result<Request, Response> {
             ));
         }
     };
-    Ok(Request { model, json })
+    Ok(Request {
+        model,
+        json,
+        project: String::new(),
+    })
 }

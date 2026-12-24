@@ -3,7 +3,7 @@
 //! The supervisor and the proxy tell one [`Sink`] about each step: a load and its reason, a
 //! request that waits, a finished response. The program around the server decides how to
 //! show them. Nothing here formats text for a terminal, and no event holds prompt or
-//! response text: only names, counts, sizes, times and error reasons.
+//! response text, nor an API key: only names, counts, sizes, times and error reasons.
 
 use std::time::Duration;
 
@@ -84,6 +84,17 @@ pub enum End {
     Broken,
 }
 
+impl End {
+    /// The client got an error or half an answer, and did not choose that.
+    pub fn failed(self) -> bool {
+        match self {
+            End::Complete(status) => status >= 400,
+            End::ServerStopped | End::Broken => true,
+            End::ClientLeft => false,
+        }
+    }
+}
+
 /// Why the server stops.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -134,6 +145,9 @@ pub enum Event {
     },
     Finished {
         model: String,
+        /// Who sent the request (ADR 0037). Empty from a server that does not say.
+        #[serde(default)]
+        project: String,
         end: End,
         /// The numbers that the traffic metrics count.
         measured: Finished,

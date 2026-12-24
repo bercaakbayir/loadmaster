@@ -8,6 +8,7 @@ use loadmaster_model::ModelInfo;
 pub const QWEN3_8B: &str = "qwen3-8b/Qwen3-8B-Q4_K_M.gguf";
 pub const LLAMA_8B: &str = "llama-3.1-8b/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf";
 pub const QWEN3_30B_A3B: &str = "qwen3-30b-a3b/Qwen3-30B-A3B-Q4_K_M.gguf";
+pub const GEMMA4_E2B: &str = "gemma-4-e2b/gemma-4-E2B-it-Q8_0.gguf";
 pub const GEMMA3_12B: &str = "gemma-3-12b/gemma-3-12b-it-Q4_K_M.gguf";
 pub const DSV2_LITE: &str = "deepseek-v2-lite/DeepSeek-V2-Lite-Chat-Q4_K_M.gguf";
 pub const GPT_OSS_20B: &str = "gpt-oss-20b/gpt-oss-20b-mxfp4.gguf";
@@ -15,7 +16,7 @@ pub const GPT_OSS_20B: &str = "gpt-oss-20b/gpt-oss-20b-mxfp4.gguf";
 pub const QWEN35_0_8B: &str = "qwen3.5-0.8b/Qwen3.5-0.8B-Q4_K_M.gguf";
 /// Llama 3.1 8B with Ultravox's audio projector beside it.
 pub const ULTRAVOX_8B: &str = "ultravox-llama-3.1-8b/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf";
-pub const ALL: [&str; 7] = [
+pub const ALL: [&str; 8] = [
     QWEN3_8B,
     LLAMA_8B,
     QWEN3_30B_A3B,
@@ -23,6 +24,7 @@ pub const ALL: [&str; 7] = [
     DSV2_LITE,
     GPT_OSS_20B,
     QWEN35_0_8B,
+    GEMMA4_E2B,
 ];
 
 fn root() -> PathBuf {

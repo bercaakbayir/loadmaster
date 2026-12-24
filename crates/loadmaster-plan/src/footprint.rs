@@ -189,9 +189,17 @@ fn slots_note(cfg: &Config) -> String {
     }
 }
 
-/// Bytes per KV cell for one layer, or `None` when the row width is not a whole number
-/// of blocks for a quantised cache type.
+/// Bytes per KV cell that one layer allocates, or `None` when the row width is not a whole
+/// number of blocks for a quantised cache type. A layer that shares the cache of another
+/// allocates nothing (`llama_kv_cache` constructor skips layers without `has_kv`,
+/// src/llama-kv-cache.cpp at 38eff130).
 pub fn kv_bytes_per_cell(kv: KvType, layer: &Layer) -> Option<u64> {
+    let read = kv_read_per_cell(kv, layer)?;
+    Some(if layer.kv_shared { 0 } else { read })
+}
+
+/// Bytes per KV cell that one layer reads, from its own cache or from a shared one.
+pub fn kv_read_per_cell(kv: KvType, layer: &Layer) -> Option<u64> {
     Some(kv.row_bytes(layer.k_dim.into())? + kv.row_bytes(layer.v_dim.into())?)
 }
 
@@ -350,7 +358,7 @@ fn projector_terms(model: &ModelInfo) -> Vec<Term> {
 pub fn footprint(model: &ModelInfo, placement: Placement, cfg: &Config) -> Option<Footprint> {
     let n_layer = model.n_layer;
     let mut w_gpu = 0u64;
-    let mut w_cpu = model.embd_bytes;
+    let mut w_cpu = model.embd_bytes + model.lookup_bytes;
     let mut experts_cpu = 0u64;
     let mut kv_gpu = 0u64;
     let mut kv_cpu = 0u64;
@@ -418,7 +426,11 @@ pub fn footprint(model: &ModelInfo, placement: Placement, cfg: &Config) -> Optio
     } else if gpu_layers > 0 {
         weights_detail += "; output head on CPU";
     }
-    weights_detail += &format!("; token embeddings {} stay on CPU", gib(model.embd_bytes));
+    weights_detail += &format!("; token embeddings {}", gib(model.embd_bytes));
+    if model.lookup_bytes > 0 {
+        weights_detail += &format!(" and per-layer embeddings {}", gib(model.lookup_bytes));
+    }
+    weights_detail += " stay on CPU";
 
     let mut gpu = vec![
         Term {
@@ -538,7 +550,12 @@ pub fn footprint(model: &ModelInfo, placement: Placement, cfg: &Config) -> Optio
         key: "weights_cpu",
         bytes: w_cpu,
         detail: format!(
-            "token embeddings{}{}{}",
+            "token embeddings{}{}{}{}",
+            if model.lookup_bytes > 0 {
+                " + per-layer embeddings"
+            } else {
+                ""
+            },
             if gpu_layers < n_layer {
                 format!(" + {} layers", n_layer - gpu_layers)
             } else {
@@ -608,13 +625,24 @@ fn kv_detail(model: &ModelInfo, cfg: &Config, gpu_layers: u32) -> String {
     let ty = cfg.kv.flag();
     let on_gpu = &model.layers[(model.n_layer - gpu_layers) as usize..];
     // Recurrent layers keep no KV cache: count the attention layers "8 of 32".
-    let gpu: Vec<&Layer> = on_gpu.iter().filter(|l| !l.is_recurrent()).collect();
+    let shared = on_gpu.iter().filter(|l| l.kv_shared).count();
+    let gpu: Vec<&Layer> = on_gpu
+        .iter()
+        .filter(|l| !l.is_recurrent() && !l.kv_shared)
+        .collect();
+    let shared_note = match shared {
+        0 => String::new(),
+        n => format!("; {n} more layers share these caches"),
+    };
     let of = if gpu.len() < on_gpu.len() {
         format!(" of {}", on_gpu.len())
     } else {
         String::new()
     };
     let Some(&sample) = gpu.first() else {
+        if shared > 0 {
+            return format!("{ty}, {shared} layers on GPU share the caches of CPU layers");
+        }
         return format!("{ty}, no layers on GPU");
     };
     let width = |l: &Layer| format!("(K {} + V {})", l.k_dim, l.v_dim);
@@ -634,7 +662,7 @@ fn kv_detail(model: &ModelInfo, cfg: &Config, gpu_layers: u32) -> String {
         let swa_layer = gpu.iter().copied().find(|l| l.swa).unwrap_or(sample);
         let global_layer = gpu.iter().copied().find(|l| !l.swa).unwrap_or(sample);
         format!(
-            "{ty}: {} global layers x {} cells x {} + {swa} sliding-window layers x {} cells (window {}) x {}, x {elem}{slots}",
+            "{ty}: {} global layers x {} cells x {} + {swa} sliding-window layers x {} cells (window {}) x {}, x {elem}{slots}{shared_note}",
             gpu.len() - swa,
             kv_cells(cfg, global_layer, model.swa_window),
             width(global_layer),
@@ -644,7 +672,7 @@ fn kv_detail(model: &ModelInfo, cfg: &Config, gpu_layers: u32) -> String {
         )
     } else {
         format!(
-            "{ty}: {}{of} layers x {} cells x {}{} x {elem}{slots}",
+            "{ty}: {}{of} layers x {} cells x {}{} x {elem}{slots}{shared_note}",
             gpu.len(),
             kv_cells(cfg, sample, model.swa_window),
             width(sample),
@@ -692,6 +720,7 @@ mod tests {
             k_dim: k,
             v_dim: v,
             swa,
+            kv_shared: false,
             recurrent_bytes: 0,
         }
     }

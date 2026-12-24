@@ -60,3 +60,29 @@ instead of 1 GiB for Qwen3.5-9B at 32k context in f16. As a result,
   beyond `block_count`).
 - Other recurrent and hybrid families (Mamba, RWKV, LFM2, Jamba, Kimi KDA, MiniMax). Their
   `n_embd_r` / `n_embd_s` differ, and their archs stay unknown until they get a row.
+
+## Amended 2026-12-24: Gemma 4
+
+llama.cpp sources at commit 38eff130 (`load_arch_hparams` in src/models/gemma4.cpp). Gemma 4
+(`gemma4`) has only attention layers, but three header keys change the KV rule. loadmaster did
+not read them, and gave Gemma 4 too large a KV cache.
+
+- **Head size of sliding layers.** `{arch}.attention.key_length_swa` and `value_length_swa` are
+  the head size of the sliding-window layers. Without them, `key_length` and `value_length`
+  apply to all layers. llama.cpp reads these keys for every architecture (src/llama-model.cpp).
+  Gemma 4 has 256 on sliding layers and 512 on global ones, so the KV of its sliding layers was
+  twice too large.
+- **Shared KV layers.** The last `{arch}.attention.shared_kv_layers` layers have no KV cache
+  (`llama_kv_cache` skips layers without `has_kv`). They read the cache of the last layer of
+  their own kind that has one. They take no KV bytes. `Layer::kv_shared` marks them, and
+  `--explain` says how many there are. Gemma 4 E2B shares 20 of 35 layers; 26B A4B shares none.
+  A file that leaves fewer than 2 layers with a cache is an error, as in llama.cpp.
+- **Speed.** A shared layer still reads the KV of its source for each token, so the speed
+  estimate counts that read.
+- **Which layers slide.** The file has one flag per layer. The table has no default pattern for
+  `gemma4`, because llama.cpp has none.
+
+Gemma 3n also shares KV layers, but llama.cpp has the number in its code, not in the header.
+Its architecture stays unknown here. So do Gemma 4 safetensors models (`gemma4_text`, for vLLM).
+
+These KV sizes come from the source code. No measured buffer of a Gemma 4 model backs them yet.

@@ -107,11 +107,16 @@ pub struct Layer {
     /// Bytes of routed-expert tensors (`*_exps*`), included in `bytes`. These are what
     /// llama.cpp `--n-cpu-moe` moves to the CPU.
     pub expert_bytes: u64,
-    /// KV-cache elements per token for K and V in this layer; 0 for a recurrent layer.
+    /// KV-cache elements per token for K and V in this layer; 0 for a recurrent layer. For
+    /// a `kv_shared` layer, those of the layer whose cache it reads.
     pub k_dim: u32,
     pub v_dim: u32,
     /// Sliding-window attention layer: its cache holds at most the window.
     pub swa: bool,
+    /// The layer has no KV cache of its own: it reads the cache of an earlier layer (the last
+    /// layers of Gemma 4 E2B and E4B).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub kv_shared: bool,
     /// Recurrent layer: conv and recurrent state bytes for one sequence (f32, does not
     /// grow with context). 0 for attention layers.
     #[serde(skip_serializing_if = "is_zero")]
@@ -305,6 +310,10 @@ pub struct ModelInfo {
     pub layers: Vec<Layer>,
     /// Input embedding tensors (`token_embd*`); llama.cpp keeps these on the CPU.
     pub embd_bytes: u64,
+    /// Per-layer embedding tables (`per_layer_token_embd*`: Gemma 3n, Gemma 4 E2B, Qwen4).
+    /// llama.cpp keeps them on the CPU, as the token embeddings.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub lookup_bytes: u64,
     /// Output head and final norm as loaded. When the head is tied to the embeddings
     /// llama.cpp loads a second copy on the output device, so this includes it.
     pub output_bytes: u64,
@@ -548,6 +557,15 @@ fn build(path: &Path, parts: &[Gguf]) -> Result<ModelInfo, Error> {
         .get_u32(&key("attention.value_length"))
         .unwrap_or(default_head_dim);
 
+    // llama.cpp reads these for every architecture (`n_embd_head_k_swa`,
+    // src/llama-model.cpp at 38eff130).
+    let key_len_swa = g
+        .get_u32(&key("attention.key_length_swa"))
+        .unwrap_or(key_len);
+    let value_len_swa = g
+        .get_u32(&key("attention.value_length_swa"))
+        .unwrap_or(value_len);
+
     let kv_layout = spec.map_or(KvLayout::Gqa, |s| s.kv);
     let mla = match kv_layout {
         KvLayout::Gqa => None,
@@ -631,6 +649,10 @@ fn build(path: &Path, parts: &[Gguf]) -> Result<ModelInfo, Error> {
             let (k_dim, v_dim) = match mla {
                 _ if recurrent_layers[il] => (0, 0),
                 Some((rank, rope)) => (rank + rope, rank),
+                None if swa_layers[il] => (
+                    n_head_kv_per_layer[il] * key_len_swa,
+                    n_head_kv_per_layer[il] * value_len_swa,
+                ),
                 None => (
                     n_head_kv_per_layer[il] * key_len,
                     n_head_kv_per_layer[il] * value_len,
@@ -642,6 +664,7 @@ fn build(path: &Path, parts: &[Gguf]) -> Result<ModelInfo, Error> {
                 k_dim,
                 v_dim,
                 swa: swa_layers[il] && !recurrent_layers[il],
+                kv_shared: false,
                 recurrent_bytes: if recurrent_layers[il] {
                     recurrent_bytes
                 } else {
@@ -650,12 +673,39 @@ fn build(path: &Path, parts: &[Gguf]) -> Result<ModelInfo, Error> {
             }
         })
         .collect();
+    // The last `shared_kv_layers` layers read the cache of the last layer of their own kind
+    // that has one: the last two such layers are a sliding one and a global one
+    // (src/models/gemma4.cpp at 38eff130).
+    let shared = g.get_u32(&key("attention.shared_kv_layers")).unwrap_or(0);
+    if shared > 0 {
+        let own = n_layer
+            .checked_sub(shared)
+            .filter(|&n| n >= 2)
+            .ok_or_else(|| Error::Inconsistent {
+                path: path.to_path_buf(),
+                reason: format!(
+                    "{} is {shared} of {n_layer} layers; at least 2 layers need their own KV cache",
+                    key("attention.shared_kv_layers")
+                ),
+            })? as usize;
+        for il in own..layers.len() {
+            let from = &layers[own - if layers[il].swa { 2 } else { 1 }];
+            let (k_dim, v_dim) = (from.k_dim, from.v_dim);
+            layers[il] = Layer {
+                k_dim,
+                v_dim,
+                kv_shared: true,
+                ..layers[il].clone()
+            };
+        }
+    }
 
     let mut n_params = 0u64;
     let mut n_params_expert = 0u64;
     let mut n_params_lookup = 0u64;
     let mut weight_bytes = 0u64;
     let mut embd_bytes = 0u64;
+    let mut lookup_bytes = 0u64;
     let mut token_embd_bytes = None;
     let mut output_bytes = 0u64;
     let mut has_output_head = false;
@@ -696,10 +746,10 @@ fn build(path: &Path, parts: &[Gguf]) -> Result<ModelInfo, Error> {
                 has_output_head = true;
                 n_vocab = n_vocab.or_else(|| t.dims.get(1).and_then(|&d| u32::try_from(d).ok()));
             }
+        } else if t.name.starts_with("per_layer_token_embd") {
+            n_params_lookup += t.n_elements();
+            lookup_bytes += t.n_bytes;
         } else {
-            if t.name.starts_with("per_layer_token_embd") {
-                n_params_lookup += t.n_elements();
-            }
             other_bytes += t.n_bytes;
         }
     }
@@ -764,6 +814,7 @@ fn build(path: &Path, parts: &[Gguf]) -> Result<ModelInfo, Error> {
         weight_bytes,
         layers,
         embd_bytes,
+        lookup_bytes,
         output_bytes,
         output_tied,
         other_bytes,

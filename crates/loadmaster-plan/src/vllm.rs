@@ -361,6 +361,7 @@ mod tests {
             k_dim: 1024,
             v_dim: 1024,
             swa,
+            kv_shared: false,
             recurrent_bytes: 0,
         }
     }

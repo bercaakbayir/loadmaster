@@ -73,6 +73,7 @@ pub fn requantized(model: &ModelInfo, to: &str, ratio: f64) -> ModelInfo {
         l.expert_bytes = scale(l.expert_bytes);
     }
     m.embd_bytes = scale(m.embd_bytes);
+    m.lookup_bytes = scale(m.lookup_bytes);
     m.output_bytes = scale(m.output_bytes);
     m.other_bytes = scale(m.other_bytes);
     m.weight_bytes = scale(m.weight_bytes);

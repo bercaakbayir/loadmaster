@@ -533,6 +533,7 @@ impl ModelInfo {
                     k_dim,
                     v_dim,
                     swa: swa_layers[il] && !recurrent_layers[il],
+                    kv_shared: false,
                     recurrent_bytes: if recurrent_layers[il] {
                         recurrent_bytes
                     } else {
@@ -671,6 +672,7 @@ impl ModelInfo {
             weight_bytes,
             layers,
             embd_bytes,
+            lookup_bytes: 0,
             output_bytes,
             output_tied,
             other_bytes,

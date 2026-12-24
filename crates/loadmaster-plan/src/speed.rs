@@ -418,7 +418,7 @@ fn kv_reads(model: &ModelInfo, p: Placement, cfg: &Config, fill: u32) -> (u64, u
             (true, Some(w)) => fill.min(w),
             _ => fill,
         };
-        let b = footprint::kv_bytes_per_cell(cfg.kv, l).unwrap_or(0) * u64::from(cells)
+        let b = footprint::kv_read_per_cell(cfg.kv, l).unwrap_or(0) * u64::from(cells)
             + l.recurrent_bytes;
         if p.layer_on_gpu(il, model.n_layer) {
             gpu += b;
@@ -577,7 +577,7 @@ pub fn estimate_split(
                     (true, Some(w)) => fill.min(w),
                     _ => fill,
                 };
-                let kv = (footprint::kv_bytes_per_cell(cfg.kv, l).unwrap_or(0) * u64::from(cells))
+                let kv = (footprint::kv_read_per_cell(cfg.kv, l).unwrap_or(0) * u64::from(cells))
                     as f64
                     * if model.has_kv_cache() { 1.0 } else { 0.0 }
                     + l.recurrent_bytes as f64;

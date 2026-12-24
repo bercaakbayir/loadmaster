@@ -5,20 +5,18 @@
 ```console
 $ lm suggest --pretend "rtx 4090" --ctx 32768
 Models for RTX 4090 (pretend), 23.5 GiB usable  ·  llama.cpp  ·  ctx 32768  ·  trending GGUF on Hugging Face
-disk: 236.2 GiB free in ~/.cache/huggingface/hub
+disk: 251.4 GiB free in ~/.cache/huggingface/hub
 
-MODEL                                           SCORE              PARAMS  QUANT           SIZE  FIT                CTX     TOK/S  FIT/SPEED/CTX/CAP
-unsloth/gemma-4-26B-A4B-it-GGUF                    72  25.2B, 3.8B active  UD-Q5_K_S   17.6 GiB  ~gpu             32768   ~98-156       89/100/80/55
-openbmb/MiniCPM5-15B-A2.5B-GGUF                    70  15.0B, 2.8B active  Q8_0        14.9 GiB  ~gpu             32768  ~118-200      100/100/80/49
-bartowski/TheDrummer_Amuse-Glummer-30B-v1-GGUF     69               27.9B  Q4_K_M      16.1 GiB  gpu              32768    ~43-53        92/82/80/56
-unsloth/Qwen3.8-27B-GGUF                           68               27.3B  UD-Q5_K_S   17.5 GiB  ~gpu             32768    ~35-44        90/78/80/56
-google/gemma-4-12B-it-qat-q4_0-gguf                68               11.9B  q4_0         6.5 GiB  gpu              32768   ~72-100      100/100/80/46
-unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF        67  95.2B, 6.8B active  UD-IQ3_XXS  38.6 GiB  ~experts on CPU  32768   ~49-101        20/98/80/66
-
-experts on CPU = every layer runs on the GPU, and expert weights stay in RAM (--n-cpu-moe); each token reads only a few of them
+MODEL                                           SCORE              PARAMS  QUANT          SIZE  FIT     CTX     TOK/S  FIT/SPEED/CTX/CAP
+unsloth/Qwen4-35B-A3B-GGUF                         73  35.9B, 3.9B active  UD-Q4_K_S  31.8 GiB  ~gpu  32768   ~92-169       85/100/80/59
+unsloth/gemma-4-26B-A4B-it-GGUF                    72  25.2B, 3.8B active  UD-Q5_K_S  17.6 GiB  ~gpu  32768  ~100-161       93/100/80/55
+openbmb/MiniCPM5-15B-A2.5B-GGUF                    70  15.0B, 2.8B active  Q8_0       14.9 GiB  ~gpu  32768  ~118-200      100/100/80/49
+bartowski/TheDrummer_Amuse-Glummer-30B-v1-GGUF     69               27.9B  Q4_K_M     16.1 GiB  gpu   32768    ~43-53        92/82/80/56
+unsloth/Qwen3.8-27B-GGUF                           68               27.3B  UD-Q5_K_S  17.5 GiB  ~gpu  32768    ~35-44        90/78/80/56
+google/gemma-4-12B-it-qat-q4_0-gguf                68               11.9B  q4_0        6.5 GiB  gpu   32768   ~74-103      100/100/80/46
 
 searched 120 repos · 1 too large · 2 duplicates · 94 by other publishers (--any-publisher) · 1 unreadable · 5 too small to score higher · 7 gated (set HF_TOKEN)
-exact plan: loadmaster plan hf://unsloth/gemma-4-26B-A4B-it-GGUF/gemma-4-26B-A4B-it-UD-Q5_K_S.gguf
+exact plan: loadmaster plan hf://unsloth/Qwen4-35B-A3B-GGUF/UD-Q4_K_S/Qwen4-35B-A3B-UD-Q4_K_S-00001-of-00002.gguf
 ```
 
 (Captured 2026-12-24, with `--limit 6`; the Hub's list changes daily.)
@@ -93,9 +91,9 @@ Instead of hf://unsloth/Qwen3.8-27B-GGUF  ·  RTX 4090 (pretend), 23.5 GiB usabl
 Qwen3.8-27B UD-Q5_K_S: 27.3B parameters, 22.3 GiB of memory, ~35-44 tok/s, capability 56
 
 Lighter or faster: less memory or more tok/s, at most one class (8 points) less capable
-MODEL                                        PARAMS  QUANT        MEMORY   DIFF     TOK/S  DIFF  CAP  DIFF  FIT
-unsloth/gemma-4-26B-A4B-it-GGUF  25.2B, 3.8B active  UD-Q5_K_S  22.4 GiB   +0.1   ~98-156   +87   55    -1  ~gpu
-openbmb/MiniCPM5-15B-A2.5B-GGUF  15.0B, 2.8B active  Q8_0       16.7 GiB   -5.6  ~118-200  +119   49    -7  ~gpu
+MODEL                                        PARAMS  QUANT         MEMORY   DIFF     TOK/S  DIFF  CAP  DIFF  FIT
+unsloth/gemma-4-26B-A4B-it-GGUF  25.2B, 3.8B active  UD-Q5_K_S   21.8 GiB   -0.5  ~100-161   +91   55    -1  ~gpu
+openbmb/MiniCPM5-15B-A2.5B-GGUF  15.0B, 2.8B active  Q8_0        16.7 GiB   -5.6  ~118-200  +119   49    -7  ~gpu
 
 Stronger: more capable in the same memory
 no stronger model among these repos; a search term or --candidates 100 looks further

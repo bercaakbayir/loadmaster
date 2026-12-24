@@ -35,6 +35,15 @@ const Q4_K_M: Mix = Mix {
     output: Q6_K,
 };
 
+const ALL_Q8_0: Mix = Mix {
+    ftype: 7,
+    main: Q8_0,
+    hi: Q8_0,
+    experts: Q8_0,
+    embd: Q8_0,
+    output: Q8_0,
+};
+
 const MXFP4_MOE: Mix = Mix {
     ftype: 38,
     main: Q8_0,
@@ -72,6 +81,17 @@ struct Hybrid {
     dt_rank: u64,
 }
 
+/// Gemma 4 E2B and E4B, keys as in ggml-org/gemma-4-E2B-it-GGUF (header read 2026-12-24):
+/// smaller heads on sliding layers, last layers without a KV cache, per-layer embeddings.
+struct Gemma4 {
+    /// Every `n`th layer is global.
+    global_every: u32,
+    head_dim_swa: u64,
+    shared_kv: u32,
+    /// Width of one layer's embedding.
+    n_embd_per_layer: u64,
+}
+
 struct Spec {
     dir: &'static str,
     file: &'static str,
@@ -94,6 +114,7 @@ struct Spec {
     moe: Option<Moe>,
     mla: Option<Mla>,
     hybrid: Option<Hybrid>,
+    gemma4: Option<Gemma4>,
     template: &'static str,
 }
 
@@ -120,6 +141,7 @@ fn specs() -> Vec<Spec> {
         moe: None,
         mla: None,
         hybrid: None,
+        gemma4: None,
         template: CHATML,
     };
     vec![
@@ -281,6 +303,34 @@ fn specs() -> Vec<Spec> {
                 "Qwen3.5-0.8B",
             )
         },
+        Spec {
+            n_layer: 35,
+            n_embd: 1536,
+            n_head: 8,
+            n_head_kv: 1,
+            head_dim: 512,
+            n_ff: 6144,
+            n_vocab: 262144,
+            n_ctx: 131072,
+            mix: ALL_Q8_0,
+            tied: true,
+            qk_norm: true,
+            post_norms: true,
+            swa_window: Some(512),
+            gemma4: Some(Gemma4 {
+                global_every: 5,
+                head_dim_swa: 256,
+                shared_kv: 20,
+                n_embd_per_layer: 256,
+            }),
+            template: GEMMA,
+            ..dense(
+                "gemma-4-e2b",
+                "gemma-4-E2B-it-Q8_0.gguf",
+                "gemma4",
+                "gemma-4-E2B-it",
+            )
+        },
     ]
 }
 
@@ -303,7 +353,25 @@ fn model(s: &Spec) -> Vec<u8> {
     w.kv(&k("block_count"), Value::U32(s.n_layer));
     w.kv(&k("context_length"), Value::U32(s.n_ctx));
     w.kv(&k("embedding_length"), Value::U32(s.n_embd as u32));
-    w.kv(&k("feed_forward_length"), Value::U32(s.n_ff as u32));
+    // Gemma 4's layers without a KV cache have an FFN of twice the width.
+    let shares_kv = |il: u32| {
+        s.gemma4
+            .as_ref()
+            .is_some_and(|g| il + g.shared_kv >= s.n_layer)
+    };
+    let n_ff = |il: u32| if shares_kv(il) { 2 * s.n_ff } else { s.n_ff };
+    w.kv(
+        &k("feed_forward_length"),
+        if s.gemma4.is_some() {
+            Value::Array(
+                (0..s.n_layer)
+                    .map(|il| Value::U32(n_ff(il) as u32))
+                    .collect(),
+            )
+        } else {
+            Value::U32(s.n_ff as u32)
+        },
+    );
     w.kv(&k("attention.head_count"), Value::U32(s.n_head as u32));
     w.kv(
         &k("attention.head_count_kv"),
@@ -317,6 +385,25 @@ fn model(s: &Spec) -> Vec<u8> {
     w.kv(&k("attention.value_length"), Value::U32(value_len as u32));
     if let Some(win) = s.swa_window {
         w.kv(&k("attention.sliding_window"), Value::U32(win));
+    }
+    let is_swa = |g: &Gemma4, il: u32| !(il + 1).is_multiple_of(g.global_every);
+    if let Some(g) = &s.gemma4 {
+        let swa = Value::U32(g.head_dim_swa as u32);
+        w.kv(&k("attention.key_length_swa"), swa.clone());
+        w.kv(&k("attention.value_length_swa"), swa);
+        w.kv(&k("attention.shared_kv_layers"), Value::U32(g.shared_kv));
+        w.kv(
+            &k("attention.sliding_window_pattern"),
+            Value::Array(
+                (0..s.n_layer)
+                    .map(|il| Value::Bool(is_swa(g, il)))
+                    .collect(),
+            ),
+        );
+        w.kv(
+            &k("embedding_length_per_layer_input"),
+            Value::U32(g.n_embd_per_layer as u32),
+        );
     }
     if let Some(m) = &s.moe {
         w.kv(&k("expert_count"), Value::U32(m.n_expert as u32));
@@ -358,6 +445,20 @@ fn model(s: &Spec) -> Vec<u8> {
         w.tensor(&name, dims, fit(ty, dims[0]));
     };
     t("token_embd.weight".into(), &[e, s.n_vocab], mix.embd);
+    if let Some(g) = &s.gemma4 {
+        let all = g.n_embd_per_layer * u64::from(s.n_layer);
+        t(
+            "per_layer_token_embd.weight".into(),
+            &[all, s.n_vocab],
+            mix.embd,
+        );
+        t("per_layer_model_proj.weight".into(), &[e, all], BF16);
+        t(
+            "per_layer_proj_norm.weight".into(),
+            &[g.n_embd_per_layer],
+            F32,
+        );
+    }
     for il in 0..s.n_layer {
         let b = |n: &str| format!("blk.{il}.{n}");
         t(b("attn_norm.weight"), &[e], F32);
@@ -397,8 +498,12 @@ fn model(s: &Spec) -> Vec<u8> {
                 t(b("attn_output.weight"), &[h * m.v_head, e], mix.main);
             }
             (None, None) => {
-                let q = s.n_head * s.head_dim;
-                let kv = s.n_head_kv * s.head_dim;
+                let head_dim = match &s.gemma4 {
+                    Some(g) if is_swa(g, il) => g.head_dim_swa,
+                    _ => s.head_dim,
+                };
+                let q = s.n_head * head_dim;
+                let kv = s.n_head_kv * head_dim;
                 // Qwen3.5 attention layers project a gate alongside the query.
                 let q_out = if s.hybrid.is_some() { 2 * q } else { q };
                 t(b("attn_q.weight"), &[e, q_out], mix.main);
@@ -406,8 +511,8 @@ fn model(s: &Spec) -> Vec<u8> {
                 t(b("attn_v.weight"), &[e, kv], mix.hi);
                 t(b("attn_output.weight"), &[q, e], mix.main);
                 if s.qk_norm {
-                    t(b("attn_q_norm.weight"), &[s.head_dim], F32);
-                    t(b("attn_k_norm.weight"), &[s.head_dim], F32);
+                    t(b("attn_q_norm.weight"), &[head_dim], F32);
+                    t(b("attn_k_norm.weight"), &[head_dim], F32);
                 }
                 if s.sinks {
                     t(b("attn_sinks.weight"), &[s.n_head], F32);
@@ -422,6 +527,11 @@ fn model(s: &Spec) -> Vec<u8> {
             t(b("post_attention_norm.weight"), &[e], F32);
         } else {
             t(b("ffn_norm.weight"), &[e], F32);
+        }
+        if let Some(g) = &s.gemma4 {
+            t(b("inp_gate.weight"), &[e, g.n_embd_per_layer], mix.main);
+            t(b("proj.weight"), &[g.n_embd_per_layer, e], mix.main);
+            t(b("post_norm.weight"), &[e], F32);
         }
         match &s.moe {
             Some(m) if il >= m.leading_dense => {
@@ -444,9 +554,9 @@ fn model(s: &Spec) -> Vec<u8> {
                 }
             }
             _ => {
-                t(b("ffn_gate.weight"), &[e, s.n_ff], mix.main);
-                t(b("ffn_up.weight"), &[e, s.n_ff], mix.main);
-                t(b("ffn_down.weight"), &[s.n_ff, e], mix.hi);
+                t(b("ffn_gate.weight"), &[e, n_ff(il)], mix.main);
+                t(b("ffn_up.weight"), &[e, n_ff(il)], mix.main);
+                t(b("ffn_down.weight"), &[n_ff(il), e], mix.hi);
             }
         }
     }

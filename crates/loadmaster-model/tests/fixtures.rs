@@ -112,6 +112,7 @@ macro_rules! fixture_test {
                 info.weight_bytes,
                 info.layers.iter().map(|l| l.bytes).sum::<u64>()
                     + info.embd_bytes
+                    + info.lookup_bytes
                     + info.other_bytes
                     + if info.output_tied {
                         info.output_bytes - info.embd_bytes
@@ -136,6 +137,7 @@ fixture_test!(
     "deepseek-v2-lite/DeepSeek-V2-Lite-Chat-Q4_K_M.gguf"
 );
 fixture_test!(gpt_oss_20b, "gpt-oss-20b/gpt-oss-20b-mxfp4.gguf");
+fixture_test!(gemma_4_e2b, "gemma-4-e2b/gemma-4-E2B-it-Q8_0.gguf");
 fixture_test!(
     ultravox_llama_3_1_8b,
     "ultravox-llama-3.1-8b/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf"
@@ -346,4 +348,51 @@ fn per_layer_embedding_tables_are_not_counted_in_the_size() {
     assert_eq!(m.n_params, 256 * (1000 + 5000 + 2048));
     assert_eq!(m.params_total(), 256 * (1000 + 2048));
     assert_eq!(m.params_active(), Some(256 * (1000 + 512)));
+}
+
+/// Gemma 4 E2B: smaller heads on sliding layers, and 20 of 35 layers that read the KV cache
+/// of layer 13 (sliding) or 14 (global).
+#[test]
+fn gemma4_shares_the_kv_of_its_last_layers() {
+    let m = ModelInfo::from_gguf(fixture("gemma-4-e2b/gemma-4-E2B-it-Q8_0.gguf")).unwrap();
+    assert!(m.arch_known);
+    assert_eq!(m.swa_window, Some(512));
+    for (il, l) in m.layers.iter().enumerate() {
+        let swa = (il + 1) % 5 != 0;
+        let dim = if swa { 256 } else { 512 };
+        let got = (l.swa, l.kv_shared, l.k_dim, l.v_dim);
+        assert_eq!(got, (swa, il >= 15, dim, dim), "layer {il}");
+    }
+    // 8960 x 262144 at Q8_0 (34 bytes per 32), beside the token embeddings, not in "other".
+    assert_eq!(m.lookup_bytes, 8960 * 262_144 / 32 * 34);
+    assert!(m.other_bytes < 32 << 20, "{}", m.other_bytes);
+}
+
+#[test]
+fn shared_kv_needs_two_layers_with_a_cache() {
+    let open = |shared: u32| {
+        let mut w = GgufWriter::new();
+        w.kv("general.architecture", Value::String("gemma4".into()));
+        for (k, v) in [
+            ("block_count", 4),
+            ("context_length", 4096),
+            ("embedding_length", 256),
+            ("attention.head_count", 4),
+            ("attention.shared_kv_layers", shared),
+        ] {
+            w.kv(&format!("gemma4.{k}"), Value::U32(v));
+        }
+        w.tensor("token_embd.weight", &[256, 1000], GgmlType::F16);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("m.gguf");
+        std::fs::write(&path, w.finish_with_data()).unwrap();
+        ModelInfo::open(&path)
+    };
+    let shared = |m: ModelInfo| m.layers.iter().filter(|l| l.kv_shared).count();
+    assert_eq!(shared(open(0).unwrap()), 0);
+    assert_eq!(shared(open(2).unwrap()), 2);
+    for bad in [3, 4, 9] {
+        let err = open(bad).unwrap_err();
+        assert!(matches!(err, Error::Inconsistent { .. }), "{err}");
+    }
 }

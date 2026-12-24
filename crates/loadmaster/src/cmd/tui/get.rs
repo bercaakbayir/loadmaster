@@ -503,7 +503,11 @@ mod tests {
                 .lock()
                 .unwrap()
                 .insert("fx/qwen3-8b-GGUF/Qwen3-8B-Q4_K_M.gguf".into());
-            vec![("HF_ENDPOINT", fake_hub::serve(hub).0)]
+            vec![
+                ("HF_ENDPOINT", fake_hub::serve(hub).0),
+                // Windows does not say how much is free.
+                ("LOADMASTER_TEST_DISK_FREE", (1u64 << 40).to_string()),
+            ]
         };
         at_home(test, hub, |home| {
             let mut a = empty_app();

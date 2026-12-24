@@ -616,6 +616,8 @@ const STATUS_MEASURED: &[&str] = &[
     "pid",
     "port",
     "in_flight",
+    // the requests that finished until now
+    "projects",
     // queue
     "oldest_wait_ms",
     "served",

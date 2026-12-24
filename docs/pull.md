@@ -71,7 +71,8 @@ cache.
 2. `pull` reads the header of the chosen quant and checks the fit. A model that does not
    fit gives a warning first, then the download starts. Stop it with Ctrl-C.
 3. `pull` checks the free disk space. When the missing bytes do not fit, it stops before the
-   download and says how much to free. `--force` starts the download anyway.
+   download and says how much to free. `--force` starts the download anyway. On Windows,
+   loadmaster cannot read the free space, so it does not check it.
 4. `pull` downloads every part of a split model (`-00001-of-00003.gguf`), and the vision or
    audio projector (`mmproj-*.gguf`) that `plan` pairs with the model.
 5. `pull` checks the size and the sha256 of each file against the Hub's listing. A file

@@ -62,7 +62,8 @@ fn text(o: &Output) -> (String, String) {
 #[test]
 fn bench_measures_two_context_sizes_and_stores_them() {
     let home = tempfile::tempdir().unwrap();
-    let rt = runtime(home.path(), "");
+    // It takes a time to load that one decimal shows.
+    let rt = runtime(home.path(), "--load-delay 0.2");
     // The memory bandwidth of the card is what `plan` estimates speed from.
     let mut card = FakeHw::rtx_4090();
     card.0.gpus[0].bandwidth_bytes_s = Some(1_008_000_000_000);
@@ -98,8 +99,7 @@ fn bench_measures_two_context_sizes_and_stores_them() {
     assert_eq!(contexts.len(), 2);
     for (c, ctx) in contexts.iter().zip([4096, 8192]) {
         assert_eq!(c["ctx"], ctx);
-        // The fake runtime can be ready in less than what the one decimal shows.
-        assert!(c["load_seconds"].as_f64().unwrap() >= 0.0);
+        assert!(c["load_seconds"].as_f64().unwrap() > 0.0);
         // The `plan` estimate is next to the measured numbers.
         let est = c["plan"]["tok_s"].as_array().expect("an estimate");
         assert!(est[0].as_f64().unwrap() < est[1].as_f64().unwrap());

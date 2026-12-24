@@ -19,7 +19,7 @@ line and in a scripted terminal. It is not validated under real load on an NVIDI
 - `suggest --json` and `pull --list --json` have new fields for the score, the disk and the active
   parameters. No field was removed.
 - `pull` refuses a download that is larger than the free disk space, with exit code 3. `--force`
-  starts it anyway.
+  starts it anyway. On Windows, loadmaster cannot read the free space and does not check it.
 - After `bench` or `test`, `plan`, `scan`, `suggest` and `pull` show the measured speed of that model, and
   correct the estimates of the others. `--json` then has `speed_source`. With no measurement the
   output has the same bytes as before. `--no-calibration` turns the correction off.

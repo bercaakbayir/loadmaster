@@ -20,7 +20,7 @@ expression: "w.shape(&json, STATUS_MEASURED)"
     "name": "qwen3-8b-q4_k_m",
     "pid": "[measured]",
     "port": "[measured]",
-    "projects": [],
+    "projects": "[measured]",
     "queue": {
       "oldest_wait_ms": "[measured]",
       "served": "[measured]",
@@ -73,7 +73,7 @@ expression: "w.shape(&json, STATUS_MEASURED)"
     "name": "gemma-3-12b-it-q4_k_m",
     "pid": "[measured]",
     "port": "[measured]",
-    "projects": [],
+    "projects": "[measured]",
     "queue": {
       "oldest_wait_ms": "[measured]",
       "served": "[measured]",

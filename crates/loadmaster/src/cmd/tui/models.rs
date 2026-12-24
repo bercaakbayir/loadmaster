@@ -72,6 +72,10 @@ pub(super) struct State {
     pub(super) filter: String,
     pub(super) filtering: bool,
     table: TableState,
+    /// The models of a set, by index into `models`.
+    marks: HashSet<usize>,
+    /// Files in the stores that are not readable models.
+    unreadable: usize,
 }
 
 impl State {
@@ -87,7 +91,16 @@ impl State {
             filter: String::new(),
             filtering: false,
             table: TableState::default().with_selected(Some(0)),
+            marks: HashSet::new(),
+            unreadable: 0,
         }
+    }
+
+    /// The marked models, in the order of `models`.
+    pub(super) fn marked(&self) -> Vec<usize> {
+        let mut v: Vec<usize> = self.marks.iter().copied().collect();
+        v.sort_unstable();
+        v
     }
 
     fn tok_s(&self, i: usize) -> u32 {
@@ -202,6 +215,70 @@ impl App {
         }
     }
 
+    /// Take the models of a new scan. Marks, splits and the selection stay on their models.
+    pub(super) fn models_replace(
+        &mut self,
+        models: Vec<Model>,
+        unreadable: Vec<String>,
+        select: Option<String>,
+    ) {
+        let s = &mut self.models;
+        let before = s.selected().map(|i| s.models[i].name.clone());
+        let place = |m: &Model| {
+            models
+                .iter()
+                .position(|n| n.name == m.name && n.info.path == m.info.path)
+        };
+        let marks = s.marks.iter().filter_map(|i| place(&s.models[*i]));
+        let marks: HashSet<usize> = marks.collect();
+        let placements = s.placements.iter();
+        let placements: HashMap<usize, Placement> = placements
+            .filter_map(|(i, p)| Some((place(&s.models[*i])?, *p)))
+            .collect();
+        s.models = models;
+        s.marks = marks;
+        s.placements = placements;
+        s.plans.clear();
+        s.fits.clear();
+        s.unreadable = unreadable.len();
+        self.models_replan();
+        let s = &mut self.models;
+        let target = select
+            .clone()
+            .and_then(|n| s.models.iter().position(|m| m.name == n))
+            .or_else(|| {
+                s.models
+                    .iter()
+                    .position(|m| Some(&m.name) == before.as_ref())
+            });
+        if select.is_some() && target.is_some_and(|i| !s.visible().contains(&i)) {
+            // The new model must show.
+            s.filter.clear();
+            s.show = Show::All;
+        }
+        if s.table.selected().is_none() || target.is_none() {
+            s.table.select(Some(0));
+        }
+        if let Some(i) = target {
+            self.models_select_model(i);
+        }
+        for why in unreadable {
+            self.said.push(super::Said {
+                at: std::time::SystemTime::now(),
+                text: format!("not a readable model: {why}"),
+                bad: true,
+            });
+        }
+    }
+
+    /// Clear the filter, when there is one.
+    pub(super) fn models_unfilter(&mut self) -> bool {
+        let s = &mut self.models;
+        let any = !s.filter.is_empty();
+        s.filter.clear();
+        any
+    }
+
     /// Re-plan one model (its split changed on the Layers screen).
     pub(super) fn models_replan_one(&mut self, i: usize) {
         let p = self.plan_one(i);
@@ -308,11 +385,21 @@ impl App {
                 None => self.warn("no launch command: the model does not fit at these settings"),
             },
             KeyCode::Enter => match self.models_command() {
-                Some(cmd) => self.exit = Some(Some(cmd)),
+                Some(cmd) => self.leave(Some(cmd)),
                 None => self.warn("no launch command: the model does not fit at these settings"),
             },
             KeyCode::Char('a') => self.models_add(),
             KeyCode::Char('p') => self.screen = super::Screen::Layers,
+            KeyCode::Char('b') => self.bench_ask(),
+            KeyCode::Char(' ') => {
+                if let Some(i) = s.selected() {
+                    if !s.marks.remove(&i) {
+                        s.marks.insert(i);
+                    }
+                    self.models_move(1);
+                }
+            }
+            KeyCode::Char('P') => self.set_open(),
             _ => {}
         }
     }
@@ -366,7 +453,11 @@ impl App {
                     .areas(area);
             (a, b)
         } else {
-            let [a, b] = Layout::vertical([Constraint::Min(6), Constraint::Length(16)]).areas(area);
+            // Room for the table first; the rest of the plan is one `e` away.
+            let rows = (self.models.visible().len() as u16 + 3).clamp(6, 16);
+            let table = rows.min((area.height / 2).max(6));
+            let [a, b] =
+                Layout::vertical([Constraint::Length(table), Constraint::Min(4)]).areas(area);
             (a, b)
         };
         self.models_draw_table(f, table_area);
@@ -376,13 +467,19 @@ impl App {
     fn models_draw_table(&mut self, f: &mut Frame, area: Rect) {
         let s = &self.models;
         let visible = s.visible();
-        let header = Row::new(
-            [
-                "FIT", "MODEL", "KIND", "QUANT", "SIZE", "CTX", "GPU GiB", "TOK/S", "",
-            ]
-            .map(|h| Cell::from(Span::styled(h, bold(pal::MUTED)))),
-        )
-        .height(1);
+        // Without room for each column, the kind of the model goes first.
+        let wide = area.width >= 100;
+        let mut head = vec!["FIT", "MODEL", "QUANT", "SIZE", "CTX", "GPU", "TOK/S", ""];
+        if wide {
+            head.insert(2, "KIND");
+        }
+        let header = Row::new(head.into_iter().map(|h| {
+            let l = Line::from(Span::styled(h, bold(pal::MUTED)));
+            Cell::from(match h {
+                "SIZE" | "CTX" | "GPU" | "TOK/S" => l.right_aligned(),
+                _ => l,
+            })
+        }));
         let rows: Vec<Row> = visible
             .iter()
             .map(|&i| {
@@ -402,10 +499,17 @@ impl App {
                 } else {
                     Span::raw("")
                 };
-                Row::new(vec![
+                let name = if s.marks.contains(&i) {
+                    vec![
+                        Span::styled("✚ ", bold(pal::ACCENT)),
+                        Span::styled(m.name.clone(), bold(pal::TEXT)),
+                    ]
+                } else {
+                    vec![Span::styled(m.name.clone(), bold(pal::TEXT))]
+                };
+                let mut cells = vec![
                     Cell::from(s.fits[i].badge()),
-                    Cell::from(Span::styled(m.name.clone(), bold(pal::TEXT))),
-                    Cell::from(Span::styled(m.info.kind_label(), fg(pal::MUTED))),
+                    Cell::from(Line::from(name)),
                     Cell::from(Span::styled(m.info.quant.to_string(), fg(pal::TEXT))),
                     Cell::from(
                         Line::from(Span::styled(g1(m.info.weight_bytes), fg(pal::TEXT)))
@@ -415,15 +519,14 @@ impl App {
                     Cell::from(Line::from(Span::styled(mem, fg(pal::TEXT))).right_aligned()),
                     Cell::from(Line::from(Span::styled(speed, fg(pal::OK))).right_aligned()),
                     Cell::from(locked),
-                ])
+                ];
+                if wide {
+                    let kind = Span::styled(m.info.kind_label(), fg(pal::MUTED));
+                    cells.insert(2, Cell::from(kind));
+                }
+                Row::new(cells)
             })
             .collect();
-        let name_w = visible
-            .iter()
-            .map(|&i| s.models[i].name.chars().count())
-            .max()
-            .unwrap_or(10)
-            .clamp(12, 44) as u16;
         let sort = match s.sort {
             Sort::Fit => "fit",
             Sort::Name => "name",
@@ -440,16 +543,52 @@ impl App {
         } else {
             format!("models · {} of {}", visible.len(), s.models.len())
         };
-        let block = widgets::panel(title).title_top(
-            Line::from(vec![
-                Span::styled(" sort ", fg(pal::MUTED)),
-                Span::styled(sort, bold(pal::TEXT)),
-                Span::styled(" · show ", fg(pal::MUTED)),
-                Span::styled(show, bold(pal::TEXT)),
-                Span::raw(" "),
-            ])
-            .right_aligned(),
-        );
+        let title = match s.marks.len() {
+            0 => title,
+            n => format!("{title} · {n} marked"),
+        };
+        let mut foot = Vec::new();
+        if let Some(t) = self.scanning {
+            foot.push(format!("{} reading the model folders", widgets::spinner(t)));
+        }
+        if s.unreadable > 0 {
+            foot.push(format!("{} not readable (m)", s.unreadable));
+        }
+        if !s.marks.is_empty() {
+            foot.push("P plans the marked models together".to_owned());
+        }
+        if s.models.iter().any(|m| self.in_lock(m)) {
+            foot.push("◆ in models.lock".to_owned());
+        }
+        let foot = match foot.is_empty() {
+            true => String::new(),
+            false => format!(" {} ", foot.join(" · ")),
+        };
+        let block = widgets::panel(title)
+            .title_bottom(Span::styled(foot, fg(pal::MUTED)))
+            .title_top(
+                Line::from(vec![
+                    Span::styled(" sort ", fg(pal::MUTED)),
+                    Span::styled(sort, bold(pal::TEXT)),
+                    Span::styled(" · show ", fg(pal::MUTED)),
+                    Span::styled(show, bold(pal::TEXT)),
+                    Span::raw(" "),
+                ])
+                .right_aligned(),
+            );
+        if let (true, Some(t)) = (s.models.is_empty(), self.scanning) {
+            let head = format!(
+                "{} reading the model folders · {:.0} s",
+                widgets::spinner(t),
+                t.elapsed().as_secs_f64()
+            );
+            let lines = widgets::hint_lines(
+                &head,
+                &["The HF cache, Ollama, LM Studio and --path directories. Only headers are read."],
+            );
+            f.render_widget(Paragraph::new(lines).block(block), area);
+            return;
+        }
         if s.models.is_empty() {
             f.render_widget(
                 Paragraph::new(vec![
@@ -473,15 +612,17 @@ impl App {
             rows,
             [
                 Constraint::Length(9),
-                Constraint::Length(name_w),
-                Constraint::Length(6),
-                Constraint::Length(9),
-                Constraint::Length(6),
+                Constraint::Min(12),
+                Constraint::Length(if wide { 6 } else { 9 }),
+                Constraint::Length(if wide { 9 } else { 5 }),
                 Constraint::Length(5),
-                Constraint::Length(7),
-                Constraint::Length(9),
-                Constraint::Length(1),
-            ],
+                Constraint::Length(5),
+                Constraint::Length(if wide { 5 } else { 9 }),
+                Constraint::Length(if wide { 9 } else { 1 }),
+                Constraint::Length(u16::from(wide)),
+            ]
+            .into_iter()
+            .take(if wide { 9 } else { 8 }),
         )
         .header(header)
         .block(block)
@@ -547,7 +688,7 @@ impl App {
                         format!(
                             "{} of {} budget",
                             explain::gib1(p.footprint.gpu_bytes),
-                            explain::gib1(p.budget)
+                            explain::gib1(widgets::gpu_budget(p))
                         ),
                         fg(pal::MUTED),
                     ),
@@ -605,6 +746,7 @@ impl App {
                         Span::styled(" estimated", fg(pal::MUTED)),
                     ]));
                 }
+                lines.extend(self.bench_lines(&m.info));
                 for wn in &p.warnings {
                     lines.push(Line::from(vec![
                         Span::styled(" ! ", bold(pal::WARN)),

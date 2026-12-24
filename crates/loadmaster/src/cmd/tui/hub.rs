@@ -18,13 +18,30 @@ pub(super) struct State {
     pub(super) editing: bool,
     /// The search running now: its id (older results are dropped) and start.
     running: Option<(u64, Instant)>,
-    next_id: u64,
     found: Option<Found>,
     error: Option<String>,
     table: TableState,
 }
 
-const SPINNER: [&str; 8] = ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"];
+impl State {
+    pub(super) fn has_results(&self) -> bool {
+        self.found.as_ref().is_some_and(|f| !f.results.is_empty())
+    }
+}
+
+/// The model that a typed name means: `hf://org/repo` (a file in it does not matter: the
+/// list shows each one) or `ollama://name`.
+pub(super) fn named(query: &str) -> Option<String> {
+    use loadmaster_store::{remote, remote_ollama};
+    let q = query.trim();
+    if remote_ollama::Spec::parse(q).is_some() {
+        return Some(q.to_owned());
+    }
+    remote::Spec::parse(q).map(|s| match s.rev.as_str() {
+        "main" => format!("hf://{}", s.repo),
+        rev => format!("hf://{}@{rev}", s.repo),
+    })
+}
 
 impl App {
     fn hub_search(&mut self) {
@@ -52,8 +69,7 @@ impl App {
             json: false,
             hw: self.hw.clone(),
         };
-        self.hub.next_id += 1;
-        let id = self.hub.next_id;
+        let id = self.id();
         self.hub.running = Some((id, Instant::now()));
         self.hub.error = None;
         let tx = self.tx.clone();
@@ -91,7 +107,10 @@ impl App {
                 KeyCode::Esc => self.hub.editing = false,
                 KeyCode::Enter => {
                     self.hub.editing = false;
-                    self.hub_search();
+                    match named(&self.hub.query) {
+                        Some(model) => self.get_open(model),
+                        None => self.hub_search(),
+                    }
                 }
                 KeyCode::Backspace => {
                     self.hub.query.pop();
@@ -114,14 +133,26 @@ impl App {
             KeyCode::Up | KeyCode::Char('k') => mv(-1),
             KeyCode::Down | KeyCode::Char('j') => mv(1),
             KeyCode::Char('/') | KeyCode::Char('i') => self.hub.editing = true,
-            KeyCode::Enter if self.hub.found.is_none() && self.hub.running.is_none() => {
-                self.hub_search();
-            }
+            KeyCode::Enter => match self.hub_selected() {
+                Some(s) if s.file.is_some() => {
+                    let model = format!("hf://{}", s.repo);
+                    self.get_open(model);
+                }
+                Some(s) => {
+                    let text = format!(
+                        "{} has no GGUF file, and loadmaster downloads those only: `hf download {}` gets it",
+                        s.repo, s.repo
+                    );
+                    self.warn(text);
+                }
+                None if self.hub.running.is_none() => self.hub_search(),
+                None => {}
+            },
             KeyCode::Char('c') => {
                 let Some(s) = self.hub_selected() else { return };
                 let cmd = match &s.file {
-                    Some(file) => format!("huggingface-cli download {} {file}", s.repo),
-                    None => format!("huggingface-cli download {}", s.repo),
+                    Some(file) => format!("loadmaster pull hf://{}/{file}", s.repo),
+                    None => format!("hf download {}", s.repo),
                 };
                 let how = widgets::copy(&cmd);
                 self.say(format!("`{cmd}` {how}"));
@@ -140,10 +171,10 @@ impl App {
         let [search, body] =
             Layout::vertical([Constraint::Length(3), Constraint::Min(5)]).areas(area);
         let h = &self.hub;
-        let mut spans = vec![Span::styled(" 🔍 ", fg(pal::ACCENT))];
+        let mut spans = vec![Span::styled(" / ", fg(pal::ACCENT))];
         if h.query.is_empty() && !h.editing {
             spans.push(Span::styled(
-                "press / to search the Hugging Face Hub (empty: trending)",
+                "press / and type a name, hf://org/repo or ollama://name",
                 fg(pal::MUTED),
             ));
         } else {
@@ -153,9 +184,12 @@ impl App {
             spans.push(Span::styled("▏", fg(pal::ACCENT)));
         }
         if let Some((_, t)) = h.running {
-            let i = (t.elapsed().as_millis() / 100) as usize % SPINNER.len();
             spans.push(Span::styled(
-                format!("   {} searching and planning headers…", SPINNER[i]),
+                format!(
+                    "   {} searching and reading headers · {:.0} s",
+                    widgets::spinner(t),
+                    t.elapsed().as_secs_f64()
+                ),
                 fg(pal::WARN),
             ));
         }
@@ -169,7 +203,13 @@ impl App {
         let Some(found) = &h.found else {
             let mut lines = vec![Line::raw("")];
             match &h.error {
-                Some(e) => lines.push(Line::from(Span::styled(format!("  {e}"), fg(pal::BAD)))),
+                Some(e) => {
+                    lines.push(Line::from(Span::styled(
+                        "  The search failed. Press Enter to try again.",
+                        bold(pal::TEXT),
+                    )));
+                    lines.push(Line::from(Span::styled(format!("  {e}"), fg(pal::BAD))));
+                }
                 None => {
                     lines.push(Line::from(Span::styled(
                         "  Find models on the Hub that run on this machine, best fit first.",
@@ -183,15 +223,29 @@ impl App {
                         "  Press Enter for trending models, or / to search by name.",
                         fg(pal::MUTED),
                     )));
+                    lines.push(Line::from(Span::styled(
+                        "  A name like ollama://llama3.2 opens the tags of an Ollama model.",
+                        fg(pal::MUTED),
+                    )));
                 }
             }
+            let w = usize::from(body.width.saturating_sub(2));
+            let lines: Vec<Line> = lines.iter().flat_map(|l| widgets::wrap(l, w, 2)).collect();
             f.render_widget(Paragraph::new(lines).block(widgets::panel("results")), body);
             return;
         };
+        if found.results.is_empty() {
+            let lines = widgets::hint_lines(
+                "No model for this name runs on this machine.",
+                &["Press / to change the search, or ← for a shorter context."],
+            );
+            f.render_widget(Paragraph::new(lines).block(widgets::panel("results")), body);
+            return;
+        }
 
         let header = Row::new(
             [
-                "FIT", "REPO", "QUANT", "PARAMS", "SIZE", "CTX", "GPU GiB", "TOK/S",
+                "FIT", "REPO", "QUANT", "PARAMS", "SIZE", "CTX", "GPU", "TOK/S",
             ]
             .map(|h| Cell::from(Span::styled(h, bold(pal::MUTED)))),
         );
@@ -250,12 +304,12 @@ impl App {
             rows,
             [
                 Constraint::Length(9),
-                Constraint::Min(30),
-                Constraint::Length(12),
-                Constraint::Length(7),
+                Constraint::Min(16),
+                Constraint::Length(if body.width < 100 { 9 } else { 12 }),
                 Constraint::Length(6),
                 Constraint::Length(5),
-                Constraint::Length(7),
+                Constraint::Length(5),
+                Constraint::Length(5),
                 Constraint::Length(9),
             ],
         )

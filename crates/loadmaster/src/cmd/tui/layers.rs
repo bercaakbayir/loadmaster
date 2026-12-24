@@ -313,6 +313,9 @@ impl App {
                 if experts_cpu[il] && devs[il] != Dev::Cpu {
                     // Attention on the GPU (top), routed experts on the CPU (bottom).
                     spans.push(Span::styled("▀▀", Style::default().fg(c).bg(CPU)));
+                } else if devs[il] == Dev::Cpu {
+                    // Another character, so the map reads without colour.
+                    spans.push(Span::styled("░░", fg(c)));
                 } else {
                     spans.push(Span::styled("██", fg(c)));
                 }
@@ -323,7 +326,10 @@ impl App {
         let head = devs[m.n_layer as usize];
         lines.push(Line::from(vec![
             Span::styled("  out ", fg(pal::MUTED)),
-            Span::styled("██", fg(dev_color(head))),
+            Span::styled(
+                if head == Dev::Cpu { "░░" } else { "██" },
+                fg(dev_color(head)),
+            ),
             Span::styled(" output head", fg(pal::MUTED)),
         ]));
         let mut legend = vec![Span::raw("      ")];
@@ -331,7 +337,7 @@ impl App {
             legend.push(Span::styled("■ ", fg(dev_color(Dev::Gpu(gi)))));
             legend.push(Span::styled(format!("GPU{gi}  "), fg(pal::TEXT)));
         }
-        legend.push(Span::styled("■ ", fg(CPU)));
+        legend.push(Span::styled("░ ", fg(CPU)));
         legend.push(Span::styled("CPU  ", fg(pal::TEXT)));
         if m.is_moe() {
             legend.push(Span::styled("▀▀", Style::default().fg(GPUS[0]).bg(CPU)));

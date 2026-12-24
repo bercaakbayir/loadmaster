@@ -39,8 +39,9 @@ enum Command {
         #[command(flatten)]
         hw: HwArgs,
     },
-    /// Manage your local models in one screen: what fits and how fast, models.lock and the
-    /// running server, and Hub search. Enter on a model prints its launch command and quits.
+    /// Manage your local models in one screen: what fits and how fast, the running server
+    /// live, downloads, bench, history and clean-up. `?` lists the keys. Enter on a model
+    /// prints its launch command and quits.
     Tui {
         /// Extra directories to scan for GGUF files and HF model directories.
         #[arg(long)]

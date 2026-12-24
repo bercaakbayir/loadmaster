@@ -416,7 +416,7 @@ fn measured_peak(s: &Summary) -> Option<(f64, &'static str)> {
 /// The measured peak in percent of the planned footprint.
 pub(crate) fn of_plan(s: &Summary) -> Option<f64> {
     let (peak, _) = measured_peak(s)?;
-    (s.planned_bytes > 0).then(|| peak / s.planned_bytes as f64 * 100.0)
+    (s.planned_bytes > 0).then_some(peak / s.planned_bytes as f64 * 100.0)
 }
 
 fn usage_json(s: &Summary) -> Value {

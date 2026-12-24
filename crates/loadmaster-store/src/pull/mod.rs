@@ -90,6 +90,15 @@ pub fn incomplete(dest: &Path) -> PathBuf {
     dest.with_file_name(name)
 }
 
+/// The bytes of the blob at `dest` that a download still has to write.
+pub fn missing(dest: &Path, size: u64) -> u64 {
+    let len = |p: &Path| p.metadata().map_or(0, |m| m.len());
+    if len(dest) == size {
+        return 0;
+    }
+    size.saturating_sub(len(&incomplete(dest)))
+}
+
 /// Download `blob`, calling `open(offset)` for its bytes from `offset` on and
 /// `progress(bytes_on_disk)` as they arrive, and while the bytes of an earlier run are read
 /// back; it can stop the download. A blob already at `dest` with the right size

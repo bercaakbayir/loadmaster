@@ -108,6 +108,9 @@ pub(crate) struct RepoRow {
     /// (llama.cpp `--n-cpu-moe`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) n_cpu_moe: Option<u32>,
+    /// What a download brings: every part, and the projector.
+    #[serde(skip)]
+    pub(crate) files: Vec<loadmaster_store::remote::RemoteFile>,
     /// What its score is made from (ADR 0035), when it fits.
     #[serde(skip)]
     pub(crate) rated: Option<Inputs>,
@@ -183,6 +186,7 @@ pub(crate) fn plan_row(
     let row = |fit, ctx, kv, gpu_bytes, short_by, speed: Option<&Speed>, limit, rated| RepoRow {
         params_active: m.params_active(),
         n_cpu_moe: None,
+        files: Vec::new(),
         quant: quant.to_owned(),
         file: file.to_owned(),
         size_bytes,
@@ -262,6 +266,10 @@ pub(crate) fn plan_repo_quants(
         .unwrap_or(&quants[quants.len() / 2])
         .clone();
     let model = hub.open_gguf(&spec.repo, &spec.rev, &base.file, files)?;
+    // The projector's path is the URL that `open_gguf` read its header from.
+    let prefix = hub.file_url(&spec.repo, &spec.rev, "");
+    let projector = model.mmproj.as_ref().and_then(|m| m.path.to_str());
+    let projector = projector.and_then(|p| p.strip_prefix(prefix.as_str()));
     // Header bytes are in the file size but not in the weights.
     let header = files
         .iter()
@@ -282,11 +290,15 @@ pub(crate) fn plan_repo_quants(
             let sha = files.iter().find(|f| f.path == q.file);
             let sha = sha.and_then(|f| f.sha256.as_deref());
             let req = known.request(req, known.of_sha(sha));
-            let (row, plan_warnings) =
+            let (mut row, plan_warnings) =
                 plan_row(&m, &q.label, &q.file, q.size, exact, snap, gpu, &req)?;
             if exact && let Some(w) = plan_warnings {
                 warnings = w;
             }
+            let names = q.parts.iter().map(String::as_str).chain(projector);
+            row.files = names
+                .filter_map(|n| files.iter().find(|f| f.path == n).cloned())
+                .collect();
             Ok(row)
         })
         .collect::<anyhow::Result<_>>()?;
@@ -401,7 +413,7 @@ fn repo_table(
         out.push_str(&format!(
             "{}  ·  {} quants  ·  {hw}, {} usable\n\n",
             style.bold(&match explain::params(
-                model.params_active().map(|_| model.n_params),
+                model.params_active().map(|_| model.params_total()),
                 model.params_active()
             ) {
                 Some(p) => format!("{}  ·  {p}", model.name.as_deref().unwrap_or(&spec.repo)),
@@ -499,6 +511,7 @@ mod tests {
             limit: None,
             params_active: None,
             n_cpu_moe: None,
+            files: Vec::new(),
             rated: (fit != "no").then(|| Inputs {
                 full_gpu: fit == "gpu",
                 gpu_share_pct: if fit == "gpu" { 100 } else { 60 },

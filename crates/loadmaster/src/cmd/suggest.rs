@@ -13,6 +13,7 @@ use loadmaster_plan::{Error as PlanError, PlanRequest, explain};
 use loadmaster_store::remote::{Error as HubError, Hub, HubModel, Search, Spec};
 use serde::Serialize;
 
+use super::disk_fit::{Disk, DiskFit, missing_hf};
 use super::measured::{Known, speed_cell};
 use super::plan::{
     EXPERTS_NOTE, RepoRow, SAME_SCORE, best_fit, fit_label, plan_repo_quants, repo_quants,
@@ -103,6 +104,9 @@ pub(crate) struct Suggestion {
     /// Layers whose expert weights stay in RAM while every layer runs on the GPU.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) n_cpu_moe: Option<u32>,
+    /// Whether the download fits on the disk.
+    #[serde(flatten)]
+    pub(crate) disk: DiskFit,
     /// The command that plans it exactly.
     pub(crate) plan: String,
     /// Position in the Hub's order (0 = most trending or downloaded).
@@ -117,6 +121,8 @@ pub(crate) struct Suggestion {
 #[derive(Debug, Default, Serialize)]
 struct Skipped {
     too_large: usize,
+    /// Larger than the free disk space (`--fits-disk`).
+    disk: usize,
     duplicates: usize,
     /// Not by a known quantizer or the model's maker (shown with `--any-publisher`).
     other_publishers: usize,
@@ -149,6 +155,8 @@ pub(crate) struct Found {
     pub(crate) rate_limited: bool,
     /// What the marks of the TOK/S column mean.
     speed_notes: String,
+    /// The free space where downloads go.
+    disk: Option<String>,
 }
 
 pub fn run(a: SuggestArgs) -> anyhow::Result<ExitCode> {
@@ -180,6 +188,7 @@ pub fn run(a: SuggestArgs) -> anyhow::Result<ExitCode> {
             &f.skipped,
             f.rate_limited,
             &f.speed_notes,
+            f.disk.as_deref(),
             crate::ui::columns(std::io::stdout()),
         ));
     }
@@ -220,6 +229,11 @@ pub(crate) fn find(a: &SuggestArgs) -> anyhow::Result<Found> {
 
     let known = Known::load(&a.speed, &gpus);
     let hub = super::hub(a.offline);
+    let disk = Disk::at(
+        super::roots(Vec::new())
+            .hf_hub
+            .expect("the default roots name a hub cache"),
+    );
     let found = search(&hub, a, gguf)?;
     let mut skipped = Skipped::default();
     let (candidates, searched) = select(
@@ -248,6 +262,7 @@ pub(crate) fn find(a: &SuggestArgs) -> anyhow::Result<Found> {
         kind: a.kind,
         goal,
         known: &known,
+        disk: &disk,
     };
     let mut results = Vec::new();
     let mut rate_limited = false;
@@ -255,7 +270,8 @@ pub(crate) fn find(a: &SuggestArgs) -> anyhow::Result<Found> {
     for batch in order.chunks(WORKERS) {
         let mut totals: Vec<u32> = results
             .iter()
-            .filter_map(|r: &Suggestion| Some(r.score.as_ref()?.total))
+            .filter(|r: &&Suggestion| !r.disk.too_large())
+            .filter_map(|r| Some(r.score.as_ref()?.total))
             .collect();
         totals.sort_unstable_by_key(|&t| Reverse(t));
         let last = a.limit.checked_sub(1).and_then(|i| totals.get(i));
@@ -281,7 +297,17 @@ pub(crate) fn find(a: &SuggestArgs) -> anyhow::Result<Found> {
         for o in outcomes {
             match o {
                 Outcome::Planned(s) if s[0].fit == "no" && !a.all => skipped.too_large += 1,
-                Outcome::Planned(s) => results.extend(s),
+                Outcome::Planned(s) => {
+                    let (small, large): (Vec<_>, Vec<_>) =
+                        s.into_iter().partition(|r| !r.disk.too_large());
+                    // One count per repo, and only when nothing of it is shown.
+                    if a.fits_disk {
+                        skipped.disk += usize::from(small.is_empty());
+                    } else {
+                        results.extend(large);
+                    }
+                    results.extend(small);
+                }
                 Outcome::TooLarge => skipped.too_large += 1,
                 Outcome::Gated => skipped.gated += 1,
                 Outcome::WrongKind => skipped.wrong_kind += 1,
@@ -294,6 +320,7 @@ pub(crate) fn find(a: &SuggestArgs) -> anyhow::Result<Found> {
     rank(&mut results);
     results.truncate(a.limit);
     Ok(Found {
+        disk: disk.line(),
         speed_notes: known.notes(results.iter().map(|r| r.speed_source)),
         runtime,
         hw,
@@ -418,12 +445,13 @@ fn safetensors_bytes(m: &HubModel) -> Option<u64> {
     )
 }
 
-/// The best score first; then the higher capability part, then the Hub's order. Models that
+/// What fits on the disk first; then the best score; then the higher capability part, then the Hub's order. Models that
 /// do not fit have no score and come last, the largest first.
 fn rank(results: &mut [Suggestion]) {
     results.sort_by_key(|r| {
         let score = r.score.as_ref();
         (
+            r.disk.too_large(),
             Reverse(score.map(|s| (s.total, s.parts.capability))),
             Reverse(if score.is_none() { r.params } else { None }),
             r.rank,
@@ -450,6 +478,7 @@ struct Job<'a> {
     kind: SuggestKind,
     goal: Goal,
     known: &'a Known,
+    disk: &'a Disk,
 }
 
 impl Job<'_> {
@@ -499,12 +528,24 @@ impl Job<'_> {
         if !kind_matches(self.kind, kind) {
             return Ok(Outcome::WrongKind);
         }
+        let disk = |row: &RepoRow| {
+            self.disk
+                .check(missing_hf(&self.disk.root, &m.id, &row.files))
+        };
+        // Choose among the quants that fit on the disk, when there is one.
+        if rp
+            .rows
+            .iter()
+            .any(|r| r.fit != "no" && !disk(r).too_large())
+        {
+            rp.rows.retain(|r| !disk(r).too_large());
+        }
         let i = best_fit(&rp.rows, self.goal).unwrap_or(0);
         let suggestion = |row: &RepoRow| {
             let score = row.score(self.goal);
             Suggestion {
                 repo: m.id.clone(),
-                params: Some(rp.model.n_params),
+                params: Some(rp.model.params_total()),
                 kind,
                 quant: row.quant.clone(),
                 file: Some(row.file.clone()),
@@ -518,6 +559,7 @@ impl Job<'_> {
                 speed_source: row.speed_source,
                 params_active: row.params_active,
                 n_cpu_moe: row.n_cpu_moe,
+                disk: disk(row),
                 plan: format!("loadmaster plan hf://{}/{}", m.id, row.file),
                 rank,
                 fields: score.as_ref().into(),
@@ -543,6 +585,17 @@ impl Job<'_> {
         if !kind_matches(self.kind, kind) {
             return Ok(Outcome::WrongKind);
         }
+        // What vLLM loads: the weights, the configuration and the tokenizer.
+        let needed: Vec<_> = files
+            .iter()
+            .filter(|f| {
+                [".safetensors", ".json", ".txt", ".model", ".jinja"]
+                    .iter()
+                    .any(|e| f.path.ends_with(e))
+            })
+            .cloned()
+            .collect();
+        let disk = self.disk.check(missing_hf(&self.disk.root, &m.id, &needed));
         let s = |fit, ctx, gpu_bytes, short_by, score: Option<Score>| Suggestion {
             repo: m.id.clone(),
             params: m.params,
@@ -553,6 +606,7 @@ impl Job<'_> {
             fit,
             params_active: model.params_active(),
             n_cpu_moe: None,
+            disk,
             ctx,
             gpu_bytes,
             short_by,
@@ -611,6 +665,7 @@ fn render(
     skipped: &Skipped,
     rate_limited: bool,
     speed_notes: &str,
+    disk: Option<&str>,
     width: Option<usize>,
 ) -> String {
     let style = crate::ui::style();
@@ -626,7 +681,7 @@ fn render(
         "safetensors"
     };
     out.push_str(&format!(
-        "{}  ·  {}  ·  {}  ·  {source} {format} on Hugging Face{}\n\n",
+        "{}  ·  {}  ·  {}  ·  {source} {format} on Hugging Face{}\n{}\n",
         style.bold(&format!(
             "Models for {hw}, {} usable",
             explain::gib1(usable)
@@ -638,7 +693,8 @@ fn render(
             )),
         a.query
             .as_deref()
-            .map_or(String::new(), |q| format!(" matching \"{q}\""))
+            .map_or(String::new(), |q| format!(" matching \"{q}\"")),
+        disk.map_or(String::new(), |d| format!("{d}\n"))
     ));
     if results.is_empty() {
         out.push_str(&format!(
@@ -647,10 +703,10 @@ fn render(
     } else {
         let fit_cell = |r: &Suggestion| {
             let est = if r.exact { "" } else { "~" };
-            match r.short_by {
-                Some(s) => format!("✗ {} short", explain::gib1(s)),
-                None => format!("{est}{}", fit_label(r.fit, r.n_cpu_moe)),
-            }
+            r.disk.cell(
+                format!("{est}{}", fit_label(r.fit, r.n_cpu_moe)),
+                r.short_by.map(|s| format!("{} short", explain::gib1(s))),
+            )
         };
         let tok_s = |r: &Suggestion| speed_cell(r.tok_s_x10, r.speed_source);
         let name = |r: &Suggestion| {
@@ -698,9 +754,10 @@ fn render(
         out.push('\n');
         for (i, r) in results.iter().enumerate() {
             let row = Column::line(&cols, Some(i));
-            out.push_str(&match r.fit {
-                "no" => style.dim(&row),
-                _ => row,
+            out.push_str(&if r.fit == "no" || r.disk.too_large() {
+                style.dim(&row)
+            } else {
+                row
             });
             out.push('\n');
         }
@@ -731,6 +788,7 @@ fn render(
     let mut counts = vec![format!("searched {searched} repos")];
     for (n, what) in [
         (skipped.too_large, "too large"),
+        (skipped.disk, "larger than the free disk space"),
         (skipped.duplicates, "duplicates"),
         (
             skipped.other_publishers,
@@ -879,6 +937,7 @@ mod tests {
             exact: true,
             params_active: None,
             n_cpu_moe: None,
+            disk: DiskFit::default(),
             tok_s_x10: (tok_s > 0).then_some((tok_s * 10, tok_s * 10)),
             speed_source: Source::Estimated,
             plan: format!("loadmaster plan hf://{repo}"),
@@ -940,6 +999,7 @@ mod tests {
                 &skipped,
                 false,
                 "",
+                None,
                 width,
             )
         };

@@ -354,7 +354,7 @@ impl Hub {
         Ok(out)
     }
 
-    pub(crate) fn file_url(&self, repo: &str, rev: &str, path: &str) -> String {
+    pub fn file_url(&self, repo: &str, rev: &str, path: &str) -> String {
         format!("{}/{repo}/resolve/{rev}/{path}", self.endpoint)
     }
 

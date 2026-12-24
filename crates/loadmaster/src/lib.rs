@@ -416,6 +416,9 @@ struct SuggestArgs {
     /// Also list models that do not fit.
     #[arg(long)]
     all: bool,
+    /// Hide models that are larger than the free disk space.
+    #[arg(long)]
+    fits_disk: bool,
     /// Include repos by anyone, not just known quantizers (ggml-org, unsloth, bartowski,
     /// lmstudio-community) and the model's own maker.
     #[arg(long)]

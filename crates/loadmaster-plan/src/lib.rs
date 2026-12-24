@@ -524,7 +524,7 @@ fn summary(model: &ModelInfo) -> ModelSummary {
         weight_bytes: model.weight_bytes,
         mmproj: model.mmproj.as_ref().map(|m| m.path.display().to_string()),
         moe: model.is_moe(),
-        params: model.params_active().map(|_| model.n_params),
+        params: model.params_active().map(|_| model.params_total()),
         params_active: model.params_active(),
         chat_template_blake3: model.chat_template.as_ref().map(|t| t.blake3.clone()),
         hf_repo: match &model.source {

@@ -3,6 +3,7 @@ pub mod compare;
 pub mod connect;
 pub mod console;
 pub mod disk;
+pub(crate) mod disk_fit;
 pub mod fake;
 pub mod gc;
 pub mod gpu;

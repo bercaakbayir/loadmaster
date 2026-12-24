@@ -423,11 +423,18 @@ fn serve() -> String {
     url
 }
 
+/// The free disk space that the command sees: what the test wrote in `<home>/disk-free`, else
+/// 1 TiB.
+fn free(home: &Path) -> String {
+    std::fs::read_to_string(home.join("disk-free")).unwrap_or_else(|_| (1u64 << 40).to_string())
+}
+
 fn run(endpoint: &str, home: &Path, token: Option<&str>, args: &[&str]) -> Output {
     let mut c = Command::new(env!("CARGO_BIN_EXE_loadmaster"));
     c.args(args)
         .env("HF_ENDPOINT", endpoint)
         .env("LOADMASTER_HOME", home.join("state"))
+        .env("LOADMASTER_TEST_DISK_FREE", free(home))
         .env("HOME", home)
         .env_remove("HF_HOME")
         .env_remove("HF_HUB_CACHE")
@@ -1037,4 +1044,39 @@ fn a_mixture_of_experts_model_shows_what_it_uses() {
         out.contains("20.9B parameters, 4.2B active") && out.contains("experts on CPU"),
         "{out}"
     );
+}
+
+/// Suggest marks what is larger than the free disk space, and `--fits-disk` hides it.
+#[test]
+fn suggest_respects_the_free_disk_space() {
+    let url = serve();
+    let home = tempfile::tempdir().unwrap();
+    // Gemma 12B needs 6.9 GiB. Qwen3 8B needs 4.7 GiB as Q4_K_M and more as Q8_0.
+    std::fs::write(home.path().join("disk-free"), (5u64 << 30).to_string()).unwrap();
+    let (code, out, err) = suggest(&url, home.path(), &[]);
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert!(out.contains("disk: 5.0 GiB free in "), "{out}");
+    let rows = table_rows(&out);
+    assert_eq!(rows.len(), 3, "{out}");
+    assert!(
+        rows.iter()
+            .any(|r| r.starts_with("ggml-org/qwen3-8b") && r.contains("Q4_K_M")),
+        "{out}"
+    );
+    // Its score is the best, but it cannot be downloaded. Its projector counts too: 6.9 GiB
+    // is the model alone.
+    assert!(
+        rows[1].starts_with("google/gemma-3-12b") && rows[1].contains("✗ disk: needs 7.7 GiB"),
+        "{out}"
+    );
+
+    let (_, out, _) = suggest(&url, home.path(), &["--fits-disk"]);
+    assert_eq!(table_rows(&out).len(), 1, "{out}");
+    assert!(out.contains("2 larger than the free disk space"), "{out}");
+    let (_, out, _) = suggest(&url, home.path(), &["--json"]);
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    for r in v["results"].as_array().unwrap() {
+        assert_eq!(r["disk_free_bytes"], 5u64 << 30);
+        assert_eq!(r["fits_disk"], r["repo"] == "ggml-org/qwen3-8b-GGUF");
+    }
 }

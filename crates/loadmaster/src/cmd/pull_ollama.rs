@@ -15,6 +15,7 @@ use super::{
     Args, Hardware, Listing, Meter, QuantRow, check_fit, hardware, how, pick, reason, show, size,
     warn_fit,
 };
+use crate::cmd::disk_fit::Disk;
 use crate::cmd::plan::{RepoRow, best_fit, plan_row};
 
 /// Manifests asked for at the same time; a model can have a hundred tags.
@@ -166,6 +167,8 @@ pub(super) fn list(registry: &Registry, spec: &Spec, hw: &Hardware) -> anyhow::R
         families.entry(m.family.clone()).or_default().push(m);
     }
 
+    let store_root = store_root();
+    let disk = Disk::at(store_root.clone());
     let mut rows: Vec<(RepoRow, QuantRow, bool)> = Vec::new();
     let mut warnings = Vec::new();
     let mut scaled = false;
@@ -247,11 +250,17 @@ pub(super) fn list(registry: &Registry, spec: &Spec, hw: &Hardware) -> anyhow::R
                 n_cpu_moe: row.n_cpu_moe,
                 recommended: false,
                 on_disk,
+                disk: disk.check(missing(&store_root, &m.manifest)),
                 tags: m.tags.clone(),
                 fields: score.as_ref().into(),
                 score,
             };
-            rows.push((row, shown, !completes && remote.unloadable.is_none()));
+            let fits = !shown.disk.too_large();
+            rows.push((
+                row,
+                shown,
+                fits && !completes && remote.unloadable.is_none(),
+            ));
         }
     }
     rows.sort_by(|(_, a, _), (_, b, _)| (a.size_bytes, &a.file).cmp(&(b.size_bytes, &b.file)));
@@ -278,12 +287,29 @@ pub(super) fn list(registry: &Registry, spec: &Spec, hw: &Hardware) -> anyhow::R
         column: "TAG",
         names: rows.iter().map(|r| r.tags.join(", ")).collect(),
         hw: hw.label.clone(),
+        disk: disk.line(),
         warnings,
         speed_notes: hw.known.notes(rows.iter().map(|r| r.speed_source)),
         rows,
         estimated_from: scaled.then(|| "Q4_K_M (or middle) quant's".to_owned()),
         skipped,
     })
+}
+
+/// Ollama's store, where the downloads go.
+fn store_root() -> PathBuf {
+    crate::cmd::roots(Vec::new())
+        .ollama
+        .expect("the default roots name an Ollama store")
+}
+
+/// The bytes of a model's layers that are not in the store at `root` yet.
+fn missing(root: &std::path::Path, manifest: &Manifest) -> u64 {
+    let blobs = manifest.blobs();
+    let need = |l: &loadmaster_store::remote_ollama::Layer| {
+        pull::missing(&store::blob_path(root, l.hex()), l.size)
+    };
+    blobs.into_iter().map(need).sum()
 }
 
 /// One tag, ready to download: only headers were read.
@@ -296,9 +322,7 @@ pub(super) struct OllamaPull {
 
 impl OllamaPull {
     pub(super) fn open(registry: Registry, spec: Spec) -> anyhow::Result<Self> {
-        let root = crate::cmd::roots(Vec::new())
-            .ollama
-            .expect("the default roots name an Ollama store");
+        let root = store_root();
         // Asked fresh: a tag can point at another model than it did yesterday.
         let remote = registry.open(&spec, true)?;
         Ok(OllamaPull {
@@ -343,6 +367,9 @@ fn download(args: &Args, registry: Registry, spec: &Spec) -> anyhow::Result<Exit
     let style = crate::ui::style();
     let (fit, warning) = check_fit(args, &remote.info)?;
     warn_fit(fit, warning.as_ref());
+    if !args.force {
+        Disk::at(root.clone()).refuse(missing(root, &remote.manifest))?;
+    }
     let total = remote.manifest.total_bytes();
     if let Some(why) = &remote.unloadable {
         anstream::eprintln!(

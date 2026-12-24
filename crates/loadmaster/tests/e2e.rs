@@ -117,6 +117,7 @@ impl World {
             .env("PATH", &self.path_env)
             .env("HOME", self.home())
             .env("LOADMASTER_HOME", self.home().join("state"))
+            .env("LOADMASTER_TEST_DISK_FREE", "1099511627776")
             .env("HF_ENDPOINT", &self.hub_url)
             .env("NO_COLOR", "1")
             .env_remove("LOADMASTER_STATE_DB")

@@ -6,6 +6,7 @@ downloads the one you pick.
 ```console
 $ lm pull hf://unsloth/Qwen3-8B-GGUF --pretend "rtx 4090"
 Qwen3 8B  ·  3 quants  ·  RTX 4090 (pretend), 23.5 GiB usable
+disk: 120.0 GiB free in ~/.cache/huggingface/hub
 
 #  SCORE  FILE                       SIZE  FIT                                 TOK/S  FIT/SPEED/CTX/CAP
 1     66  Qwen3-8B-Q4_K_M.gguf    4.7 GiB  ✓ gpu                              ~66-83      100/100/86/41
@@ -42,6 +43,9 @@ Download which quant? [1-3, Enter = 2 (recommended), q = quit]:
   `lm plan hf://org/repo` prints.
 - **FIT** says `experts on CPU` for a mixture-of-experts model that keeps expert weights in RAM.
   The title shows its total and active parameters ([suggest.md](suggest.md)).
+- **`✗ disk: needs 8.1 GiB, 3.0 GiB free`** marks a quant that is larger than the free space of
+  the disk it goes to. The line under the title shows that space. The projector counts, and the
+  bytes that are on the disk already do not. Such a quant is never the recommended one.
 - **TOK/S** is the speed estimate of `plan` at the planned context. A star marks a speed that
   `lm bench` measured on this machine ([speed.md](speed.md)).
 - **SCORE** is from 0 to 100, and the last column shows its parts: fit, speed, context and
@@ -66,9 +70,11 @@ cache.
 1. `pull` resolves the branch to a commit, so every file comes from the same revision.
 2. `pull` reads the header of the chosen quant and checks the fit. A model that does not
    fit gives a warning first, then the download starts. Stop it with Ctrl-C.
-3. `pull` downloads every part of a split model (`-00001-of-00003.gguf`), and the vision or
+3. `pull` checks the free disk space. When the missing bytes do not fit, it stops before the
+   download and says how much to free. `--force` starts the download anyway.
+4. `pull` downloads every part of a split model (`-00001-of-00003.gguf`), and the vision or
    audio projector (`mmproj-*.gguf`) that `plan` pairs with the model.
-4. `pull` checks the size and the sha256 of each file against the Hub's listing. A file
+5. `pull` checks the size and the sha256 of each file against the Hub's listing. A file
    with a wrong hash is deleted and the command fails.
 
 **Where the files go.** Into the Hugging Face hub cache (`$HF_HUB_CACHE`, else
@@ -99,6 +105,7 @@ run `hf auth login`). Without a token, `pull` says that `HF_TOKEN` is not set.
       "file": "Qwen3-8B-Q4_K_M.gguf", "quant": "Q4_K_M", "size_bytes": 5027783488,
       "fit": "gpu", "exact": true, "tok_s_x10": [650, 810],
       "recommended": false, "on_disk": true,
+      "disk_need_bytes": 0, "disk_free_bytes": 128849018880, "fits_disk": true,
       "score": 66,
       "score_parts": {"fit": 100, "speed": 100, "context": 86, "capability": 41},
       "score_inputs": {"params": 8190735360, "bits_x100": 489, "...": "..."}
@@ -203,8 +210,6 @@ question, or a "no").
 
 - `pull` downloads GGUF quants. For vLLM and exl3 the quant is a whole repo or branch: use
   `hf download org/repo`, then `lm plan org/repo --runtime vllm`.
-- `pull` does not check free disk space before it starts. A full disk stops the download
-  with the system's error, and the partial file stays for a resume.
 - Two `pull` commands for the same file at the same time are not guarded against each
   other.
 

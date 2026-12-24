@@ -111,7 +111,8 @@ pub struct Inputs {
     pub speed_source: Source,
     pub ctx: u32,
     pub embedding: bool,
-    /// Total parameters, counted from the tensors in the header.
+    /// Total parameters, counted from the tensors in the header, without per-layer embedding
+    /// tables.
     pub params: u64,
     /// Those that one token uses, for a mixture-of-experts model. The speed comes from these.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -284,7 +285,7 @@ impl Inputs {
             speed_source: plan.speed_source,
             ctx: plan.ctx,
             embedding: model.is_embedding(),
-            params: model.n_params,
+            params: model.params_total(),
             params_active: model.params_active(),
             bits_x100: (u128::from(model.weight_bytes) * 800 / u128::from(model.n_params).max(1))
                 .min(u128::from(u32::MAX)) as u32,

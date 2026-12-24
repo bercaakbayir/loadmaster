@@ -5,19 +5,23 @@
 ```console
 $ lm suggest --pretend "rtx 4090" --ctx 32768
 Models for RTX 4090 (pretend), 23.5 GiB usable  ·  llama.cpp  ·  ctx 32768  ·  trending GGUF on Hugging Face
+disk: 236.2 GiB free in ~/.cache/huggingface/hub
 
-MODEL                                           SCORE  PARAMS  QUANT           SIZE  FIT         CTX     TOK/S  FIT/SPEED/CTX/CAP
-unsloth/gemma-4-26B-A4B-it-GGUF                    72   25.2B  UD-Q5_K_S   17.6 GiB  ~gpu      32768  ~117-162       89/100/80/55
-openbmb/MiniCPM5-15B-A2.5B-GGUF                    70   15.0B  Q8_0        14.9 GiB  ~gpu      32768  ~144-209      100/100/80/49
-unsloth/Qwen3.8-27B-GGUF                           68   27.3B  UD-Q5_K_S   17.5 GiB  ~gpu      32768    ~35-44        90/78/80/56
-unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF        67   95.2B  UD-IQ3_XXS  38.6 GiB  ~offload  32768   ~55-104       20/100/80/66
-unsloth/Qwen3.5-9B-GGUF                            66    9.0B  UD-Q8_K_XL  12.1 GiB  ~gpu      32768    ~59-72       100/95/80/43
+MODEL                                           SCORE              PARAMS  QUANT           SIZE  FIT                CTX     TOK/S  FIT/SPEED/CTX/CAP
+unsloth/gemma-4-26B-A4B-it-GGUF                    72  25.2B, 3.8B active  UD-Q5_K_S   17.6 GiB  ~gpu             32768   ~98-156       89/100/80/55
+openbmb/MiniCPM5-15B-A2.5B-GGUF                    70  15.0B, 2.8B active  Q8_0        14.9 GiB  ~gpu             32768  ~118-200      100/100/80/49
+bartowski/TheDrummer_Amuse-Glummer-30B-v1-GGUF     69               27.9B  Q4_K_M      16.1 GiB  gpu              32768    ~43-53        92/82/80/56
+unsloth/Qwen3.8-27B-GGUF                           68               27.3B  UD-Q5_K_S   17.5 GiB  ~gpu             32768    ~35-44        90/78/80/56
+google/gemma-4-12B-it-qat-q4_0-gguf                68               11.9B  q4_0         6.5 GiB  gpu              32768   ~72-100      100/100/80/46
+unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF        67  95.2B, 6.8B active  UD-IQ3_XXS  38.6 GiB  ~experts on CPU  32768   ~49-101        20/98/80/66
 
-searched 120 repos · 1 too large · 2 duplicates · 94 by other publishers (--any-publisher) · 2 unreadable · 7 gated (set HF_TOKEN)
+experts on CPU = every layer runs on the GPU, and expert weights stay in RAM (--n-cpu-moe); each token reads only a few of them
+
+searched 120 repos · 1 too large · 2 duplicates · 94 by other publishers (--any-publisher) · 1 unreadable · 5 too small to score higher · 7 gated (set HF_TOKEN)
 exact plan: loadmaster plan hf://unsloth/gemma-4-26B-A4B-it-GGUF/gemma-4-26B-A4B-it-UD-Q5_K_S.gguf
 ```
 
-(Captured 2026-12-24, cut to five rows; the Hub's list changes daily.)
+(Captured 2026-12-24, with `--limit 6`; the Hub's list changes daily.)
 
 ## Common uses
 
@@ -29,6 +33,7 @@ exact plan: loadmaster plan hf://unsloth/gemma-4-26B-A4B-it-GGUF/gemma-4-26B-A4B
 | Why a model has its score | `lm suggest --explain` |
 | Vision, speech-input or embedding models | `lm suggest --kind vision`, `--kind audio`, `--kind embed` |
 | vLLM instead of llama.cpp | `lm suggest --runtime vllm` |
+| Only what fits on the disk | `lm suggest --fits-disk` |
 | A GPU you don't have | `lm suggest --pretend "2x rtx 3090"` |
 | The classics rather than this week's | `lm suggest --sort downloads` |
 | More rows, or what doesn't fit | `--limit 20`, `--all` |
@@ -113,6 +118,13 @@ The formula and the source of each constant are in [ADR 0035](decisions/0035-sco
   (`~/.loadmaster/hf`; delete it to reclaim the space), so repeat runs take seconds.
 - **Rate limits:** anonymous users get 500 Hub API requests per 5 minutes; a run uses about
   40-50. On HTTP 429 `suggest` stops and says so; `HF_TOKEN` raises the limit.
+
+## Free disk space
+
+A line under the title shows the free space of the disk that holds the Hugging Face cache. For
+each repo, `suggest` picks the best quant that fits on that disk. A model with no such quant is
+marked `✗ disk: needs 8.4 GiB, 3.0 GiB free` and comes after the others. `--fits-disk` hides
+these models. `--json` has `disk_need_bytes`, `disk_free_bytes` and `fits_disk` for each row.
 
 ## Mixture-of-experts models
 

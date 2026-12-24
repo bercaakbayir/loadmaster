@@ -139,6 +139,12 @@ fn hub() -> Hub {
     }
 }
 
+/// The free disk space that the command sees: what the test wrote in `<home>/disk-free`, else
+/// 1 TiB.
+fn free(home: &Path) -> String {
+    std::fs::read_to_string(home.join("disk-free")).unwrap_or_else(|_| (1u64 << 40).to_string())
+}
+
 struct Run<'a> {
     url: &'a str,
     home: &'a Path,
@@ -153,6 +159,7 @@ impl Run<'_> {
         c.args(args)
             .env("HF_ENDPOINT", self.url)
             .env("LOADMASTER_HOME", self.home.join("state"))
+            .env("LOADMASTER_TEST_DISK_FREE", free(self.home))
             .env("HOME", self.home)
             .env_remove("HF_HOME")
             .env_remove("HF_HUB_CACHE")
@@ -601,4 +608,68 @@ fn what_cannot_be_pulled_says_why() {
         assert_eq!(code, Some(3), "{args:?}: {out}{err}");
         assert!(err.contains(says), "{args:?}: {err}");
     }
+}
+
+/// 30,000 bytes free: Q4_K_M (24,224) fits; Q8_0 (1.7x) and BF16 (40x) do not.
+#[test]
+fn the_list_and_the_download_respect_the_free_disk_space() {
+    let (url, hub) = serve();
+    let home = tempfile::tempdir().unwrap();
+    let r = runner(&url, home.path());
+    let set_free = |n: u64| std::fs::write(home.path().join("disk-free"), n.to_string()).unwrap();
+    let list = [&["pull", QWEN, "--list"], &RTX[..]].concat();
+    set_free(30_000);
+    let (code, out, err) = r.run(&list);
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert!(out.contains("disk: 29.3 KiB free in "), "{out}");
+    let row = |name: &str| out.lines().find(|l| l.contains(name)).unwrap();
+    // The best quant is too large for the disk, so the one that fits is recommended.
+    assert!(
+        row("Q8_0").contains("✗ disk: needs 40.2 KiB, 29.3 KiB free"),
+        "{out}"
+    );
+    assert!(row("Q4_K_M").contains("← recommended"), "{out}");
+    let bf16 = row("BF16");
+    assert!(
+        bf16.contains("more RAM; disk: needs") || bf16.contains("more GPU memory; disk: needs"),
+        "{out}"
+    );
+    let (_, out, _) = r.run(&[&list[..], &["--json"]].concat());
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let fits: Vec<_> = v["quants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|q| {
+            assert_eq!(q["disk_free_bytes"], 30_000);
+            q["fits_disk"].as_bool().unwrap()
+        })
+        .collect();
+    assert_eq!(fits, [true, false, false]);
+
+    // A download that cannot fit does not start.
+    let pull = [&["pull", QWEN, "--quant", "Q8_0"], &RTX[..]].concat();
+    let (code, out, err) = r.run(&pull);
+    assert_eq!(code, Some(3), "{out}{err}");
+    assert!(
+        err.contains("not enough disk space")
+            && err.contains("needs 40.2 KiB, 29.3 KiB free. Free 10.9 KiB more, or pass --force"),
+        "{err}"
+    );
+    assert!(downloads(&hub).is_empty());
+
+    // With 20,000 bytes on disk already, only the rest counts.
+    let bytes = padded(&fixture("qwen3-8b/Qwen3-8B-Q4_K_M.gguf"), 17);
+    let blobs = cache(home.path(), "fx/qwen3-8b-GGUF").join("blobs");
+    std::fs::create_dir_all(&blobs).unwrap();
+    let partial = blobs.join(format!("{}.incomplete", sha(&bytes)));
+    std::fs::write(&partial, &bytes[..20_000]).unwrap();
+    let (code, out, err) = r.run(&pull);
+    assert_eq!(code, Some(0), "{out}{err}");
+
+    // `--force` starts anyway.
+    set_free(10);
+    let bf16 = ["pull", QWEN, "--quant", "BF16", "--force"];
+    let (code, out, err) = r.run(&[&bf16[..], &RTX[..]].concat());
+    assert_eq!(code, Some(0), "{out}{err}");
 }

@@ -15,6 +15,7 @@ use loadmaster_store::quants::{find_quant, repo_quants};
 use loadmaster_store::remote::{self, Hub, Search, Spec};
 use serde::Serialize;
 
+use super::disk_fit::{Disk, DiskFit, missing_hf};
 use super::measured::{Known, SpeedArgs, speed_cell};
 use super::plan::{EXPERTS_NOTE, RepoRow, best_fit, fit_label, plan_repo_quants};
 use super::score_table::{self, Column};
@@ -59,6 +60,9 @@ pub struct Args {
     /// What the score favours: the weights of its parts.
     #[arg(long = "for", value_enum, default_value_t = crate::For::Balanced)]
     goal: crate::For,
+    /// Download even when the free disk space is too small for it.
+    #[arg(long)]
+    force: bool,
     /// Show every input of each score under the list.
     #[arg(long)]
     explain: bool,
@@ -87,6 +91,7 @@ impl Args {
             gpu,
             ctx,
             goal: crate::For::Balanced,
+            force: false,
             explain: false,
             json: false,
             speed: SpeedArgs::default(),
@@ -129,6 +134,8 @@ pub(crate) struct QuantRow {
     pub(crate) n_cpu_moe: Option<u32>,
     pub(crate) recommended: bool,
     pub(crate) on_disk: bool,
+    #[serde(flatten)]
+    pub(crate) disk: DiskFit,
     /// Ollama: every tag that names this model (`file` is the first).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) tags: Vec<String>,
@@ -146,6 +153,8 @@ pub(crate) struct Listing {
     pub(crate) column: &'static str,
     pub(crate) names: Vec<String>,
     pub(crate) hw: String,
+    /// The free space where downloads go.
+    disk: Option<String>,
     pub(crate) rows: Vec<QuantRow>,
     /// Printed under the table, each on a `!` line.
     pub(crate) warnings: Vec<String>,
@@ -161,10 +170,10 @@ impl QuantRow {
     /// Does it fit, or why not; `~` when that is an estimate.
     pub(crate) fn fit_text(&self) -> String {
         let est = if self.exact { "" } else { "~" };
-        match &self.reason {
-            Some(why) => format!("✗ {est}{why}"),
-            None => format!("✓ {est}{}", fit_label(self.fit, self.n_cpu_moe)),
-        }
+        self.disk.cell(
+            format!("✓ {est}{}", fit_label(self.fit, self.n_cpu_moe)),
+            self.reason.as_ref().map(|why| format!("{est}{why}")),
+        )
     }
 
     pub(crate) fn speed_text(&self) -> String {
@@ -308,7 +317,7 @@ fn pick(args: &Args, listing: &Listing, model: &str) -> anyhow::Result<usize> {
     if args.yes {
         return recommended.ok_or_else(|| {
             anyhow::anyhow!(
-                "{model}: no quant fits this machine, so none is recommended; name one with --quant"
+                "{model}: no quant fits this machine and its free disk space, so none is recommended; name one with --quant"
             )
         });
     }
@@ -379,6 +388,7 @@ fn list(
             }
         }
     }
+    let disk = Disk::at(cache.to_owned());
     let mut rows = Vec::new();
     let mut title = None;
     let mut estimated_from = None;
@@ -431,6 +441,7 @@ fn list(
                     n_cpu_moe: r.n_cpu_moe,
                     recommended: false,
                     on_disk: on_disk(cache, repo, &r.file),
+                    disk: disk.check(missing_hf(cache, repo, &r.files)),
                     tags: Vec::new(),
                     fields: score.as_ref().into(),
                     score,
@@ -443,7 +454,7 @@ fn list(
         (a.size_bytes, &a.repo, &a.file).cmp(&(b.size_bytes, &b.repo, &b.file))
     });
     let (planned, mut rows): (Vec<RepoRow>, Vec<QuantRow>) = rows.into_iter().unzip();
-    if let Some(best) = best_fit(&planned, hw.goal) {
+    if let Some(best) = best_of(&planned, &rows, hw.goal, |r| !r.disk.too_large()) {
         rows[best].recommended = true;
     }
     let repos = {
@@ -472,6 +483,7 @@ fn list(
             })
             .collect(),
         hw: hw.label.clone(),
+        disk: disk.line(),
         warnings: Vec::new(),
         speed_notes: hw.known.notes(rows.iter().map(|r| r.speed_source)),
         rows,
@@ -484,10 +496,22 @@ fn list(
 fn title_of(m: &loadmaster_model::ModelInfo, repo: &str) -> String {
     let name = m.name.as_deref().unwrap_or(repo);
     let active = m.params_active();
-    match explain::params(active.map(|_| m.n_params), active) {
+    match explain::params(active.map(|_| m.params_total()), active) {
         Some(p) => format!("{name}  ·  {p}"),
         None => name.to_owned(),
     }
+}
+
+/// The row to recommend among those that `may` be: it must fit on the disk too.
+fn best_of(
+    planned: &[RepoRow],
+    rows: &[QuantRow],
+    goal: Goal,
+    may: impl Fn(&QuantRow) -> bool,
+) -> Option<usize> {
+    let index: Vec<usize> = (0..rows.len()).filter(|&i| may(&rows[i])).collect();
+    let among: Vec<RepoRow> = index.iter().map(|&i| planned[i].clone()).collect();
+    best_fit(&among, goal).map(|i| index[i])
 }
 
 /// Why a quant does not fit, from the budget its closest configuration exceeds.
@@ -559,14 +583,18 @@ fn table(l: &Listing, width: Option<usize>) -> String {
         }),
     ];
     let hidden = score_table::drop_parts(&mut cols, width);
-    let mut out = format!("{}  ·  {}  ·  {}\n\n", style.bold(&l.title), l.count, l.hw);
+    let mut out = format!("{}  ·  {}  ·  {}\n", style.bold(&l.title), l.count, l.hw);
+    if let Some(d) = &l.disk {
+        out.push_str(&format!("{d}\n"));
+    }
+    out.push('\n');
     out.push_str(&Column::line(&cols, None));
     out.push('\n');
     for (i, r) in l.rows.iter().enumerate() {
         let line = Column::line(&cols, Some(i));
         if r.recommended {
             out.push_str(&style.bold(&line));
-        } else if r.fit == "no" {
+        } else if r.fit == "no" || r.disk.too_large() {
             out.push_str(&style.dim(&line));
         } else {
             out.push_str(&line);
@@ -847,6 +875,10 @@ fn download(
     let style = crate::ui::style();
     let (fit, warning) = check_fit(args, &sel.info)?;
     warn_fit(fit, warning.as_ref());
+    if !args.force {
+        let need = missing_hf(cache, repo, &sel.files);
+        Disk::at(cache.to_owned()).refuse(need)?;
+    }
     let total = sel.total_bytes();
     eprintln!(
         "pulling hf://{repo}/{file}: {} file{}, {} into {}",

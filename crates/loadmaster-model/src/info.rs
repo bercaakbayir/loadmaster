@@ -279,6 +279,9 @@ pub struct ModelInfo {
     pub n_params: u64,
     /// Of `n_params`, those in routed experts (mixture-of-experts models).
     pub n_params_expert: u64,
+    /// Of `n_params`, those in per-layer embedding tables (`per_layer_token_embd`): a token
+    /// reads one row of them. Makers leave them out of a model's size (Gemma 3n E4B).
+    pub n_params_lookup: u64,
     pub n_layer: u32,
     pub n_embd: u32,
     pub n_vocab: u32,
@@ -321,6 +324,11 @@ impl ModelInfo {
         self.n_params as f64 / 1e9
     }
 
+    /// The model's size in parameters, without per-layer embedding tables.
+    pub fn params_total(&self) -> u64 {
+        self.n_params - self.n_params_lookup
+    }
+
     /// Parameters used for one token of a mixture-of-experts model: everything outside the
     /// routed experts, plus the experts in use (`expert_used_count` of `expert_count`).
     /// The token embeddings count, although a token reads one row of them.
@@ -328,7 +336,7 @@ impl ModelInfo {
     pub fn params_active(&self) -> Option<u64> {
         let (n, used) = (self.n_expert.filter(|n| *n > 1)?, self.n_expert_used?);
         let experts = u128::from(self.n_params_expert) * u128::from(used.min(n)) / u128::from(n);
-        Some(self.n_params - self.n_params_expert + experts as u64)
+        Some(self.params_total() - self.n_params_expert + experts as u64)
     }
 
     /// FFN activation width per token: the dense width, or the routed experts in use plus
@@ -645,6 +653,7 @@ fn build(path: &Path, parts: &[Gguf]) -> Result<ModelInfo, Error> {
 
     let mut n_params = 0u64;
     let mut n_params_expert = 0u64;
+    let mut n_params_lookup = 0u64;
     let mut weight_bytes = 0u64;
     let mut embd_bytes = 0u64;
     let mut token_embd_bytes = None;
@@ -688,6 +697,9 @@ fn build(path: &Path, parts: &[Gguf]) -> Result<ModelInfo, Error> {
                 n_vocab = n_vocab.or_else(|| t.dims.get(1).and_then(|&d| u32::try_from(d).ok()));
             }
         } else {
+            if t.name.starts_with("per_layer_token_embd") {
+                n_params_lookup += t.n_elements();
+            }
             other_bytes += t.n_bytes;
         }
     }
@@ -731,6 +743,7 @@ fn build(path: &Path, parts: &[Gguf]) -> Result<ModelInfo, Error> {
         arch_known: spec.is_some(),
         n_params,
         n_params_expert,
+        n_params_lookup,
         n_layer,
         n_embd,
         n_vocab,

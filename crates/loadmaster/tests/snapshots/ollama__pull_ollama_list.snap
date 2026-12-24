@@ -7,9 +7,12 @@ expression: "serde_json::to_string_pretty(&v).unwrap()"
   "hardware": "RTX 4090 (pretend), 23.5 GiB usable",
   "quants": [
     {
+      "disk_free_bytes": 1099511627776,
+      "disk_need_bytes": 24452,
       "exact": true,
       "file": "8b",
       "fit": "gpu",
+      "fits_disk": true,
       "on_disk": false,
       "quant": "q4_K_M",
       "recommended": false,
@@ -48,9 +51,12 @@ expression: "serde_json::to_string_pretty(&v).unwrap()"
       ]
     },
     {
+      "disk_free_bytes": 1099511627776,
+      "disk_need_bytes": 41243,
       "exact": false,
       "file": "8b-instruct-q8_0",
       "fit": "gpu",
+      "fits_disk": true,
       "on_disk": false,
       "quant": "q8_0",
       "recommended": true,
@@ -88,9 +94,12 @@ expression: "serde_json::to_string_pretty(&v).unwrap()"
       ]
     },
     {
+      "disk_free_bytes": 1099511627776,
+      "disk_need_bytes": 43662,
       "exact": true,
       "file": "8b-text-q8_0",
       "fit": "gpu",
+      "fits_disk": true,
       "on_disk": false,
       "quant": "q8_0",
       "recommended": false,
@@ -128,9 +137,12 @@ expression: "serde_json::to_string_pretty(&v).unwrap()"
       ]
     },
     {
+      "disk_free_bytes": 1099511627776,
+      "disk_need_bytes": 969023,
       "exact": false,
       "file": "8b-instruct-fp16",
       "fit": "no",
+      "fits_disk": true,
       "on_disk": false,
       "quant": "fp16",
       "reason": "needs 161.0 GiB more GPU memory",

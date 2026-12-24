@@ -7,9 +7,12 @@ expression: "w.shape(&list, &[])"
   "hardware": "RTX 4090, 23.5 GiB usable",
   "quants": [
     {
+      "disk_free_bytes": 1099511627776,
+      "disk_need_bytes": 24224,
       "exact": true,
       "file": "Qwen3-8B-Q4_K_M.gguf",
       "fit": "gpu",
+      "fits_disk": true,
       "on_disk": false,
       "quant": "Q4_K_M",
       "recommended": false,
@@ -44,9 +47,12 @@ expression: "w.shape(&list, &[])"
       ]
     },
     {
+      "disk_free_bytes": 1099511627776,
+      "disk_need_bytes": 41180,
       "exact": false,
       "file": "Qwen3-8B-Q8_0.gguf",
       "fit": "gpu",
+      "fits_disk": true,
       "on_disk": false,
       "quant": "Q8_0",
       "recommended": true,

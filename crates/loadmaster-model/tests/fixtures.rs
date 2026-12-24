@@ -324,3 +324,26 @@ fn active_parameters_come_from_the_header() {
     );
     assert_eq!(open("qwen3-8b/Qwen3-8B-Q4_K_M.gguf").params_active(), None);
 }
+
+/// A per-layer embedding table is a lookup, not a part of the model's size.
+#[test]
+fn per_layer_embedding_tables_are_not_counted_in_the_size() {
+    let mut w = GgufWriter::new();
+    w.kv("general.architecture", Value::String("llama".into()));
+    w.kv("llama.block_count", Value::U32(1));
+    w.kv("llama.context_length", Value::U32(4096));
+    w.kv("llama.embedding_length", Value::U32(256));
+    w.kv("llama.attention.head_count", Value::U32(4));
+    w.kv("llama.expert_count", Value::U32(8));
+    w.kv("llama.expert_used_count", Value::U32(2));
+    w.tensor("token_embd.weight", &[256, 1000], GgmlType::F16);
+    w.tensor("per_layer_token_embd.weight", &[256, 5000], GgmlType::F16);
+    w.tensor("blk.0.ffn_up_exps.weight", &[256, 256, 8], GgmlType::F16);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("m.gguf");
+    std::fs::write(&path, w.finish_with_data()).unwrap();
+    let m = ModelInfo::open(&path).unwrap();
+    assert_eq!(m.n_params, 256 * (1000 + 5000 + 2048));
+    assert_eq!(m.params_total(), 256 * (1000 + 2048));
+    assert_eq!(m.params_active(), Some(256 * (1000 + 512)));
+}

@@ -122,6 +122,10 @@ All of these come from the header, never from a name such as `A3B`. The token em
 as active, as in Qwen's own 3.3B for Qwen3 30B A3B. OpenAI leaves them out: it says 3.6B for
 gpt-oss 20B, and loadmaster says 4.2B.
 
+Per-layer embedding tables (`per_layer_token_embd`) are in neither count, for any model. A token
+reads one row of them, and makers leave them out of the size. Qwen4 35B A3B has 20B parameters
+in such a table.
+
 `suggest` shows one quant per repo. It adds a second row for a mixture-of-experts model when the
 best quant that is whole on the GPU has a capability part more than 2 points lower than a quant
 with its experts on the CPU.

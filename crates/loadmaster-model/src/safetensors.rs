@@ -648,6 +648,7 @@ impl ModelInfo {
             arch_known: spec.is_some(),
             n_params,
             n_params_expert,
+            n_params_lookup: 0,
             n_layer,
             n_embd,
             n_vocab,

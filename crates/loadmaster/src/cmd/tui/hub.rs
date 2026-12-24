@@ -70,6 +70,7 @@ impl App {
             offline: false,
             json: false,
             speed: Default::default(),
+            fits_disk: false,
             hw: self.hw.clone(),
         };
         let id = self.id();

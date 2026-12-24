@@ -6,8 +6,8 @@ expression: all
  loadmaster  [1 Find]  2 Library   3 Serve   4 History                ○ stopped
  pretend RTX 3090 · 23.5 GiB usable     ←→ ctx auto  r runtime auto  g GPU auto
 ╭ hf://fx/qwen3-8b-GGUF · 1 quants ────────────────────────────────────────────╮
-│  FILE                                        SIZE FIT    TOK/S               │
-│ ▌Qwen3-8B-Q4_K_M.gguf                    23.7 KiB ✓ gpu ~61-76 ← recommended │
+│  FILE                             SCORE      SIZE FIT    TOK/S               │
+│ ▌Qwen3-8B-Q4_K_M.gguf                66  23.7 KiB ✓ gpu ~61-76 ← recommended │
 │                                                                              │
 │                                                                              │
 │                                                                              │
@@ -20,11 +20,11 @@ expression: all
 │ │                                                                          │ │
 │ ╰ y yes  n / Esc no ───────────────────────────────────────────────────────╯ │
 │                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
+│ fit        100 ████████████████████████████████████████████ 15% of score     │
+│ speed      100 ████████████████████████████████████████████ 20% of score     │
+│ context     86 ██████████████████████████████████████░░░░░░ 10% of score     │
+│ capability  41 ██████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░ 55% of score     │
+│ disk: 120.0 GiB free                                                         │
 ╰ RTX 3090 (pretend), 23.5 GiB usable ─────────────────────────────────────────╯
  Enter download  c copy command  / search  Esc back  ? all keys
 
@@ -32,8 +32,8 @@ expression: all
  loadmaster  [1 Find]  2 Library   3 Serve   4 History                                    ○ stopped
  pretend RTX 3090 · 23.5 GiB usable                         ←→ ctx auto  r runtime auto  g GPU auto
 ╭ hf://fx/qwen3-8b-GGUF · 1 quants ────────────────────────────────────────────────────────────────╮
-│  FILE                                                   SIZE FIT    TOK/S                        │
-│ ▌Qwen3-8B-Q4_K_M.gguf                               23.7 KiB ✓ gpu ~61-76 ← recommended          │
+│  FILE                                        SCORE      SIZE FIT    TOK/S                        │
+│ ▌Qwen3-8B-Q4_K_M.gguf                           66  23.7 KiB ✓ gpu ~61-76 ← recommended          │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
@@ -52,11 +52,11 @@ expression: all
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
+│ fit        100 ██████████████████████████████████████████████████ 15% of score                   │
+│ speed      100 ██████████████████████████████████████████████████ 20% of score                   │
+│ context     86 ███████████████████████████████████████████░░░░░░░ 10% of score                   │
+│ capability  41 ████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ 55% of score                   │
+│ disk: 120.0 GiB free                                                                             │
 ╰ RTX 3090 (pretend), 23.5 GiB usable ─────────────────────────────────────────────────────────────╯
  Enter download  c copy command  / search  Esc back  ? all keys
 
@@ -64,8 +64,8 @@ expression: all
  loadmaster  [1 Find]  2 Library   3 Serve   4 History                                                                            ○ stopped
  pretend RTX 3090 · 23.5 GiB usable                                                                 ←→ ctx auto  r runtime auto  g GPU auto
 ╭ hf://fx/qwen3-8b-GGUF · 1 quants ────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│  FILE                                                                                           SIZE FIT    TOK/S                        │
-│ ▌Qwen3-8B-Q4_K_M.gguf                                                                       23.7 KiB ✓ gpu ~61-76 ← recommended          │
+│  FILE                                                                                SCORE      SIZE FIT    TOK/S                        │
+│ ▌Qwen3-8B-Q4_K_M.gguf                                                                   66  23.7 KiB ✓ gpu ~61-76 ← recommended          │
 │                                                                                                                                          │
 │                                                                                                                                          │
 │                                                                                                                                          │
@@ -94,10 +94,10 @@ expression: all
 │                                                                                                                                          │
 │                                                                                                                                          │
 │                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
+│ fit        100 ██████████████████████████████████████████████████ 15% of score                                                           │
+│ speed      100 ██████████████████████████████████████████████████ 20% of score                                                           │
+│ context     86 ███████████████████████████████████████████░░░░░░░ 10% of score                                                           │
+│ capability  41 ████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ 55% of score                                                           │
+│ disk: 120.0 GiB free                                                                                                                     │
 ╰ RTX 3090 (pretend), 23.5 GiB usable ─────────────────────────────────────────────────────────────────────────────────────────────────────╯
  Enter download  c copy command  / search  Esc back  ? all keys

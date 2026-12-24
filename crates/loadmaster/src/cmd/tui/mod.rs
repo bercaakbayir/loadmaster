@@ -801,7 +801,7 @@ impl App {
                     || self.models.open.take().is_some()
                     || self.models_unfilter()
             }
-            Screen::Find => self.get.take().is_some(),
+            Screen::Find => self.get.take().is_some() || self.hub_leave_instead(),
             Screen::History => self.history_close(),
             _ => false,
         };
@@ -966,6 +966,7 @@ impl App {
                     ("a", "add to models.lock, with this context and split"),
                     ("c", "copy the launch command"),
                     ("b", "bench: measure the real speed (asks first)"),
+                    ("i", "find lighter and stronger models than this one"),
                     ("Q", "quit and print the launch command"),
                     ("← →", "context length (auto, 4k … 1M)"),
                     ("r", "runtime: auto, llama.cpp, vLLM, exl3"),
@@ -985,6 +986,7 @@ impl App {
                     ("Enter", "open the model: plan, explain, layers, speed"),
                     ("a", "add to models.lock at this context"),
                     ("b", "bench: measure the real speed (asks first)"),
+                    ("i", "find lighter and stronger models than this one"),
                     ("c", "copy the launch command"),
                     ("Q", "quit and print the launch command"),
                     ("e", "the full plan (--explain)"),

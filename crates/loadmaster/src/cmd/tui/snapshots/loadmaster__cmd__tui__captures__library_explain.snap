@@ -58,7 +58,7 @@ expression: all
 │   tried:                                                                                         │
 │     fits all layers on GPU, f16 KV                          GPU   20.66 GiB  host    0.22 GiB    │
 ╰ 25 of 42 lines · PgUp PgDn scroll ───────────────────────────────────────────────────────────────╯
- v next view  a add to lock  b bench  c copy command  Esc back  ←→ ctx  ↑↓ other model  ? all keys
+ v next view  a add to lock  b bench  c copy command  Esc back  i alternatives  ←→ ctx  ? all keys
 
 140x40
  loadmaster   1 Find  [2 Library]  3 Serve   4 History                                                                            ○ stopped
@@ -100,4 +100,4 @@ expression: all
 │   Q5_K_M  ~23.3 GiB  all on GPU, f16 KV  ~67-112 tok/s                                                                                   │
 │           size estimated from 5.70 bpw; plan the real file to confirm                                                                    │
 ╰ 35 of 37 lines · PgUp PgDn scroll ───────────────────────────────────────────────────────────────────────────────────────────────────────╯
- v next view  a add to lock  b bench  c copy command  Esc back  ←→ ctx  ↑↓ other model  Q print and quit  ? all keys
+ v next view  a add to lock  b bench  c copy command  Esc back  i alternatives  ←→ ctx  ↑↓ other model  Q print and quit  ? all keys

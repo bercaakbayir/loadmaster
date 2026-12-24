@@ -9,9 +9,10 @@ expression: all
 │ │   Enter       open the model: plan, explain, layers, speed               │ │
 │ │   a           add to models.lock at this context                         │ │
 │ │   b           bench: measure the real speed (asks first)                 │ │
-│ │   c           copy the launch command                                    │ │
-╰ │   Q           quit and print the launch command                          │─╯
-╭ │   e           the full plan (--explain)                                  │─╮
+│ │   i           find lighter and stronger models than this one             │ │
+╰ │   c           copy the launch command                                    │─╯
+╭ │   Q           quit and print the launch command                          │─╮
+│ │   e           the full plan (--explain)                                  │ │
 │ │   p           the layer map: where each layer runs                       │ │
 │ │   Space       mark a model for a set                                     │ │
 │ │   P           plan the marked models together                            │ │
@@ -24,8 +25,7 @@ expression: all
 │ │   g           GPU: auto (all NVIDIA), or one by index                    │ │
 │ │                                                                          │ │
 │ │ Every screen                                                             │ │
-│ │   1 … 4, Tab  Find, Library, Serve, History                              │ │
-╰ ╰ 20 of 31 lines · ↑↓ PgDn scroll · Esc close ─────────────────────────────╯─╯
+╰ ╰ 20 of 32 lines · ↑↓ PgDn scroll · Esc close ─────────────────────────────╯─╯
  Enter open  a add to lock  b bench  c copy command  Space mark  ? all keys
 
 100x30
@@ -36,8 +36,9 @@ expression: all
 │ │   Enter       open the model: plan, explain, layers, speed                                   │ │
 │ │   a           add to models.lock at this context                                             │ │
 │ │   b           bench: measure the real speed (asks first)                                     │ │
-╰ │   c           copy the launch command                                                        │─╯
-╭ │   Q           quit and print the launch command                                              │─╮
+╰ │   i           find lighter and stronger models than this one                                 │─╯
+╭ │   c           copy the launch command                                                        │─╮
+│ │   Q           quit and print the launch command                                              │ │
 │ │   e           the full plan (--explain)                                                      │ │
 │ │   p           the layer map: where each layer runs                                           │ │
 │ │   Space       mark a model for a set                                                         │ │
@@ -56,9 +57,8 @@ expression: all
 │ │   Esc         back; it never quits                                                           │ │
 │ │   R           read the model folders and the hardware again                                  │ │
 │ │   K           stop a download, a bench or a search that runs                                 │ │
-│ │   m           all messages of this session                                                   │ │
-╰─╰ 25 of 31 lines · ↑↓ PgDn scroll · Esc close ─────────────────────────────────────────────────╯─╯
- Enter open  a add to lock  b bench  c copy command  Space mark  U clean up  / filter  ? all keys
+╰─╰ 25 of 32 lines · ↑↓ PgDn scroll · Esc close ─────────────────────────────────────────────────╯─╯
+ Enter open  a add to lock  b bench  c copy command  Space mark  i alternatives  ? all keys
 
 140x40
  loadmaster   1 Find  [2 Library]  3 Serve   4 History                                                                            ○ stopped
@@ -68,22 +68,23 @@ expression: all
 │ ▌● GPU     q│   Enter       open the model: plan, explain, layers, speed                                                   │ctx 40k ·    │
 │  ● GPU     q│   a           add to models.lock at this context                                                             │             │
 │             │   b           bench: measure the real speed (asks first)                                                     │3 serves it  │
+│             │   i           find lighter and stronger models than this one                                                 │             │
 │             │   c           copy the launch command                                                                        │             │
-│             │   Q           quit and print the launch command                                                              │             │
-│             │   e           the full plan (--explain)                                                                      │▓▓▓▒++░░░░░░ │
-│             │   p           the layer map: where each layer runs                                                           │    23.5 GiB │
-│             │   Space       mark a model for a set                                                                         │headroom 0.8 │
-│             │   P           plan the marked models together                                                                │             │
-│             │   U           clean up: newer files, identical files                                                         │d buffers    │
-│             │   /           filter by name                                                                                 │ures it      │
+│             │   Q           quit and print the launch command                                                              │▓▓▓▒++░░░░░░ │
+│             │   e           the full plan (--explain)                                                                      │    23.5 GiB │
+│             │   p           the layer map: where each layer runs                                                           │headroom 0.8 │
+│             │   Space       mark a model for a set                                                                         │             │
+│             │   P           plan the marked models together                                                                │d buffers    │
+│             │   U           clean up: newer files, identical files                                                         │ures it      │
+│             │   /           filter by name                                                                                 │             │
 │             │   s           sort: fit, name, size, speed                                                                   │             │
 │             │   f           show: all, runnable, on GPU only                                                               │             │
 │             │   ← →         context length (auto, 4k … 1M)                                                                 │             │
 │             │   r           runtime: auto, llama.cpp, vLLM, exl3                                                           │             │
 │             │   g           GPU: auto (all NVIDIA), or one by index                                                        │             │
 │             │                                                                                                              │             │
-│             │ Every screen                                                                                                 │             │
-│             │   1 … 4, Tab  Find, Library, Serve, History                                                                  │A3B-Q4_K_M.g │
+│             │ Every screen                                                                                                 │A3B-Q4_K_M.g │
+│             │   1 … 4, Tab  Find, Library, Serve, History                                                                  │             │
 │             │   ↑ ↓         select; PgUp and PgDn go faster, or scroll                                                     │             │
 │             │   Esc         back; it never quits                                                                           │             │
 │             │   R           read the model folders and the hardware again                                                  │             │
@@ -97,7 +98,6 @@ expression: all
 │             │   lm report   compare a plan with a real load, for an issue                                                  │             │
 │             │                                                                                                              │             │
 │             │                                                                                                              │             │
-│             │                                                                                                              │             │
 │             ╰ Esc close ───────────────────────────────────────────────────────────────────────────────────────────────────╯             │
 ╰ sizes in GiB ─────────────────────────────────────────────────────────────────╯╰─────────────────────────────────────────────────────────╯
- Enter open  a add to lock  b bench  c copy command  Space mark  U clean up  / filter  Q print and quit  ? all keys
+ Enter open  a add to lock  b bench  c copy command  Space mark  i alternatives  U clean up  / filter  Q print and quit  ? all keys

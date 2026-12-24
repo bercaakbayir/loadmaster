@@ -131,36 +131,72 @@ pub(super) fn identical(a: &mut App) {
     });
 }
 
-/// What a search found.
+/// What a search found: a mixture of experts, one that was measured, one that the disk has no
+/// room for, and one that is partly on the CPU.
 pub(super) fn results(a: &mut App) {
+    use crate::cmd::disk_fit::DiskFit;
     use crate::cmd::suggest::Suggestion;
-    let hit = |repo: &str, fit, gib: u64| Suggestion {
-        repo: repo.into(),
-        params: Some(gib * 1_700_000_000),
-        kind: "chat",
-        quant: "Q4_K_M".into(),
-        file: Some("model-Q4_K_M.gguf".into()),
-        size_bytes: gib << 30,
-        fit,
-        ctx: 32768,
-        gpu_bytes: (gib + 2) << 30,
-        short_by: None,
-        exact: gib > 10,
-        tok_s_x10: Some((410, 580)),
-        speed_source: Default::default(),
-        params_active: None,
-        n_cpu_moe: None,
-        disk: Default::default(),
-        change: None,
-        fields: Default::default(),
-        score: None,
-        plan: format!("loadmaster plan hf://{repo}"),
-        rank: 0,
+    use loadmaster_plan::score::{Goal, Inputs};
+    use loadmaster_plan::speed::Source;
+    let hit = |repo: &str, fit, gib: u64| {
+        let params = gib * 1_700_000_000;
+        let active = (gib > 10).then_some(params / 9);
+        let measured = gib == 5;
+        let speed_source = if measured {
+            Source::Measured
+        } else {
+            Source::Estimated
+        };
+        let tok_s_x10 = Some(if measured { (612, 612) } else { (410, 580) });
+        let score = Inputs {
+            full_gpu: fit == "gpu",
+            gpu_share_pct: if fit == "gpu" { 100 } else { 35 },
+            needed_bytes: (gib + 2) << 30,
+            budget_bytes: if fit == "gpu" { 24 << 30 } else { 90 << 30 },
+            fills_budget: false,
+            tok_s_x10,
+            speed_at: Some(4096),
+            speed_source,
+            ctx: 32768,
+            embedding: false,
+            params,
+            params_active: active,
+            bits_x100: 468,
+        }
+        .score(Goal::Balanced);
+        Suggestion {
+            repo: repo.into(),
+            params: Some(params),
+            kind: "chat",
+            quant: "Q4_K_M".into(),
+            file: Some("model-Q4_K_M.gguf".into()),
+            size_bytes: gib << 30,
+            fit,
+            ctx: 32768,
+            gpu_bytes: (gib + 2) << 30,
+            short_by: None,
+            exact: gib > 10,
+            tok_s_x10,
+            speed_source,
+            params_active: active,
+            n_cpu_moe: None,
+            disk: DiskFit {
+                need: gib << 30,
+                free: Some(40 << 30),
+                fits: Some(gib <= 40),
+            },
+            change: None,
+            fields: Some(&score).into(),
+            score: Some(score),
+            plan: format!("loadmaster plan hf://{repo}"),
+            rank: 0,
+        }
     };
     a.hub.running = Some((7, Instant::now()));
     a.hub_done(
         7,
         Ok(hub::Found {
+            given: None,
             results: vec![
                 hit("bartowski/Qwen3-30B-A3B-GGUF", "gpu", 17),
                 hit("unsloth/Qwen3-Coder-30B-A3B-Instruct-1M-GGUF", "gpu", 18),
@@ -251,6 +287,11 @@ fn the_search() {
     press(&mut a, KeyCode::Esc);
     results(&mut a);
     capture("find_results", &mut a);
+    press(&mut a, KeyCode::Down);
+    press(&mut a, KeyCode::Down);
+    capture("find_measured", &mut a);
+    press(&mut a, KeyCode::Down);
+    capture("find_no_disk", &mut a);
 }
 
 #[test]
@@ -268,7 +309,10 @@ fn the_quants_and_the_question_before_a_download() {
                 ..Default::default()
             },
         );
-        vec![("HF_ENDPOINT", fake_hub::serve(hub).0)]
+        vec![
+            ("HF_ENDPOINT", fake_hub::serve(hub).0),
+            ("LOADMASTER_TEST_DISK_FREE", (120u64 << 30).to_string()),
+        ]
     };
     at_home(
         "captures::the_quants_and_the_question_before_a_download",

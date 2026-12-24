@@ -58,7 +58,7 @@ expression: all
 │ launch command · c copies it                                                                     │
 │ llama-server -m /home/ana/models/Qwen3-30B-A3B-Q4_K_M.gguf -c 40960 -ngl 49 --device CUDA0,CUDA1 │
 ╰ 1 more lines · Enter opens it ───────────────────────────────────────────────────────────────────╯
- Enter open  a add to lock  b bench  c copy command  Space mark  U clean up  / filter  ? all keys
+ Enter open  a add to lock  b bench  c copy command  Space mark  i alternatives  ? all keys
 
 140x40
  loadmaster   1 Find  [2 Library]  3 Serve   4 History                                                                            ○ stopped
@@ -100,4 +100,4 @@ expression: all
 │                                                                               ││                                                         │
 │                                                                               ││                                                         │
 ╰ sizes in GiB ─────────────────────────────────────────────────────────────────╯╰─────────────────────────────────────────────────────────╯
- Enter open  a add to lock  b bench  c copy command  Space mark  U clean up  / filter  Q print and quit  ? all keys
+ Enter open  a add to lock  b bench  c copy command  Space mark  i alternatives  U clean up  / filter  Q print and quit  ? all keys

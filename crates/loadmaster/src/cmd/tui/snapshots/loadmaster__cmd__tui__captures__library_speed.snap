@@ -58,7 +58,7 @@ expression: all
 │                                                                                                  │
 │                                                                                                  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
- v next view  a add to lock  b bench  c copy command  Esc back  ←→ ctx  ↑↓ other model  ? all keys
+ v next view  a add to lock  b bench  c copy command  Esc back  i alternatives  ←→ ctx  ? all keys
 
 140x40
  loadmaster   1 Find  [2 Library]  3 Serve   4 History                                                                            ○ stopped
@@ -100,4 +100,4 @@ expression: all
 │                                                                                                                                          │
 │                                                                                                                                          │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- v next view  a add to lock  b bench  c copy command  Esc back  ←→ ctx  ↑↓ other model  Q print and quit  ? all keys
+ v next view  a add to lock  b bench  c copy command  Esc back  i alternatives  ←→ ctx  ↑↓ other model  Q print and quit  ? all keys

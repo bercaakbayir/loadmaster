@@ -76,11 +76,24 @@ It also goes on when the terminal of the TUI closes.
 [`suggest`](suggest.md). `Enter` with no search shows popular models. To open the quants of a model
 without a search, type `hf://org/repo` or `ollama://name` after `/`.
 
-`Enter` on a result opens its quants, as `pull --list`: size, fit or `✗` with the reason,
-estimated speed, the recommended one, and what is on disk.
+The best [score](suggest.md) comes first. For the selected model a panel shows the four parts of the
+score as bars from 0 to 100 (fit, speed, context, capability) and how much each part weighs.
+
+- **PARAMS**: a mixture-of-experts model has two numbers, `30.5B/3.4B`: all parameters, and those
+  that one token uses.
+- **TOK/S**: `~41-58` is an estimate. `61*` was measured on this machine with `bench`.
+- **FIT**: `✗ DISK` is a model that is larger than the free disk space, which the line below the
+  list shows. The panel says how much it needs.
+
+Press `i` on a model in the Library to find lighter and stronger models than that one, as
+`suggest --instead-of`. The panel shows the difference in memory, speed and capability. `Esc` goes
+back to the Library.
+
+`Enter` on a result opens its quants, as `pull --list`: score, size, fit or `✗` with the reason,
+speed, the recommended one, and what is on disk.
 
 `Enter` on a quant reads its size and header, then asks. The question names the files, the
-bytes to download, the destination and the free disk space. After a yes the download runs in
+bytes to download, the destination and the free disk space, and it says when the disk has no room. After a yes the download runs in
 the background, and each file's sha256 is checked ([pull](pull.md)). Then the model is in the
 Library. To resume a download that was stopped, choose the same quant again.
 
@@ -104,6 +117,7 @@ is in `models.lock`. `◆` marks the models that are there.
 | `Enter` | Open the model |
 | `a` | Add to `models.lock` at this context, and with a split that you set by hand |
 | `b` | Measure the real speed, as [`bench`](bench.md) |
+| `i` | Find lighter and stronger models than this one |
 | `c`, `Q` | Copy the launch command; quit and print it |
 | `s`, `f`, `/` | Sort, show only what fits, filter by name |
 | `Space`, then `P` | Mark models, and plan the marked ones together |

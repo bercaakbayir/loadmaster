@@ -100,4 +100,4 @@ expression: all
 │                                                                               ││                                                         │
 │                                                                               ││                                                         │
 ╰ sizes in GiB ─────────────────────────────────────────────────────────────────╯╰─────────────────────────────────────────────────────────╯
- Enter open  a add to lock  b bench  P plan the marked  c copy command  Space mark  U clean up  / filter  Q print and quit  ? all keys
+ Enter open  a add to lock  b bench  P plan the marked  c copy command  Space mark  i alternatives  U clean up  / filter  ? all keys

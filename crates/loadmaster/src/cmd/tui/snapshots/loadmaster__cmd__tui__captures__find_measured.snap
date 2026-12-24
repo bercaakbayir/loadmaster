@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+ loadmaster  [1 Find]  2 Library   3 Serve   4 History                ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable     ←→ ctx auto  r runtime auto  g GPU auto
+╭ search the Hub ──────────────────────────────────────────────────────────────╮
+│ / qwen coder                                                                 │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭ models that run here ────────────────────────────────────────────────────────╮
+│  FIT       SCORE MODEL                QUANT           PARAMS  SIZE     TOK/S │
+│  ● GPU        70 Qwen3-30B-A3B        Q4_K_M      28.9B/3.2B  17.0    ~41-58 │
+│  ● GPU        71 Qwen3-Coder-30B-A3B… Q4_K_M      30.6B/3.4B  18.0    ~41-58 │
+│ ▌● GPU        64 Qwen3-8B             Q4_K_M~           8.5B   5.0       61* │
+│  ✗ DISK       67 gpt-oss-120b         Q4_K_M    102.0B/11.3B  60.0    ~41-58 │
+│                                                                              │
+╰  4 of 40 repos · disk: 40.0 GiB free · rate limited: HF_TOKEN gives more · … ╯
+╭ score 64 of 100 ─────────────────────────────────────────────────────────────╮
+│ Qwen/Qwen3-8B-GGUF                                                           │
+│ fit        100 ████████████████████████████████████████████ 15% of score     │
+│ speed       90 ████████████████████████████████████████░░░░ 20% of score     │
+│ context     80 ███████████████████████████████████░░░░░░░░░ 10% of score     │
+│ capability  42 ██████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░ 55% of score     │
+│ 8.5B parameters                                                              │
+│ 61* tok/s measured on this machine                                           │
+│ 5.0 GiB to download · 7.0 GiB of GPU memory · ctx 32k                        │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ Enter quants  / search  c copy pull command  C copy plan command  ? all keys
+
+100x30
+ loadmaster  [1 Find]  2 Library   3 Serve   4 History                                    ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                         ←→ ctx auto  r runtime auto  g GPU auto
+╭ search the Hub ──────────────────────────────────────────────────────────────────────────────────╮
+│ / qwen coder                                                                                     │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭ models that run here ────────────────────────────────────────────────────────────────────────────╮
+│  FIT       SCORE MODEL                           QUANT              PARAMS  SIZE   CTX     TOK/S │
+│  ● GPU        70 Qwen3-30B-A3B                   Q4_K_M         28.9B/3.2B  17.0   32k    ~41-58 │
+│  ● GPU        71 Qwen3-Coder-30B-A3B-Instruct-1M Q4_K_M         30.6B/3.4B  18.0   32k    ~41-58 │
+│ ▌● GPU        64 Qwen3-8B                        Q4_K_M~              8.5B   5.0   32k       61* │
+│  ✗ DISK       67 gpt-oss-120b                    Q4_K_M       102.0B/11.3B  60.0   32k    ~41-58 │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+╰  4 of 40 repos · disk: 40.0 GiB free · rate limited: HF_TOKEN gives more · sizes in GiB  ────────╯
+╭ score 64 of 100 ─────────────────────────────────────────────────────────────────────────────────╮
+│ Qwen/Qwen3-8B-GGUF                                                                               │
+│ fit        100 ██████████████████████████████████████████████████ 15% of score                   │
+│ speed       90 █████████████████████████████████████████████░░░░░ 20% of score                   │
+│ context     80 ████████████████████████████████████████░░░░░░░░░░ 10% of score                   │
+│ capability  42 █████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ 55% of score                   │
+│ 8.5B parameters                                                                                  │
+│ 61* tok/s measured on this machine                                                               │
+│ 5.0 GiB to download · 7.0 GiB of GPU memory · ctx 32k                                            │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ Enter quants  / search  c copy pull command  C copy plan command  ? all keys
+
+140x40
+ loadmaster  [1 Find]  2 Library   3 Serve   4 History                                                                            ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                                                                 ←→ ctx auto  r runtime auto  g GPU auto
+╭ search the Hub ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ / qwen coder                                                                                                                             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭ models that run here ───────────────────────────────────────────────────────────────╮╭ score 64 of 100 ──────────────────────────────────╮
+│  FIT       SCORE MODEL                       QUANT           PARAMS  SIZE     TOK/S ││ Qwen/Qwen3-8B-GGUF                                │
+│  ● GPU        70 Qwen3-30B-A3B               Q4_K_M      28.9B/3.2B  17.0    ~41-58 ││ fit        100 █████████████████ 15% of score     │
+│  ● GPU        71 Qwen3-Coder-30B-A3B-Instru… Q4_K_M      30.6B/3.4B  18.0    ~41-58 ││ speed       90 ███████████████░░ 20% of score     │
+│ ▌● GPU        64 Qwen3-8B                    Q4_K_M~           8.5B   5.0       61* ││ context     80 ██████████████░░░ 10% of score     │
+│  ✗ DISK       67 gpt-oss-120b                Q4_K_M    102.0B/11.3B  60.0    ~41-58 ││ capability  42 ███████░░░░░░░░░░ 55% of score     │
+│                                                                                     ││ 8.5B parameters                                   │
+│                                                                                     ││ 61* tok/s measured on this machine                │
+│                                                                                     ││ 5.0 GiB to download · 7.0 GiB of GPU memory · ctx │
+│                                                                                     ││   32k                                             │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+╰  4 of 40 repos · disk: 40.0 GiB free · rate limited: HF_TOKEN gives more · sizes i… ╯╰───────────────────────────────────────────────────╯
+ Enter quants  / search  c copy pull command  C copy plan command  ? all keys

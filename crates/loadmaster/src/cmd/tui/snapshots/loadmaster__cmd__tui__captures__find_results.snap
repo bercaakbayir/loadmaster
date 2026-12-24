@@ -9,23 +9,23 @@ expression: all
 │ / qwen coder                                                                 │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭ models that run here ────────────────────────────────────────────────────────╮
-│  FIT       REPO                 QUANT     PARAMS  SIZE   CTX   GPU     TOK/S │
-│ ▌● GPU     bartowski/Qwen3-30B… Q4_K_M     28.9B  17.0   32k  19.0     41-58 │
-│  ● GPU     unsloth/Qwen3-Coder… Q4_K_M     30.6B  18.0   32k  20.0     41-58 │
-│  ● GPU     Qwen/Qwen3-8B-GGUF   Q4_K_M~     8.5B   5.0   32k   7.0     41-58 │
-│  ◐ OFFLOAD ggml-org/gpt-oss-12… Q4_K_M    102.0B  60.0   32k  62.0     41-58 │
+│  FIT       SCORE MODEL                QUANT           PARAMS  SIZE     TOK/S │
+│ ▌● GPU        70 Qwen3-30B-A3B        Q4_K_M      28.9B/3.2B  17.0    ~41-58 │
+│  ● GPU        71 Qwen3-Coder-30B-A3B… Q4_K_M      30.6B/3.4B  18.0    ~41-58 │
+│  ● GPU        64 Qwen3-8B             Q4_K_M~           8.5B   5.0       61* │
+│  ✗ DISK       67 gpt-oss-120b         Q4_K_M    102.0B/11.3B  60.0    ~41-58 │
 │                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-╰  4 results of 40 repos · sizes in GiB · rate limited: HF_TOKEN gives more  ──╯
+╰  4 of 40 repos · disk: 40.0 GiB free · rate limited: HF_TOKEN gives more · … ╯
+╭ score 70 of 100 ─────────────────────────────────────────────────────────────╮
+│ bartowski/Qwen3-30B-A3B-GGUF                                                 │
+│ fit        100 ████████████████████████████████████████████ 15% of score     │
+│ speed       83 █████████████████████████████████████░░░░░░░ 20% of score     │
+│ context     80 ███████████████████████████████████░░░░░░░░░ 10% of score     │
+│ capability  56 █████████████████████████░░░░░░░░░░░░░░░░░░░ 55% of score     │
+│ mixture of experts: 28.9B parameters, 3.2B active                            │
+│ ~41-58 tok/s estimated                                                       │
+│ 17.0 GiB to download · 19.0 GiB of GPU memory · ctx 32k                      │
+╰──────────────────────────────────────────────────────────────────────────────╯
  Enter quants  / search  c copy pull command  C copy plan command  ? all keys
 
 100x30
@@ -35,11 +35,11 @@ expression: all
 │ / qwen coder                                                                                     │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭ models that run here ────────────────────────────────────────────────────────────────────────────╮
-│  FIT       REPO                                  QUANT        PARAMS  SIZE   CTX   GPU     TOK/S │
-│ ▌● GPU     bartowski/Qwen3-30B-A3B-GGUF          Q4_K_M        28.9B  17.0   32k  19.0     41-58 │
-│  ● GPU     unsloth/Qwen3-Coder-30B-A3B-Instruct… Q4_K_M        30.6B  18.0   32k  20.0     41-58 │
-│  ● GPU     Qwen/Qwen3-8B-GGUF                    Q4_K_M~        8.5B   5.0   32k   7.0     41-58 │
-│  ◐ OFFLOAD ggml-org/gpt-oss-120b-GGUF            Q4_K_M       102.0B  60.0   32k  62.0     41-58 │
+│  FIT       SCORE MODEL                           QUANT              PARAMS  SIZE   CTX     TOK/S │
+│ ▌● GPU        70 Qwen3-30B-A3B                   Q4_K_M         28.9B/3.2B  17.0   32k    ~41-58 │
+│  ● GPU        71 Qwen3-Coder-30B-A3B-Instruct-1M Q4_K_M         30.6B/3.4B  18.0   32k    ~41-58 │
+│  ● GPU        64 Qwen3-8B                        Q4_K_M~              8.5B   5.0   32k       61* │
+│  ✗ DISK       67 gpt-oss-120b                    Q4_K_M       102.0B/11.3B  60.0   32k    ~41-58 │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
@@ -47,17 +47,17 @@ expression: all
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-╰  4 results of 40 repos · sizes in GiB · rate limited: HF_TOKEN gives more  ──────────────────────╯
+╰  4 of 40 repos · disk: 40.0 GiB free · rate limited: HF_TOKEN gives more · sizes in GiB  ────────╯
+╭ score 70 of 100 ─────────────────────────────────────────────────────────────────────────────────╮
+│ bartowski/Qwen3-30B-A3B-GGUF                                                                     │
+│ fit        100 ██████████████████████████████████████████████████ 15% of score                   │
+│ speed       83 █████████████████████████████████████████░░░░░░░░░ 20% of score                   │
+│ context     80 ████████████████████████████████████████░░░░░░░░░░ 10% of score                   │
+│ capability  56 ████████████████████████████░░░░░░░░░░░░░░░░░░░░░░ 55% of score                   │
+│ mixture of experts: 28.9B parameters, 3.2B active                                                │
+│ ~41-58 tok/s estimated                                                                           │
+│ 17.0 GiB to download · 19.0 GiB of GPU memory · ctx 32k                                          │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
  Enter quants  / search  c copy pull command  C copy plan command  ? all keys
 
 140x40
@@ -66,38 +66,38 @@ expression: all
 ╭ search the Hub ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ / qwen coder                                                                                                                             │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭ models that run here ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│  FIT       REPO                                                                          QUANT        PARAMS  SIZE   CTX   GPU     TOK/S │
-│ ▌● GPU     bartowski/Qwen3-30B-A3B-GGUF                                                  Q4_K_M        28.9B  17.0   32k  19.0     41-58 │
-│  ● GPU     unsloth/Qwen3-Coder-30B-A3B-Instruct-1M-GGUF                                  Q4_K_M        30.6B  18.0   32k  20.0     41-58 │
-│  ● GPU     Qwen/Qwen3-8B-GGUF                                                            Q4_K_M~        8.5B   5.0   32k   7.0     41-58 │
-│  ◐ OFFLOAD ggml-org/gpt-oss-120b-GGUF                                                    Q4_K_M       102.0B  60.0   32k  62.0     41-58 │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-╰  4 results of 40 repos · sizes in GiB · rate limited: HF_TOKEN gives more  ──────────────────────────────────────────────────────────────╯
+╭ models that run here ───────────────────────────────────────────────────────────────╮╭ score 70 of 100 ──────────────────────────────────╮
+│  FIT       SCORE MODEL                       QUANT           PARAMS  SIZE     TOK/S ││ bartowski/Qwen3-30B-A3B-GGUF                      │
+│ ▌● GPU        70 Qwen3-30B-A3B               Q4_K_M      28.9B/3.2B  17.0    ~41-58 ││ fit        100 █████████████████ 15% of score     │
+│  ● GPU        71 Qwen3-Coder-30B-A3B-Instru… Q4_K_M      30.6B/3.4B  18.0    ~41-58 ││ speed       83 ██████████████░░░ 20% of score     │
+│  ● GPU        64 Qwen3-8B                    Q4_K_M~           8.5B   5.0       61* ││ context     80 ██████████████░░░ 10% of score     │
+│  ✗ DISK       67 gpt-oss-120b                Q4_K_M    102.0B/11.3B  60.0    ~41-58 ││ capability  56 ██████████░░░░░░░ 55% of score     │
+│                                                                                     ││ mixture of experts: 28.9B parameters, 3.2B active │
+│                                                                                     ││ ~41-58 tok/s estimated                            │
+│                                                                                     ││ 17.0 GiB to download · 19.0 GiB of GPU memory ·   │
+│                                                                                     ││   ctx 32k                                         │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+╰  4 of 40 repos · disk: 40.0 GiB free · rate limited: HF_TOKEN gives more · sizes i… ╯╰───────────────────────────────────────────────────╯
  Enter quants  / search  c copy pull command  C copy plan command  ? all keys

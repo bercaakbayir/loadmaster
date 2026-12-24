@@ -369,6 +369,7 @@ impl App {
                 ("b", "bench"),
                 ("c", "copy command"),
                 ("Esc", "back"),
+                ("i", "alternatives"),
                 ("←→", "ctx"),
                 ("↑↓", "other model"),
                 ("Q", "print and quit"),
@@ -381,6 +382,7 @@ impl App {
                 keys.extend([
                     ("c", "copy command"),
                     ("Space", "mark"),
+                    ("i", "alternatives"),
                     ("U", "clean up"),
                     ("/", "filter"),
                     ("Q", "print and quit"),
@@ -474,6 +476,11 @@ impl App {
                         s.marks.insert(i);
                     }
                     self.models_move(1);
+                }
+            }
+            KeyCode::Char('i') => {
+                if let Some(i) = s.selected() {
+                    self.hub_instead(i);
                 }
             }
             KeyCode::Char('P') => self.set_open(),

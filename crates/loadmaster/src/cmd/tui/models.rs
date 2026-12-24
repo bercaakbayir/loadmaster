@@ -387,10 +387,12 @@ impl App {
                 ("Q", "print and quit"),
             ],
             None => {
-                let mut keys = vec![("Enter", "open"), ("a", "add to lock"), ("t", "test")];
+                let mut keys = vec![("Enter", "open")];
                 if s.marks.len() > 1 {
+                    keys.push(("C", "compare the marked"));
                     keys.push(("P", "plan the marked"));
                 }
+                keys.extend([("a", "add to lock"), ("t", "test")]);
                 keys.extend([
                     ("D", "remove"),
                     ("Space", "mark"),
@@ -435,7 +437,7 @@ impl App {
                     self.models_open(VIEWS[(i + 1) % VIEWS.len()].0);
                 }
                 // These are about the list, which does not show.
-                KeyCode::Char('/' | 's' | 'f' | ' ' | 'P' | 'U') | KeyCode::Enter => {}
+                KeyCode::Char('/' | 's' | 'f' | ' ' | 'P' | 'C' | 'U') | KeyCode::Enter => {}
                 _ if view == View::Layers && self.layers_key(key) => {}
                 _ => self.models_act(key),
             }
@@ -504,6 +506,7 @@ impl App {
                 }
             }
             KeyCode::Char('P') => self.set_open(),
+            KeyCode::Char('C') => self.compare_open(),
             KeyCode::Char('U') => self.upkeep.open = true,
             _ => {}
         }

@@ -259,6 +259,42 @@ fn local_models() {
     capture("library_empty", &mut a);
 }
 
+/// Models side by side: only the first is tested.
+#[test]
+fn the_comparison() {
+    at_home(
+        "captures::the_comparison",
+        |_| Vec::new(),
+        |home| {
+            let files = [
+                "qwen3-8b/Qwen3-8B-Q4_K_M.gguf",
+                "gemma-3-12b/gemma-3-12b-it-Q4_K_M.gguf",
+                "qwen3-30b-a3b/Qwen3-30B-A3B-Q4_K_M.gguf",
+                "llama-3.1-8b/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf",
+            ];
+            let of = |files: &[&str]| {
+                let mut a = super::tests::real_app(home);
+                let models = files.iter().map(|f| super::tests::model(f)).collect();
+                a.models_replace(models, Vec::new(), None);
+                a
+            };
+            let mut a = of(&files[..2]);
+            compare::tests::measured(&a, 0);
+            press(&mut a, KeyCode::Char('C'));
+            assert!(super::tests::last_said(&a).contains("mark two to four models"));
+            a.toast = None;
+            for (n, name) in [(2, "compare"), (4, "compare_four")] {
+                let mut a = of(&files[..n]);
+                press(&mut a, KeyCode::Home);
+                keys(&mut a, &" ".repeat(n));
+                press(&mut a, KeyCode::Char('C'));
+                wait_for(&mut a, "structured");
+                capture(name, &mut a);
+            }
+        },
+    );
+}
+
 #[test]
 fn the_layer_map() {
     let mut a = app("rtx 3090");

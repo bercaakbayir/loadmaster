@@ -16,7 +16,8 @@ expression: all
 │ │   Q           quit and print the launch command                          │ │
 │ │   e           the full plan (--explain)                                  │ │
 │ │   p           the layer map: where each layer runs                       │ │
-│ │   Space       mark a model for a set                                     │ │
+│ │   Space       mark a model, to compare or plan it with others            │ │
+│ │   C           compare the marked models, with a chart                    │ │
 │ │   P           plan the marked models together                            │ │
 │ │   U           clean up: newer files, identical files                     │ │
 │ │   /           filter by name                                             │ │
@@ -24,8 +25,7 @@ expression: all
 │ │   f           show: all, runnable, on GPU only, unused                   │ │
 │ │   ← →         context length (auto, 4k … 1M)                             │ │
 │ │   r           runtime: auto, llama.cpp, vLLM, exl3                       │ │
-│ │   g           GPU: auto (all NVIDIA), or one by index                    │ │
-╰ ╰ 20 of 34 lines · ↑↓ PgDn scroll · Esc close ─────────────────────────────╯─╯
+╰ ╰ 20 of 35 lines · ↑↓ PgDn scroll · Esc close ─────────────────────────────╯─╯
  Enter open  a add to lock  t test  D remove  Space mark  b bench  ? all keys
 
 100x30
@@ -43,7 +43,8 @@ expression: all
 │ │   Q           quit and print the launch command                                              │ │
 │ │   e           the full plan (--explain)                                                      │ │
 │ │   p           the layer map: where each layer runs                                           │ │
-│ │   Space       mark a model for a set                                                         │ │
+│ │   Space       mark a model, to compare or plan it with others                                │ │
+│ │   C           compare the marked models, with a chart                                        │ │
 │ │   P           plan the marked models together                                                │ │
 │ │   U           clean up: newer files, identical files                                         │ │
 │ │   /           filter by name                                                                 │ │
@@ -56,8 +57,7 @@ expression: all
 │ │ Every screen                                                                                 │ │
 │ │   1 … 4, Tab  Find, Library, Serve, History                                                  │ │
 │ │   ↑ ↓         select; PgUp and PgDn go faster, or scroll                                     │ │
-│ │   Esc         back; it never quits                                                           │ │
-╰─╰ 25 of 34 lines · ↑↓ PgDn scroll · Esc close ─────────────────────────────────────────────────╯─╯
+╰─╰ 25 of 35 lines · ↑↓ PgDn scroll · Esc close ─────────────────────────────────────────────────╯─╯
  Enter open  a add to lock  t test  D remove  Space mark  b bench  c copy command  ? all keys
 
 140x40
@@ -75,15 +75,16 @@ expression: all
 │             │   Q           quit and print the launch command                                                              │headroom 0.8 │
 │             │   e           the full plan (--explain)                                                                      │             │
 │             │   p           the layer map: where each layer runs                                                           │d buffers    │
-│             │   Space       mark a model for a set                                                                         │ures it      │
+│             │   Space       mark a model, to compare or plan it with others                                                │ures it      │
+│             │   C           compare the marked models, with a chart                                                        │             │
 │             │   P           plan the marked models together                                                                │             │
 │             │   U           clean up: newer files, identical files                                                         │             │
 │             │   /           filter by name                                                                                 │             │
 │             │   s           sort: fit, name, size, speed                                                                   │             │
 │             │   f           show: all, runnable, on GPU only, unused                                                       │             │
 │             │   ← →         context length (auto, 4k … 1M)                                                                 │             │
-│             │   r           runtime: auto, llama.cpp, vLLM, exl3                                                           │             │
-│             │   g           GPU: auto (all NVIDIA), or one by index                                                        │A3B-Q4_K_M.g │
+│             │   r           runtime: auto, llama.cpp, vLLM, exl3                                                           │A3B-Q4_K_M.g │
+│             │   g           GPU: auto (all NVIDIA), or one by index                                                        │             │
 │             │                                                                                                              │             │
 │             │ Every screen                                                                                                 │             │
 │             │   1 … 4, Tab  Find, Library, Serve, History                                                                  │             │
@@ -97,7 +98,6 @@ expression: all
 │             │ Only on the command line                                                                                     │             │
 │             │   lm import   take over a llama-swap configuration                                                           │             │
 │             │   lm probe    check that a model really emits tool calls                                                     │             │
-│             │   lm report   compare a plan with a real load, for an issue                                                  │             │
-│             ╰ Esc close ───────────────────────────────────────────────────────────────────────────────────────────────────╯             │
+│             ╰ 34 of 35 lines · ↑↓ PgDn scroll · Esc close ─────────────────────────────────────────────────────────────────╯             │
 ╰ sizes in GiB ─────────────────────────────────────────────────────────────────╯╰─────────────────────────────────────────────────────────╯
  Enter open  a add to lock  t test  D remove  Space mark  b bench  c copy command  i alternatives  U clean up  / filter  ? all keys

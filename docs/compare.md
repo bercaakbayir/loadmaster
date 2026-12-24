@@ -57,18 +57,55 @@ planned numbers.
 | `--state-db FILE` | Use another state database |
 | `--pretend "rtx 3090"` | Plan for other hardware. Measured numbers are then not shown |
 
+## With a chart
+
+In [`loadmaster tui`](tui.md#compare-models), mark two to four models in the Library with `Space` and
+press `C`. It shows this table and a spider chart, which says at a glance which model is lighter,
+faster or more capable:
+
+```text
+╭ compare · 2 models ────────────────────────── at ctx 40k ╮╭ chart ───────────────────────────────╮
+│              A Qwen3 8B        B Gemma 3 12B It          ││                speed                 │
+│ parameters   8.2 B             11.8 B                    ││                 ⢀A⠦⣀                 │
+│ active       8.2 B             11.8 B                    ││ tool calls   ⡀⡠⠔⠁ ⠁ ⠉⠒⢄⡀     memory  │
+│ quant        Q4_K_M            Q4_K_M                    ││          ⡀ ⢀⠔⠊   B⠁    ⠈⠑⠢⣀          │
+│ trained ctx  40960             131072                    ││        ⠂ ⡠⠒⠁      ⠓⠢  ⣀    ⠉⠒⢄⡀      │
+│ file size    4.9 GiB ✓         7.7 GiB                   ││    ⠄ ⠁⢀⠔⠉         ⠁    ⠉⠁ ⠠⢄⣀ ⠈⠑⠢A   │
+│ memory       11.7 GiB ✓        12.8 GiB                  ││  ⡁⠂A⣀⠔⠉           ⠁            ⠒B⡄⢹  │
+│  on the GPU  11.3 GiB          12.2 GiB                  ││  ⡀  ⠱⡀⠄           ⠁          ⠠ ⠈⠸ ⢸  │
+│ fit          GPU               GPU                       ││  ⡀   ⠘⡄ ⠁ ⠄       ⠁      ⠠ ⠈   ⢀  ⢸  │
+│ tok/s        112               ~73-101                   ││  ⡀    ⠘⢄    ⠂ ⡀   ⠁  ⢀ ⠐       ⠞  ⢸  │
+│ first token  48 ms             not tested                ││  ⡀     ⠈⢆       ⠂ ⠁⠐          ⢀   ⢸  │
+│ load time    3.2 s             not tested                ││  ⡀      ⠈⢆      ⠄ ⡁⠠         ⢀⠇   ⢸  │
+│ tool calls   part 5/6          not tested                ││  ⡀       BA⡀⠄ ⠁   ⡀  ⠈ ⠠          ⢸  │
+│ structured   pass 3/3          not tested                ││  ⡀      ⡀ ⠱⠈⠉⠒⠒⠤⢄A⡀      ⠐ B⢠⠃    ⢸  │
+│ requests 30d -                 -                         ││  ⡀  ⡀ ⠂    ⠁      ⠉⠉⠒⠒⠢⠤⢄⣀⣀⡠⠊⠐ ⢀  ⢸  │
+│                                                          ││  ⡀⠄         ⠰⡀    ⡀        ⠉⠉⠑⠒⠢⠤A⣸  │
+│ ✓ is the better value · ~ is an estimate                 ││   ⠁ ⠄        ⠑    ⡀    ⢀⠤⠂    ⢀ ⠐    │
+│ speed has no mark, because not every model has a         ││       ⠁ ⡀     ⠠⡀  ⡀    ⠁    ⠠        │
+│   measured one; the chart axis uses the estimates        ││ capability⠂ ⡀  ⠙  ⡀ ⢀⠔  ⠠ file size  │
+│ not tested: B · Esc goes back, and t tests the selected  ││               ⠄  B⡀⠐⠁ ⠈              │
+│   model                                                  ││               context                │
+│                                                          ││                                      │
+│                                                          ││ A ───── Qwen3 8B                     │
+│                                                          ││ B ── ── Gemma 3 12B It · not tested: │
+│                                                          ││         tool calls                   │
+╰──────────────────────────────────────────────────────────╯╰ further out is better ───────────────╯
+```
+
 ## The axes of `--json`
 
 `axes` has a value from 0 to 100 per model for `size`, `memory`, `speed`, `first_token`,
-`load_time`, `tools` and `output`. More is always better:
+`load_time`, `tools`, `output`, `context` and `capability`. More is always better:
 
 | Axis | Value |
 |---|---|
-| `speed` | 100 * value / the highest value |
+| `speed`, `context` | 100 * value / the highest value. `context` is the trained context |
 | `size`, `memory`, `first_token`, `load_time` | 100 * the lowest value / value |
 | `tools`, `output` | The percent of the checks that passed |
+| `capability` | The capability part of the [score](suggest.md): an estimate from the size and the quant, not a benchmark |
 
-So 100 is the best of the compared models, and 50 is half as fast or twice as heavy. A
+On the axes of the first two lines 100 is the best of the compared models, and 50 is half as fast or twice as heavy. A
 value that was not measured is `null`. When only some models have a measured speed, the
 `speed` axis uses the estimates of all of them. The rules are in
 [ADR 0041](decisions/0041-compare.md).

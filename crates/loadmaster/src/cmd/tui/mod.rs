@@ -15,6 +15,7 @@
 
 mod bench;
 mod charts;
+mod compare;
 #[cfg(test)]
 mod cuts;
 mod dialog;
@@ -381,6 +382,7 @@ enum Msg {
     Prepared(u64, Result<Box<super::pull::Download>, String>),
     History(u64, Result<history::Data, String>),
     Benches(Vec<loadmaster_state::bench::Run>),
+    Compared(u64, Result<Box<super::compare::Compared>, String>),
     /// The stores of the last scan, with the sizes of the models.
     Disk(Box<usage::Disk>),
     /// The use and the tests of the local models.
@@ -435,6 +437,7 @@ pub(crate) struct App {
     scanning: Option<Instant>,
     models: models::State,
     set: Option<set::State>,
+    compare: Option<compare::State>,
     served: served::State,
     hub: hub::State,
     get: Option<get::State>,
@@ -488,6 +491,7 @@ impl App {
             scanning: None,
             models: models::State::new(models),
             set: None,
+            compare: None,
             served: served::State::default(),
             hub: hub::State::default(),
             get: None,
@@ -578,6 +582,7 @@ impl App {
     fn replan(&mut self) {
         self.models_replan();
         self.set_replan();
+        self.compare_again();
         self.get_again();
     }
 
@@ -621,6 +626,7 @@ impl App {
                 Msg::Prepared(id, r) => self.get_prepared(id, r),
                 Msg::History(id, r) => self.history_read(id, r),
                 Msg::Benches(b) => self.benches = b,
+                Msg::Compared(id, r) => self.compare_read(id, r),
                 Msg::Disk(d) => self.usage_disk(*d),
                 Msg::Usage(r) => self.usage_read(r),
                 Msg::Done(Ok(s)) => {
@@ -797,6 +803,7 @@ impl App {
             Screen::Find if self.get.is_some() => self.get_key(key),
             Screen::Find => self.hub_key(key),
             Screen::Library if self.set.is_some() => self.set_key(key),
+            Screen::Library if self.compare.is_some() => self.compare_key(key),
             Screen::Library if self.upkeep.open => self.upkeep_key(key),
             Screen::Library => self.models_key(key),
             Screen::Serve => self.served_key(key),
@@ -810,6 +817,7 @@ impl App {
         let closed = match self.screen {
             Screen::Library => {
                 self.set.take().is_some()
+                    || self.compare.take().is_some()
                     || std::mem::take(&mut self.upkeep.open)
                     || self.models.open.take().is_some()
                     || self.models_unfilter()
@@ -957,6 +965,15 @@ impl App {
                     ("PgUp PgDn", "scroll"),
                 ],
             ),
+            Screen::Library if self.compare.is_some() => (
+                "Library: compare the marked models",
+                &[
+                    ("↑ ↓", "scroll the table"),
+                    ("← →", "context length to compare at (auto, 4k … 1M)"),
+                    ("g", "GPU: auto (all NVIDIA), or one by index"),
+                    ("Esc", "back to the list"),
+                ],
+            ),
             Screen::Library if self.upkeep.open => (
                 "Library: clean up",
                 &[
@@ -1011,7 +1028,8 @@ impl App {
                     ("Q", "quit and print the launch command"),
                     ("e", "the full plan (--explain)"),
                     ("p", "the layer map: where each layer runs"),
-                    ("Space", "mark a model for a set"),
+                    ("Space", "mark a model, to compare or plan it with others"),
+                    ("C", "compare the marked models, with a chart"),
                     ("P", "plan the marked models together"),
                     ("U", "clean up: newer files, identical files"),
                     ("/", "filter by name"),
@@ -1070,6 +1088,9 @@ impl App {
                 keys
             }
             Screen::Library if self.set.is_some() => self.set_keys(),
+            Screen::Library if self.compare.is_some() => {
+                vec![("←→", "ctx"), ("↑↓", "scroll"), ("Esc", "back")]
+            }
             Screen::Library if self.upkeep.open => self.upkeep_keys(),
             Screen::Library => self.models_keys(),
             Screen::Serve => self.served_keys(),
@@ -1111,6 +1132,7 @@ impl App {
             Screen::Find if self.get.is_some() => self.get_draw(f, body),
             Screen::Find => self.hub_draw(f, body),
             Screen::Library if self.set.is_some() => self.set_draw(f, body),
+            Screen::Library if self.compare.is_some() => self.compare_draw(f, body),
             Screen::Library if self.upkeep.open => self.upkeep_draw(f, body),
             Screen::Library => self.models_draw(f, body),
             Screen::Serve => self.served_draw(f, body),

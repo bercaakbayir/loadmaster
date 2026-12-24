@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::bail;
+use loadmaster_hw::{Gpu, HwSnapshot};
 use loadmaster_lock::Lockfile;
 use loadmaster_model::ModelInfo;
 use loadmaster_plan::{Error as PlanError, NoFit, Plan, PlanRequest, explain::gib1};
@@ -58,7 +59,7 @@ enum Better {
 /// Where a value comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Source {
+pub(crate) enum Source {
     /// The model's header.
     Fact,
     /// The plan at the common context.
@@ -73,12 +74,12 @@ enum Source {
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct Cell {
-    text: String,
+pub(crate) struct Cell {
+    pub(crate) text: String,
     value: Option<f64>,
-    source: Source,
+    pub(crate) source: Source,
     /// The better value of the row.
-    best: bool,
+    pub(crate) best: bool,
     /// What the row is judged and scaled by, when it is not `value`.
     #[serde(skip)]
     rank: Option<f64>,
@@ -115,25 +116,25 @@ impl Cell {
 }
 
 #[derive(Debug, Serialize)]
-struct Row {
-    row: &'static str,
+pub(crate) struct Row {
+    pub(crate) row: &'static str,
     #[serde(skip)]
     label: &'static str,
-    unit: Option<&'static str>,
+    pub(crate) unit: Option<&'static str>,
     /// Which value is better; `null` for a row that is only information.
     better: Option<Better>,
-    values: Vec<Cell>,
+    pub(crate) values: Vec<Cell>,
 }
 
 /// One axis of a chart: 0 to 100 per model, and more is always better.
 #[derive(Debug, Serialize)]
-struct Axis {
-    axis: &'static str,
-    values: Vec<Option<f64>>,
+pub(crate) struct Axis {
+    pub(crate) axis: &'static str,
+    pub(crate) values: Vec<Option<f64>>,
 }
 
-/// The rows a chart shows, in order.
-const AXES: [&str; 7] = [
+/// The axes for a chart, in order. Each is a row, besides `context` and `capability`.
+const AXES: [&str; 9] = [
     "size",
     "memory",
     "speed",
@@ -141,6 +142,8 @@ const AXES: [&str; 7] = [
     "load_time",
     "tools",
     "output",
+    "context",
+    "capability",
 ];
 
 #[derive(Serialize)]
@@ -521,9 +524,24 @@ fn scale(values: &[Option<f64>], better: Better) -> Vec<Option<f64>> {
         .collect()
 }
 
-fn axes(rows: &[Row]) -> Vec<Axis> {
+fn axes(subjects: &[Subject], rows: &[Row]) -> Vec<Axis> {
     AXES.iter()
         .filter_map(|name| {
+            let of = |f: &dyn Fn(&ModelInfo) -> f64| -> Vec<Option<f64>> {
+                subjects.iter().map(|s| Some(f(&s.info))).collect()
+            };
+            let known = match *name {
+                "context" => Some(scale(&of(&|m| f64::from(m.n_ctx_train)), Better::More)),
+                // The part of the score (ADR 0035), which is on this scale already.
+                "capability" => Some(of(&|m| {
+                    let bits = m.weight_bytes as f64 * 800.0 / (m.n_params as f64).max(1.0);
+                    f64::from(loadmaster_plan::score::capability(m.n_params, bits as u32))
+                })),
+                _ => None,
+            };
+            if let Some(values) = known {
+                return Some(Axis { axis: name, values });
+            }
             let r = rows.iter().find(|r| r.row == *name)?;
             let values = match *name {
                 // Already a share of all checks, the same for every comparison.
@@ -645,39 +663,49 @@ fn table(names: &[String], rows: &[Row], style: crate::ui::Style) -> String {
     o
 }
 
-pub fn run(a: Args) -> anyhow::Result<ExitCode> {
-    let snap = super::snapshot(&a.hw)?;
-    // The same GPUs as `plan`.
-    let (gpu, extra_gpus) = super::pick_gpus(&snap, "auto")?;
-    let mut models = Vec::new();
-    for arg in &a.models {
-        match super::open_target(arg, a.offline, true)? {
-            super::Target::Model(m, _) => models.push((arg.clone(), *m)),
-            super::Target::Repo { spec, files } => {
-                let quants = loadmaster_store::quants::repo_quants(&files);
-                let names: Vec<_> = quants.iter().map(|q| q.file.as_str()).collect();
-                bail!(
-                    "{arg} has more than one model file; name one, as hf://{}/FILE: {}",
-                    spec.repo,
-                    names.join(", ")
-                );
-            }
-        }
-    }
+/// The machine and the files that a comparison reads.
+pub(crate) struct Place {
+    pub(crate) snap: HwSnapshot,
+    /// The GPUs of the plans.
+    pub(crate) gpu: Gpu,
+    pub(crate) extra_gpus: Vec<Gpu>,
+    /// Not this machine: what was measured here does not count.
+    pub(crate) pretend: bool,
+    /// The common context; `None` for the largest that all models take.
+    pub(crate) ctx: Option<u32>,
+    pub(crate) lock: PathBuf,
+    pub(crate) state: super::StateArgs,
+}
+
+/// Models side by side: what the table, `--json` and the view of the TUI show.
+pub(crate) struct Compared {
+    heads: Vec<Head>,
+    pub(crate) gpus: String,
+    pub(crate) ctx: u32,
+    /// The titles of the models, each one different.
+    pub(crate) names: Vec<String>,
+    pub(crate) rows: Vec<Row>,
+    pub(crate) axes: Vec<Axis>,
+    pub(crate) notes: Vec<String>,
+    commands: Vec<String>,
+}
+
+/// Compare models that are each given as an argument and a header.
+pub(crate) fn compare(models: Vec<(String, ModelInfo)>, at: &Place) -> anyhow::Result<Compared> {
     let plan = |m: &ModelInfo, ctx: Option<u32>| {
         let req = PlanRequest {
             ctx,
             runtime: super::default_runtime(m),
-            extra_gpus: extra_gpus.clone(),
+            extra_gpus: at.extra_gpus.clone(),
             ..PlanRequest::default()
         };
-        match loadmaster_plan::plan(m, &snap, &gpu, &req) {
+        match loadmaster_plan::plan(m, &at.snap, &at.gpu, &req) {
             Ok(p) => Ok(Ok(Box::new(p))),
             Err(PlanError::CannotFit(n)) => Ok(Err(n)),
             Err(e) => Err(anyhow::Error::from(e).context(model_name(m))),
         }
     };
-    let ctx = match a.ctx {
+    let ctx = match at.ctx {
         Some(c) => c,
         None => {
             // What `plan` picks for a model is the largest context it takes on this machine.
@@ -695,10 +723,9 @@ pub fn run(a: Args) -> anyhow::Result<ExitCode> {
         }
     };
 
-    let pretend = a.hw.pretend.is_some() || gpu.name.contains("(pretend)");
-    let db = a.state.open_existing()?;
-    let lock = if a.lock.exists() {
-        Some(Lockfile::load(&a.lock)?)
+    let db = at.state.open_existing()?;
+    let lock = if at.lock.exists() {
+        Some(Lockfile::load(&at.lock)?)
     } else {
         None
     };
@@ -708,12 +735,12 @@ pub fn run(a: Args) -> anyhow::Result<ExitCode> {
         None => Vec::new(),
     };
     // `test` and `bench` run on one GPU, and name it like this.
-    let label = loadmaster_plan::explain::hw_label(&[&gpu]);
+    let label = loadmaster_plan::explain::hw_label(&[&at.gpu]);
     let mut subjects = Vec::new();
     for (arg, info) in models {
         let on_disk = info.path.exists();
         let measured = match &db {
-            Some(db) if on_disk && !pretend => {
+            Some(db) if on_disk && !at.pretend => {
                 measured(db, &super::model_key(&info.path), &label, ctx)?
             }
             _ => Measured::default(),
@@ -738,12 +765,9 @@ pub fn run(a: Args) -> anyhow::Result<ExitCode> {
 
     let names = titles(&subjects);
     let rows = rows(&subjects);
-    let commands = commands(&subjects, &rows);
-    let notes = notes(&subjects, &names, ctx, pretend);
-    let gpus: Vec<_> = std::iter::once(&gpu).chain(&extra_gpus).collect();
-    let gpus = loadmaster_plan::explain::hw_label(&gpus);
-    if a.json {
-        let heads: Vec<Head> = subjects
+    let gpus: Vec<_> = std::iter::once(&at.gpu).chain(&at.extra_gpus).collect();
+    Ok(Compared {
+        heads: subjects
             .iter()
             .map(|s| Head {
                 model: s.arg.clone(),
@@ -753,30 +777,70 @@ pub fn run(a: Args) -> anyhow::Result<ExitCode> {
                 on_disk: s.on_disk,
                 measured_ctx: s.measured.ctx,
             })
-            .collect();
+            .collect(),
+        gpus: loadmaster_plan::explain::hw_label(&gpus),
+        ctx,
+        axes: axes(&subjects, &rows),
+        notes: notes(&subjects, &names, ctx, at.pretend),
+        commands: commands(&subjects, &rows),
+        names,
+        rows,
+    })
+}
+
+pub fn run(a: Args) -> anyhow::Result<ExitCode> {
+    let snap = super::snapshot(&a.hw)?;
+    // The same GPUs as `plan`.
+    let (gpu, extra_gpus) = super::pick_gpus(&snap, "auto")?;
+    let mut models = Vec::new();
+    for arg in &a.models {
+        match super::open_target(arg, a.offline, true)? {
+            super::Target::Model(m, _) => models.push((arg.clone(), *m)),
+            super::Target::Repo { spec, files } => {
+                let quants = loadmaster_store::quants::repo_quants(&files);
+                let names: Vec<_> = quants.iter().map(|q| q.file.as_str()).collect();
+                bail!(
+                    "{arg} has more than one model file; name one, as hf://{}/FILE: {}",
+                    spec.repo,
+                    names.join(", ")
+                );
+            }
+        }
+    }
+    let at = Place {
+        pretend: a.hw.pretend.is_some() || gpu.name.contains("(pretend)"),
+        snap,
+        gpu,
+        extra_gpus,
+        ctx: a.ctx,
+        lock: a.lock,
+        state: a.state,
+    };
+    let c = compare(models, &at)?;
+    if a.json {
         let v = serde_json::json!({
             "compare": FORMAT,
-            "gpu": gpus,
-            "ctx": ctx,
-            "models": heads,
-            "rows": rows,
-            "axes": axes(&rows),
-            "notes": notes,
-            "commands": commands,
+            "gpu": c.gpus,
+            "ctx": c.ctx,
+            "models": c.heads,
+            "rows": c.rows,
+            "axes": c.axes,
+            "notes": c.notes,
+            "commands": c.commands,
         });
         println!("{}", serde_json::to_string_pretty(&v)?);
         return Ok(ExitCode::SUCCESS);
     }
     let style = crate::ui::style();
-    let mut o = format!("loadmaster compare · {gpus} · ctx {ctx}\n");
-    o.push_str(&table(&names, &rows, style));
+    let mut o = format!("loadmaster compare · {} · ctx {}\n", c.gpus, c.ctx);
+    o.push_str(&table(&c.names, &c.rows, style));
     o.push_str(&format!("{}\n", style.dim("✓ = the better value")));
-    for n in notes {
+    for n in c.notes {
         o.push_str(&format!("{}\n", style.dim(&n)));
     }
-    if !commands.is_empty() {
+    if !c.commands.is_empty() {
         o.push_str("to measure what is not tested:\n");
-        for c in commands {
+        for c in c.commands {
             o.push_str(&format!("  {c}\n"));
         }
     }

@@ -129,6 +129,7 @@ The panel also has three lines about the model on this machine:
 | `i` | Find lighter and stronger models than this one |
 | `c`, `Q` | Copy the launch command; quit and print it |
 | `s`, `f`, `/` | Sort, show only what fits or only what is unused, filter by name |
+| `Space`, then `C` | Mark two to four models, and compare them |
 | `Space`, then `P` | Mark models, and plan the marked ones together |
 | `U` | Clean up |
 
@@ -154,6 +155,50 @@ in the last 30 days. For these, the line below the list says how many bytes they
 model needs it, and the bytes that are free after it. Only `y` deletes. There is no undo. A model that
 the server has loaded, or that is in `models.lock`, is refused with the reason: take it out of
 `models.lock` in Serve with `x` `x` first. If a file changes while the question is open, nothing goes.
+
+### Compare models
+
+Mark two to four models with `Space` and press `C`. The table has the rows of [`compare`](compare.md),
+at one context for all models. `←` and `→` change that context.
+
+```text
+╭ compare · 2 models ────────────────────────── at ctx 40k ╮╭ chart ───────────────────────────────╮
+│              A Qwen3 8B        B Gemma 3 12B It          ││                speed                 │
+│ parameters   8.2 B             11.8 B                    ││                 ⢀A⠦⣀                 │
+│ active       8.2 B             11.8 B                    ││ tool calls   ⡀⡠⠔⠁ ⠁ ⠉⠒⢄⡀     memory  │
+│ quant        Q4_K_M            Q4_K_M                    ││          ⡀ ⢀⠔⠊   B⠁    ⠈⠑⠢⣀          │
+│ trained ctx  40960             131072                    ││        ⠂ ⡠⠒⠁      ⠓⠢  ⣀    ⠉⠒⢄⡀      │
+│ file size    4.9 GiB ✓         7.7 GiB                   ││    ⠄ ⠁⢀⠔⠉         ⠁    ⠉⠁ ⠠⢄⣀ ⠈⠑⠢A   │
+│ memory       11.7 GiB ✓        12.8 GiB                  ││  ⡁⠂A⣀⠔⠉           ⠁            ⠒B⡄⢹  │
+│  on the GPU  11.3 GiB          12.2 GiB                  ││  ⡀  ⠱⡀⠄           ⠁          ⠠ ⠈⠸ ⢸  │
+│ fit          GPU               GPU                       ││  ⡀   ⠘⡄ ⠁ ⠄       ⠁      ⠠ ⠈   ⢀  ⢸  │
+│ tok/s        112               ~73-101                   ││  ⡀    ⠘⢄    ⠂ ⡀   ⠁  ⢀ ⠐       ⠞  ⢸  │
+│ first token  48 ms             not tested                ││  ⡀     ⠈⢆       ⠂ ⠁⠐          ⢀   ⢸  │
+│ load time    3.2 s             not tested                ││  ⡀      ⠈⢆      ⠄ ⡁⠠         ⢀⠇   ⢸  │
+│ tool calls   part 5/6          not tested                ││  ⡀       BA⡀⠄ ⠁   ⡀  ⠈ ⠠          ⢸  │
+│ structured   pass 3/3          not tested                ││  ⡀      ⡀ ⠱⠈⠉⠒⠒⠤⢄A⡀      ⠐ B⢠⠃    ⢸  │
+│ requests 30d -                 -                         ││  ⡀  ⡀ ⠂    ⠁      ⠉⠉⠒⠒⠢⠤⢄⣀⣀⡠⠊⠐ ⢀  ⢸  │
+│                                                          ││  ⡀⠄         ⠰⡀    ⡀        ⠉⠉⠑⠒⠢⠤A⣸  │
+│ ✓ is the better value · ~ is an estimate                 ││   ⠁ ⠄        ⠑    ⡀    ⢀⠤⠂    ⢀ ⠐    │
+│ speed has no mark, because not every model has a         ││       ⠁ ⡀     ⠠⡀  ⡀    ⠁    ⠠        │
+│   measured one; the chart axis uses the estimates        ││ capability⠂ ⡀  ⠙  ⡀ ⢀⠔  ⠠ file size  │
+│ not tested: B · Esc goes back, and t tests the selected  ││               ⠄  B⡀⠐⠁ ⠈              │
+│   model                                                  ││               context                │
+│                                                          ││                                      │
+│                                                          ││ A ───── Qwen3 8B                     │
+│                                                          ││ B ── ── Gemma 3 12B It · not tested: │
+│                                                          ││         tool calls                   │
+╰──────────────────────────────────────────────────────────╯╰ further out is better ───────────────╯
+```
+
+The spider chart has six axes: speed, memory, file size, context, capability and tool calls. Further
+out is better on each axis, so a small file is far out on `file size`. The chart shows the
+models against each other: its values do not compare with those of another set of models.
+
+- Each model has a letter, a line style and a colour. The legend has all three.
+- A model that has no value on an axis has no line to it, and the legend says `not tested`. It is
+  never drawn as 0. `t` in the list tests a model.
+- The chart needs a terminal of 100x24. A smaller one shows the table and the legend.
 
 ### Several models together
 

@@ -321,7 +321,7 @@ pub(super) mod tests {
     use super::*;
 
     /// A stored test with one part that is not perfect.
-    fn tested(path: &str, at: i64) -> Record {
+    pub(in crate::cmd::tui) fn tested(path: &str, at: i64) -> Record {
         let part = |name: &str, verdict: &str, numbers: &[(&str, f64)]| Part {
             part: name.into(),
             verdict: verdict.into(),

@@ -55,8 +55,8 @@ memory and is not lighter.
 
 ### The axes for a chart
 
-`--json` has `axes`: `size`, `memory`, `speed`, `first_token`, `load_time`, `tools` and
-`output`, each with one value per model from 0 to 100. More is always better.
+`--json` has `axes`: `size`, `memory`, `speed`, `first_token`, `load_time`, `tools`,
+`output`, `context` and `capability`, each with one value per model from 0 to 100. More is always better.
 
 - More is better in the row: `100 * value / best`.
 - Less is better in the row: `100 * best / value`. So the lightest model has 100, and one
@@ -64,7 +64,13 @@ memory and is not lighter.
 - `tools` and `output`: the percent of the checks that passed, not scaled by the others.
 - `speed`: the measured numbers when every model has one, else the middle of the estimate
   for every model.
+- `context`: the trained context, more is better. `capability`: that part of the score (ADR 0035),
+  which is on this scale already. Both are facts, so each model has a value. Their rows have no mark:
+  a longer context than the user needs is not better.
 - No value: `null`.
+
+The compare view of the TUI draws `speed`, `memory`, `size`, `context`, `capability` and `tools` as a
+spider chart for two to four models. No value is a gap, and the legend says `not tested`.
 
 A scale from the worst (0) to the best (100) was rejected. With two models it always gives 0
 and 100, also when they differ by 1%.

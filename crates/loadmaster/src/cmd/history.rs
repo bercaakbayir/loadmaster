@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 
 /// The version of the `--json` shape.
 const FORMAT: u32 = 1;
-const HOUR: i64 = 3600;
-const DAY: i64 = 24 * HOUR;
+pub(crate) const HOUR: i64 = 3600;
+pub(crate) const DAY: i64 = 24 * HOUR;
 
 /// Show how each model was used over time, and its resource fingerprint: memory, CPU, GPU,
 /// load time and speed, as `loadmaster up` measured them. Per model and in total.
@@ -93,7 +93,7 @@ fn parse_when(text: &str, now: i64) -> Option<i64> {
     Some(at + seconds)
 }
 
-fn label(s: &Summary) -> &str {
+pub(crate) fn label(s: &Summary) -> &str {
     if s.model == TOTAL { "total" } else { &s.model }
 }
 
@@ -111,7 +111,7 @@ fn measured_peak(s: &Summary) -> Option<(f64, &'static str)> {
 }
 
 /// The measured peak in percent of the planned footprint.
-fn of_plan(s: &Summary) -> Option<f64> {
+pub(crate) fn of_plan(s: &Summary) -> Option<f64> {
     let (peak, _) = measured_peak(s)?;
     (s.planned_bytes > 0).then(|| peak / s.planned_bytes as f64 * 100.0)
 }
@@ -160,7 +160,7 @@ fn summary_json(s: &Summary) -> Value {
 }
 
 /// `45s`, `12m`, `3h 20m`, `2d 4h`.
-fn duration(seconds: f64) -> String {
+pub(crate) fn duration(seconds: f64) -> String {
     let s = seconds.round() as u64;
     match s {
         0..=59 => format!("{s}s"),
@@ -194,15 +194,15 @@ fn table(out: &mut String, style: crate::ui::Style, head: &[&str], rows: &[Vec<S
 }
 
 /// `2026-12-22 10:00`.
-fn minute(at: i64) -> String {
+pub(crate) fn minute(at: i64) -> String {
     rfc3339(at as u64)[..16].replace('T', " ")
 }
 
-fn speed(s: &Summary) -> String {
+pub(crate) fn speed(s: &Summary) -> String {
     s.tok_s().map_or("-".into(), |v| format!("{v:.1}"))
 }
 
-fn first_token(s: &Summary) -> String {
+pub(crate) fn first_token(s: &Summary) -> String {
     s.ttft_ms().map_or("-".into(), |v| format!("{v:.0} ms"))
 }
 
@@ -251,12 +251,7 @@ fn render(
         &rows,
     );
     o.push('\n');
-    let gib = |v: Option<f64>| v.map_or("unknown".into(), |b| gib1(b as u64));
-    let percent = |v: Option<f64>| v.map_or("unknown".into(), |p| format!("{p:.0}%"));
-    let pair = |x: &Stat, f: &dyn Fn(Option<f64>) -> String| match x.n {
-        0 => "unknown".to_owned(),
-        _ => format!("{} / {}", f(x.max), f(x.mean())),
-    };
+    let (gib, percent) = (gib_text, percent_text);
     let rows: Vec<Vec<String>> = all
         .iter()
         .map(|s| {
@@ -377,6 +372,28 @@ fn render(
     o.lines().map(|l| format!("{}\n", l.trim_end())).collect()
 }
 
+/// The length of a period in the detail of a model: by hour for a range of two days or less,
+/// else by day.
+pub(crate) fn step(since: i64, until: i64) -> i64 {
+    if until - since <= 2 * DAY { HOUR } else { DAY }
+}
+
+/// The peak and the mean of a measured number, or `unknown` when the platform never gave it.
+pub(crate) fn pair(x: &Stat, f: &dyn Fn(f64) -> String) -> String {
+    match (x.max, x.mean()) {
+        (Some(max), Some(mean)) if x.n > 0 => format!("{} / {}", f(max), f(mean)),
+        _ => "unknown".to_owned(),
+    }
+}
+
+pub(crate) fn gib_text(bytes: f64) -> String {
+    gib1(bytes as u64)
+}
+
+pub(crate) fn percent_text(p: f64) -> String {
+    format!("{p:.0}%")
+}
+
 pub fn run(a: Args) -> anyhow::Result<ExitCode> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -391,9 +408,8 @@ pub fn run(a: Args) -> anyhow::Result<ExitCode> {
     if since >= until {
         bail!("the range is empty: --since is not before --until");
     }
-    // Reading the history does not create the database.
-    let path = loadmaster_state::locate(a.state.state_db.as_deref(), |k| std::env::var(k).ok())?;
-    let db = path.exists().then(|| a.state.open()).transpose()?;
+    let path = a.state.path()?;
+    let db = a.state.open_existing()?;
     let all = match &db {
         Some(db) => store::summaries(db, since, until)?,
         None => Vec::new(),
@@ -412,8 +428,7 @@ pub fn run(a: Args) -> anyhow::Result<ExitCode> {
             found
         }
     };
-    // By hour for a range of two days or less, else by day.
-    let step = if until - since <= 2 * DAY { HOUR } else { DAY };
+    let step = step(since, until);
     let detail = match (&db, one) {
         (Some(db), Some(s)) => Some((
             store::periods(db, &s.model, since, until, step)?,

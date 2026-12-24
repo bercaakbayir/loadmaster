@@ -513,6 +513,9 @@ fn measured(a: &Activity) -> Option<(String, u64)> {
     (!each.is_empty()).then(|| (each.join(", "), total))
 }
 
+/// What the live line says about a server that stops while responses run.
+pub const STOP_AT_ONCE: &str = "Ctrl-C stops at once";
+
 /// The live status line, in at most `width` columns: what the server does at this moment,
 /// with the memory of each model if there is room for it, else of all models together.
 pub fn live_line(a: &Activity, url: &str, width: usize) -> String {
@@ -532,7 +535,7 @@ fn live_options(a: &Activity, url: &str) -> Vec<String> {
         let mut line = "stopping".to_owned();
         if let Some(left) = a.grace_left {
             write!(line, " · waits {} more", seconds_live(left)).unwrap();
-            out.push(format!("{line} · Ctrl-C stops at once"));
+            out.push(format!("{line} · {STOP_AT_ONCE}"));
         }
         if !busy.is_empty() {
             let busy = busy.join(" | ");

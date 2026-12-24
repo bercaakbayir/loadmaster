@@ -39,6 +39,18 @@ enum Command {
         #[command(flatten)]
         hw: HwArgs,
     },
+    /// Manage your local models in one screen: what fits and how fast, the running server
+    /// live, downloads, bench, history and clean-up. `?` lists the keys. Enter on a model
+    /// prints its launch command and quits.
+    Tui {
+        /// Extra directories to scan for GGUF files and HF model directories.
+        #[arg(long)]
+        path: Vec<PathBuf>,
+        #[command(flatten)]
+        lock: LockArgs,
+        #[command(flatten)]
+        hw: HwArgs,
+    },
     /// Detect GPUs and usable memory.
     Gpu {
         #[arg(long)]
@@ -85,6 +97,11 @@ enum Command {
     Gc(cmd::gc::Args),
     Outdated(cmd::outdated::Args),
     History(cmd::history::Args),
+    Test(cmd::test::Args),
+    Compare(cmd::compare::Args),
+    Disk(cmd::disk::Args),
+    Rm(cmd::rm::Args),
+    Connect(cmd::connect::Args),
     /// A fake OpenAI-compatible runtime for tests.
     #[command(name = "__fake-runtime", hide = true)]
     FakeRuntime(cmd::fake::FakeArgs),
@@ -280,7 +297,7 @@ struct ReportArgs {
     hw: HwArgs,
 }
 
-#[derive(Args)]
+#[derive(Args, Clone, Default)]
 pub(crate) struct HwArgs {
     /// Plan for hardware you don't have: a card (`rtx 4090`, `r9700`), a Mac (`m4 pro 48gb`),
     /// an APU (`ryzen ai max 128gb`) or a size (`24GB`, `48GB-unified`), optionally with host
@@ -358,7 +375,7 @@ struct PlanArgs {
     hw: HwArgs,
 }
 
-#[derive(Args)]
+#[derive(Args, Clone)]
 struct SuggestArgs {
     /// Search term, matched against repo names (e.g. `qwen`, `gemma 12b`).
     query: Option<String>,
@@ -483,6 +500,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             wide,
             hw,
         } => cmd::scan::run(path, json, wide, &hw),
+        Command::Tui { path, lock, hw } => cmd::tui::run(path, lock.lock, &hw),
         Command::Gpu { json, hw } => cmd::gpu::run(json, &hw),
         Command::Plan(args) if !args.more_models.is_empty() => cmd::plan_set::run(args),
         Command::Plan(args) if args.update => cmd::lock::update(args),
@@ -520,6 +538,11 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Gc(args) => cmd::gc::run(args),
         Command::Outdated(args) => cmd::outdated::run(args),
         Command::History(args) => cmd::history::run(args),
+        Command::Test(args) => cmd::test::run(args),
+        Command::Compare(args) => cmd::compare::run(args),
+        Command::Disk(args) => cmd::disk::run(args),
+        Command::Rm(args) => cmd::rm::run(args),
+        Command::Connect(args) => cmd::connect::run(args),
         Command::FakeRuntime(args) => cmd::fake::run(args),
     }
 }

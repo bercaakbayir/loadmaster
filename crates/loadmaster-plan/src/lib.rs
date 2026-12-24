@@ -7,6 +7,7 @@ pub mod alternatives;
 pub mod emit;
 pub mod explain;
 pub mod footprint;
+pub mod score;
 pub mod set;
 pub mod speed;
 mod vllm;
@@ -97,6 +98,10 @@ pub struct PlanRequest {
     pub extra_gpus: Vec<Gpu>,
     /// Parallel slots (llama.cpp only).
     pub parallel: Parallel,
+    /// Evaluate this placement instead of searching for one (llama.cpp and exl3): the
+    /// footprint and speed of a split chosen by hand. The KV type is the best that fits at
+    /// it, unless `kv` forces one.
+    pub placement: Option<Placement>,
 }
 
 impl Default for PlanRequest {
@@ -110,6 +115,7 @@ impl Default for PlanRequest {
             mmproj_offload: true,
             extra_gpus: Vec::new(),
             parallel: Parallel::Unset,
+            placement: None,
         }
     }
 }
@@ -699,6 +705,38 @@ fn search_plan(
     let n_layer = model.n_layer;
     let mut st = State::default();
 
+    // 0. A placement chosen by hand: evaluate it, with the best KV type that fits there.
+    if let Some(pl) = req.placement {
+        let pl = Placement {
+            n_gpu_layers: pl.n_gpu_layers.min(n_layer + 1),
+            n_cpu_moe: if model.is_moe() {
+                pl.n_cpu_moe.min(n_layer)
+            } else {
+                0
+            },
+        };
+        let kv = req.kv.unwrap_or_else(|| {
+            kv_order
+                .iter()
+                .copied()
+                .filter(|&kv| kv != KvType::Q4_0)
+                .find(|&kv| s.eval(pl, ctx, kv).is_some_and(|c| s.fits(&c)))
+                .unwrap_or(kv_order[0])
+        });
+        if let Some(c) = s.eval(pl, ctx, kv) {
+            st.consider(
+                &s,
+                format!(
+                    "set by hand: -ngl {} --n-cpu-moe {}, {} KV",
+                    pl.n_gpu_layers,
+                    pl.n_cpu_moe,
+                    kv.flag()
+                ),
+                c,
+            );
+        }
+    }
+
     // 1. Everything on the GPU, best KV type first. On unified memory a KV type that only
     //    just fits is passed over for a smaller one (not q4_0) that leaves the RAM margin.
     let safe_kv = kv_order.iter().copied().find(|&kv| {
@@ -707,7 +745,7 @@ fn search_plan(
                 .is_some_and(|c| s.fits_safely(&c))
     });
     let mut tight_kv = Vec::new();
-    for &kv in &kv_order {
+    for &kv in kv_order.iter().filter(|_| req.placement.is_none()) {
         let Some(c) = s.eval(Placement::full(n_layer), ctx, kv) else {
             continue;
         };
@@ -725,7 +763,7 @@ fn search_plan(
 
     // 2. Offload with q8_0 KV (or the forced type): routed experts first for MoE, since
     //    they dominate bytes but not latency, then whole layers.
-    if st.chosen.is_none() && allow_offload {
+    if st.chosen.is_none() && allow_offload && req.placement.is_none() {
         let kv = match req.kv {
             Some(kv) => kv,
             None if kv_order.contains(&KvType::Q8_0) => KvType::Q8_0,
@@ -814,7 +852,13 @@ fn search_plan(
         ));
     }
 
-    let mut kv_reason = kv_reason(req.kv, &c, n_layer, &kv_order);
+    let mut kv_reason = match req.placement {
+        Some(_) if req.kv.is_none() => format!(
+            "placement set by hand; {} is the best KV type that fits there",
+            c.cfg.kv.flag()
+        ),
+        _ => kv_reason(req.kv, &c, n_layer, &kv_order),
+    };
     if !tight_kv.is_empty() {
         kv_reason = format!(
             "{} fits but would leave under {UNIFIED_RAM_MARGIN_PCT}% of available RAM unused; {} leaves that margin",

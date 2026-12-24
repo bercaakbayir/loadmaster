@@ -124,7 +124,33 @@ with llama-server on Apple Silicon. None of it is validated under real load on a
 - `up` says how it stops: how many responses it waits for, how much time they have left, and
   that a second Ctrl-C stops at once (ADR 0031, `docs/stop.md`).
 
+### Added (one screen)
+- `loadmaster tui`: one screen to manage local models (ADR 0033, `docs/tui.md`). Hardware
+  meters on top, six screens below, and every number from the code behind the command of the
+  same name. Downloads, `bench`, hashing and checks run in the background with their progress,
+  can be stopped, and quitting asks first.
+  - **Models**: every scanned model planned at the context (`←→`), runtime (`r`) and GPUs (`g`)
+    of your choice, with its footprint against the budget. Add it to `models.lock`, copy or
+    print its command, measure it with `bench` next to the estimate, or mark several, plan
+    them together and save them as a group.
+  - **Served**: the server, live. Each model's state, tok/s, time to first token, requests in
+    flight and waiting, CPU, GPU and memory against the plan; the memory bar; and the events
+    in the words of `up`. Start it (with a group), load, unload, stop, or stop at once.
+  - **Hub**: the `suggest` search, the quants of a repo or of an `ollama://` name with their
+    fit, and the download, after a question that shows the size and the free disk space.
+  - **Layers**: every layer on a GPU or the CPU; `+`/`−` and `[`/`]` move layers and MoE experts,
+    and memory, speed and the command follow.
+  - **History**: use and fingerprint per model and in total. **Upkeep**: models that changed
+    upstream, and duplicate files to link or delete, only the ones you choose.
+- `GET /loadmaster/events`: what the server does, one JSON object per event, with `?after=N` and
+  `?follow=true`. It never has prompt or response text (ADR 0034).
+- `loadmaster-plan`: `PlanRequest::placement` evaluates a given `-ngl`/`--n-cpu-moe`
+  instead of searching for one.
+- `report --from-log` reads `offloaded N/M layers to GPU`.
+
 ### Changed
+- The minimum Rust version is 1.89, which `rusqlite` already needed. The CI job for it now
+  really builds with that version.
 - `proxy.rs` and `metrics.rs` in `loadmaster-serve` are now `proxy/` (precheck, admit,
   observe) and `metrics/` (one source per kind of number). The `status` text is built from
   one file per section.

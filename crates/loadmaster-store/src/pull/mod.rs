@@ -8,6 +8,7 @@ pub mod ollama;
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -43,6 +44,9 @@ pub enum Error {
         got: String,
         want: String,
     },
+    /// `progress` said stop. The partial file stays, as for [`Error::Interrupted`].
+    #[error("{name}: the download was cancelled at {have} of {size} bytes; it resumes from there")]
+    Cancelled { name: String, have: u64, size: u64 },
     #[error("{name}: the server sent more than the {size} bytes the listing gives")]
     TooLong { name: String, size: u64 },
     #[error(
@@ -87,12 +91,13 @@ pub fn incomplete(dest: &Path) -> PathBuf {
 }
 
 /// Download `blob`, calling `open(offset)` for its bytes from `offset` on and
-/// `progress(bytes_on_disk)` as they arrive. A blob already at `dest` with the right size
+/// `progress(bytes_on_disk)` as they arrive, and while the bytes of an earlier run are read
+/// back; it can stop the download. A blob already at `dest` with the right size
 /// is left alone: both stores name a blob by its content hash.
 pub fn fetch_blob(
     blob: &Blob,
     open: &mut dyn FnMut(u64) -> Result<Body, Error>,
-    progress: &mut dyn FnMut(u64),
+    progress: &mut dyn FnMut(u64) -> ControlFlow<()>,
 ) -> Result<Status, Error> {
     let Blob {
         name,
@@ -101,7 +106,7 @@ pub fn fetch_blob(
         sha256,
     } = *blob;
     if dest.metadata().is_ok_and(|m| m.len() == size) {
-        progress(size);
+        let _ = progress(size);
         return Ok(Status::AlreadyOnDisk);
     }
     let part = incomplete(dest);
@@ -134,8 +139,17 @@ pub fn fetch_blob(
     };
     // The hash covers the whole file, so the bytes from the earlier run are read back once.
     let mut hasher = Sha256::new();
-    hash_into(&mut file, &mut hasher).map_err(io(&part))?;
-    progress(have);
+    let cancelled = |have| Error::Cancelled {
+        name: name.to_owned(),
+        have,
+        size,
+    };
+    if hash_into(&mut file, &mut hasher, &mut || progress(have))
+        .map_err(io(&part))?
+        .is_break()
+    {
+        return Err(cancelled(have));
+    }
 
     let mut tries = 0;
     let mut buf = vec![0u8; 1 << 16];
@@ -163,9 +177,12 @@ pub fn fetch_blob(
                             file.write_all(&buf[..n]).map_err(io(&part))?;
                             hasher.update(&buf[..n]);
                             have += n as u64;
-                            progress(have);
+                            let go_on = progress(have);
                             if have == size {
                                 break String::new();
+                            }
+                            if go_on.is_break() {
+                                return Err(cancelled(have));
                             }
                         }
                         Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
@@ -190,6 +207,9 @@ pub fn fetch_blob(
             }
             tracing::debug!(name, have, size, "stream broke ({broken}); resuming");
             std::thread::sleep(std::time::Duration::from_millis(200 * u64::from(tries)));
+            if progress(have).is_break() {
+                return Err(cancelled(have));
+            }
         }
     }
     file.flush().map_err(io(&part))?;
@@ -209,12 +229,20 @@ pub fn fetch_blob(
     Ok(status)
 }
 
-fn hash_into(file: &mut File, hasher: &mut Sha256) -> std::io::Result<()> {
+/// Hash the whole file, and ask `go_on` before each part of it.
+fn hash_into(
+    file: &mut File,
+    hasher: &mut Sha256,
+    go_on: &mut dyn FnMut() -> ControlFlow<()>,
+) -> std::io::Result<ControlFlow<()>> {
     file.seek(SeekFrom::Start(0))?;
     let mut buf = vec![0u8; 1 << 20];
     loop {
+        if go_on().is_break() {
+            return Ok(ControlFlow::Break(()));
+        }
         match file.read(&mut buf)? {
-            0 => return Ok(()),
+            0 => return Ok(ControlFlow::Continue(())),
             n => hasher.update(&buf[..n]),
         }
     }
@@ -267,7 +295,10 @@ mod tests {
         let status = fetch_blob(
             &blob,
             &mut source(&data, 4000, true, &mut asked),
-            &mut |n| seen.push(n),
+            &mut |n| {
+                seen.push(n);
+                ControlFlow::Continue(())
+            },
         )
         .unwrap();
         assert_eq!(status, Status::Downloaded);
@@ -281,7 +312,7 @@ mod tests {
         let status = fetch_blob(
             &blob,
             &mut source(&data, 4000, true, &mut asked),
-            &mut |_| {},
+            &mut |_| ControlFlow::Continue(()),
         )
         .unwrap();
         assert_eq!(status, Status::AlreadyOnDisk);
@@ -305,7 +336,7 @@ mod tests {
         let status = fetch_blob(
             &blob,
             &mut source(&data, usize::MAX >> 1, true, &mut asked),
-            &mut |_| {},
+            &mut |_| ControlFlow::Continue(()),
         )
         .unwrap();
         assert_eq!(status, Status::Resumed);
@@ -323,7 +354,7 @@ mod tests {
         fetch_blob(
             &blob,
             &mut source(&data, usize::MAX >> 1, false, &mut asked),
-            &mut |_| {},
+            &mut |_| ControlFlow::Continue(()),
         )
         .unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), data);
@@ -345,7 +376,7 @@ mod tests {
         let err = fetch_blob(
             &blob,
             &mut source(&data, 5000, true, &mut asked),
-            &mut |_| {},
+            &mut |_| ControlFlow::Continue(()),
         )
         .unwrap_err();
         assert!(matches!(err, Error::Hash { .. }), "{err}");
@@ -362,7 +393,7 @@ mod tests {
                     partial: true,
                 })
             },
-            &mut |_| {},
+            &mut |_| ControlFlow::Continue(()),
         )
         .unwrap_err();
         assert!(
@@ -371,5 +402,46 @@ mod tests {
         );
         assert!(err.to_string().contains("run the same command again"));
         assert_eq!(incomplete(&dest).metadata().unwrap().len(), 1000);
+    }
+
+    #[test]
+    fn a_cancelled_download_keeps_its_part_and_resumes() {
+        let dir = tempfile::tempdir().unwrap();
+        let data: Vec<u8> = (0..300_000u32).map(|i| (i % 239) as u8).collect();
+        let want = sha(&data);
+        let dest = dir.path().join(&want);
+        let blob = Blob {
+            name: "m.gguf",
+            dest: &dest,
+            size: data.len() as u64,
+            sha256: Some(&want),
+        };
+        let mut asked = Vec::new();
+        let err = fetch_blob(
+            &blob,
+            &mut source(&data, usize::MAX >> 1, true, &mut asked),
+            &mut |n| {
+                if n > 100_000 {
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(())
+                }
+            },
+        )
+        .unwrap_err();
+        let Error::Cancelled { have, .. } = err else {
+            panic!("{err}");
+        };
+        assert!(have > 100_000 && have < 300_000);
+        assert_eq!(incomplete(&dest).metadata().unwrap().len(), have);
+        let mut asked = Vec::new();
+        let status = fetch_blob(
+            &blob,
+            &mut source(&data, usize::MAX >> 1, true, &mut asked),
+            &mut |_| ControlFlow::Continue(()),
+        )
+        .unwrap();
+        assert_eq!((status, asked), (Status::Resumed, vec![have]));
+        assert_eq!(std::fs::read(&dest).unwrap(), data);
     }
 }

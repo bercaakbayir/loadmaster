@@ -566,6 +566,26 @@ fn every_0_4_command_has_a_one_line_help_text() {
 }
 
 #[test]
+fn commands_not_built_yet_exit_3_and_say_so() {
+    let help = stdout(&run(&["--help"]));
+    for name in ["test", "compare", "disk", "rm", "connect"] {
+        let o = run(&[name]);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(3), "{name}: {err}");
+        assert!(
+            err.contains(&format!("`loadmaster {name}` is not built yet")),
+            "{name}: {err}"
+        );
+        assert!(o.stdout.is_empty(), "{name}");
+        let line = help
+            .lines()
+            .find(|l| l.trim_start().starts_with(&format!("{name} ")))
+            .unwrap_or_else(|| panic!("{name} not in:\n{help}"));
+        assert!(line.trim().len() > name.len() + 10, "{line}");
+    }
+}
+
+#[test]
 fn history_of_no_database_is_empty_and_creates_no_file() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("state.db");

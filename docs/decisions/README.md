@@ -54,3 +54,21 @@ feature, and its row gets a link then. A new decision outside this list starts a
 | [0030](0030-up-console.md) | `up` says what it is doing: events and a live status line |
 | [0031](0031-stop.md) | `up` stops quickly and says what it waits for |
 | [0032](0032-windows-file-identity.md) | `gc` recognises hard links on Windows |
+| [0033](0033-tui.md) | `loadmaster tui`: manage local models in one screen |
+| [0034](0034-events-endpoint.md) | `/loadmaster/events`: what the server does, for a client |
+
+## Reserved for 0.5.0
+
+These numbers are taken by the 0.5.0 work. Each ADR is written by the task that builds the
+feature, and its row gets a link then. A new decision outside this list starts at 0043.
+
+| ADR | Reserved for |
+|---|---|
+| 0035 | Model score |
+| 0036 | Speed from measurements and calibration |
+| 0037 | Requests per project |
+| 0038 | Disk report and removal |
+| 0039 | `connect`: connection details for a project |
+| 0040 | `test`: one command to test a model |
+| 0041 | `compare`: models side by side |
+| 0042 | TUI: four screens |

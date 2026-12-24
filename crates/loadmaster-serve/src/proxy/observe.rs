@@ -1,4 +1,4 @@
-//! Stage 3: wraps the response stream on its way back to the client.
+//! Stage 4: wraps the response stream on its way back to the client.
 //!
 //! It keeps the lease for as long as the body streams, so the model is not evicted
 //! mid-stream. It also measures the response for the traffic metrics (ADR 0019): the time

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, oneshot, watch};
 
+use crate::event_log::EventLog;
 use crate::events::{
     Activity, Blocker, Cause, Cut, Event, ModelActivity, Sink, StopReason, Unload, Wait,
 };
@@ -117,7 +118,8 @@ struct Model {
     lru: AtomicU64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Error {
     #[error("no model named `{0}`")]
     Unknown(String),
@@ -257,6 +259,8 @@ pub struct Supervisor {
     context: std::sync::OnceLock<crate::context::Table>,
     /// Told about each step; unset: nobody listens.
     events: std::sync::OnceLock<Sink>,
+    /// The newest events, for `/loadmaster/events`.
+    pub(crate) log: EventLog,
     stage: watch::Sender<Stage>,
     /// A model got ready or was unloaded since the last memory report.
     memory_changed: AtomicBool,
@@ -279,8 +283,10 @@ impl Supervisor {
     }
 
     pub(crate) fn emit(&self, event: impl FnOnce() -> Event) {
+        let event = event();
+        self.log.push(&event);
         if let Some(sink) = self.events.get() {
-            sink(event());
+            sink(event);
         }
     }
 
@@ -497,6 +503,7 @@ impl Supervisor {
             metrics: Metrics::new(&names),
             context: std::sync::OnceLock::new(),
             events: std::sync::OnceLock::new(),
+            log: EventLog::new(),
             stage: watch::Sender::new(Stage::Serving),
             memory_changed: AtomicBool::new(false),
         })
@@ -558,9 +565,7 @@ impl Supervisor {
             outcome: Outcome::Left,
         };
         self.pump();
-        if self.events.get().is_some() {
-            self.report_wait(idx, seq, &cause);
-        }
+        self.report_wait(idx, seq, &cause);
         let answer = match tokio::time::timeout(self.queue_timeout, &mut ticket.rx).await {
             Ok(answer) => answer.unwrap_or(Err(Error::Closed)),
             Err(_) => {

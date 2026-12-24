@@ -99,3 +99,56 @@ pub(crate) fn run(conn: &Connection, path: &Path, groups: &[Group]) -> Result<()
     }
     tx.commit().map_err(sqlite)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Group;
+    use crate::{Db, GROUPS, bench, clients, history, samples, tests as test_records};
+
+    /// A database that 0.4.0 wrote opens with this build: its rows stay, and the `tests`
+    /// and `clients` groups can add their tables to it.
+    #[test]
+    fn a_0_4_0_database_takes_the_new_table_groups() {
+        // What 0.4.0 released: one migration of `bench` and of `history`, none of `samples`.
+        let released = |g: Group, n: usize| Group {
+            migrations: &g.migrations[..n],
+            ..g
+        };
+        let old = [
+            released(bench::GROUP, 1),
+            released(samples::GROUP, 0),
+            released(history::GROUP, 1),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.db");
+        let db = Db::open_with(&path, &old).unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO history_hours (hour, model, requests) VALUES (1, 'a', 7)",
+                [],
+            )
+            .unwrap();
+        drop(db);
+
+        let db = Db::open(&path).unwrap();
+        let kept = "SELECT requests FROM history_hours WHERE model = 'a'";
+        let requests = |db: &Db| -> i64 { db.conn().query_row(kept, [], |r| r.get(0)).unwrap() };
+        assert_eq!(requests(&db), 7);
+        drop(db);
+
+        for new in [test_records::GROUP, clients::GROUP] {
+            assert!(GROUPS.iter().any(|g| g.name == new.name), "{}", new.name);
+            // The next migration of the group applies to this file.
+            let mut migrations = new.migrations.to_vec();
+            migrations.push("CREATE TABLE seam (n INTEGER); DROP TABLE seam");
+            let next = Group {
+                migrations: migrations.leak(),
+                ..new
+            };
+            let db = Db::open_with(&path, &[next]).unwrap();
+            let have = super::versions(db.conn()).unwrap();
+            assert_eq!(have[new.name] as usize, next.migrations.len());
+            assert_eq!(requests(&db), 7);
+        }
+    }
+}

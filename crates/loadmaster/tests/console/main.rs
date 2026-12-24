@@ -2,6 +2,7 @@
 //! What `loadmaster up` prints while it runs (ADR 0030), with fake runtimes: to a file, with
 //! `--quiet`, to a reader that never reads, and on a pseudo-terminal.
 
+mod events;
 mod stop;
 
 use std::io::Read;

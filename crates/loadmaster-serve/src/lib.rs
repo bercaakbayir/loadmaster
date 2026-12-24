@@ -2,6 +2,7 @@
 //! health checks and `/metrics`.
 
 pub mod context;
+pub mod event_log;
 pub mod events;
 pub mod evict;
 pub mod memory;
@@ -141,7 +142,13 @@ pub async fn serve_recording(
                 let _ = tokio::time::timeout(LAST_BYTES, &mut server).await;
             }
         };
-        tokio::join!(sup.shutdown(), last_bytes);
+        let runtimes = async {
+            sup.shutdown().await;
+            // Whoever follows the events has them all now; an open answer would hold the
+            // server up.
+            sup.log.close();
+        };
+        tokio::join!(runtimes, last_bytes);
     };
     // A process that was killed is gone at once, unless a driver holds it.
     let killed = async {

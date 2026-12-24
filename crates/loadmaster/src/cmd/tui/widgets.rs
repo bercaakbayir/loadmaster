@@ -1,12 +1,11 @@
-//! Drawing helpers shared by the screens: the palette, meters, the memory bar, ANSI text
+//! Drawing helpers shared by the screens: the palette, panels, tables, text that fits, ANSI text
 //! from the plan crate, and the clipboard.
 
 use loadmaster_plan::Plan;
-use loadmaster_plan::explain::gib1;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Block, BorderType, Borders};
+use ratatui::widgets::{Block, BorderType, Borders, Cell, Paragraph, Row, Table, TableState};
 
 /// The palette. Named by role so the screens agree.
 pub(super) mod pal {
@@ -35,44 +34,210 @@ pub(super) fn bold(c: Color) -> Style {
     Style::default().fg(c).add_modifier(Modifier::BOLD)
 }
 
-/// A rounded panel with a title in the accent colour.
+/// A rounded panel with a title in the accent colour. Its text keeps one empty column at
+/// each border, so nothing looks cut by it.
 pub(super) fn panel(title: impl Into<String>) -> Block<'static> {
     Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(fg(pal::FAINT))
+        .padding(ratatui::widgets::Padding::horizontal(1))
         .title(Span::styled(
             format!(" {} ", title.into()),
             bold(pal::ACCENT),
         ))
 }
 
-/// A meter `width` cells wide, `ratio` full, coloured by how full it is.
-pub(super) fn meter(width: u16, ratio: f64) -> Vec<Span<'static>> {
-    let ratio = ratio.clamp(0.0, 1.0);
-    let full = ((f64::from(width) * ratio).round() as u16).min(width);
-    let c = if ratio > 0.9 {
-        pal::BAD
-    } else if ratio > 0.7 {
-        pal::WARN
-    } else {
-        pal::OK
-    };
-    vec![
-        Span::styled("━".repeat(full.into()), fg(c)),
-        // Another character, so the meter reads without colour.
-        Span::styled("─".repeat((width - full).into()), fg(pal::FAINT)),
-    ]
+/// The columns for text in a [`panel`] of this size.
+pub(super) fn inside(area: Rect) -> usize {
+    usize::from(area.width.saturating_sub(4))
 }
 
-fn term_color(key: &str) -> Color {
-    match key {
-        "weights" => pal::WEIGHTS,
-        "kv" => pal::KV,
-        "compute" => pal::COMPUTE,
-        "mmproj" => pal::MMPROJ,
-        _ => pal::OTHER,
+/// A note on the border of a panel, cut to its width.
+pub(super) fn note(text: impl Into<Line<'static>>, area: Rect) -> Line<'static> {
+    let mut line = cut_line(text.into(), inside(area));
+    line.spans.insert(0, Span::raw(" "));
+    line.spans.push(Span::raw(" "));
+    line
+}
+
+/// The title of a panel with several views: all their names, the open one in brackets.
+pub(super) fn views(names: &[&str], open: &str) -> Line<'static> {
+    let mut spans = vec![Span::raw(" ")];
+    for n in names {
+        spans.push(if *n == open {
+            Span::styled(format!("[{n}]"), bold(pal::ACCENT))
+        } else {
+            Span::styled(format!(" {n} "), fg(pal::MUTED))
+        });
     }
+    spans.push(Span::raw(" "));
+    Line::from(spans)
+}
+
+/// A panel with views instead of a title.
+pub(super) fn view_panel(names: &[&str], open: &str) -> Block<'static> {
+    Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(fg(pal::FAINT))
+        .padding(ratatui::widgets::Padding::horizontal(1))
+        .title(views(names, open))
+        .title_top(Line::from(Span::styled(" v next view ", fg(pal::MUTED))).right_aligned())
+}
+
+/// Text in at most `width` columns; `…` stands for what is left out.
+pub(super) fn cut(s: &str, width: usize) -> String {
+    crate::cmd::console::text::cut(s, width)
+}
+
+/// A line in at most `width` columns; `…` stands for what is left out.
+pub(super) fn cut_line(line: Line<'static>, width: usize) -> Line<'static> {
+    if line.width() <= width {
+        return line;
+    }
+    let mut out = Line::default().style(line.style);
+    let mut room = width;
+    for s in line.spans {
+        let n = s.content.chars().count();
+        // The last column is for the `…`: there is more text than room.
+        if n < room {
+            room -= n;
+            out.spans.push(s);
+            continue;
+        }
+        if room > 0 {
+            let text: String = s.content.chars().take(room - 1).chain(['…']).collect();
+            out.spans.push(Span::styled(text, s.style));
+        }
+        break;
+    }
+    out
+}
+
+/// Draw lines that are wrapped already. When there are more than fit, the panel says so,
+/// and `scroll` is kept in range.
+pub(super) fn scrolled(
+    f: &mut ratatui::Frame,
+    area: Rect,
+    block: Block<'static>,
+    lines: &[Line<'static>],
+    scroll: &mut usize,
+) {
+    let room = usize::from(area.height.saturating_sub(2));
+    *scroll = (*scroll).min(lines.len().saturating_sub(room));
+    let end = (*scroll + room).min(lines.len());
+    let block = if lines.len() > room {
+        block.title_bottom(Line::from(Span::styled(
+            format!(" {end} of {} lines · PgUp PgDn scroll ", lines.len()),
+            fg(pal::MUTED),
+        )))
+    } else {
+        block
+    };
+    f.render_widget(
+        Paragraph::new(lines[*scroll..end].to_vec()).block(block),
+        area,
+    );
+}
+
+/// A column of a [`table`].
+pub(super) struct Col {
+    head: &'static str,
+    width: Constraint,
+    right: bool,
+}
+
+impl Col {
+    pub(super) fn left(head: &'static str, width: u16) -> Self {
+        Col {
+            head,
+            width: Constraint::Length(width),
+            right: false,
+        }
+    }
+
+    /// Numbers are on the right, and so are their headings.
+    pub(super) fn right(head: &'static str, width: u16) -> Self {
+        Col {
+            right: true,
+            ..Col::left(head, width)
+        }
+    }
+
+    /// The column that takes the room that the others leave.
+    pub(super) fn rest(head: &'static str, least: u16) -> Self {
+        Col {
+            width: Constraint::Min(least),
+            ..Col::left(head, 0)
+        }
+    }
+}
+
+/// A table with a selected row. A cell that is too long for its column ends in `…`.
+pub(super) fn table(
+    f: &mut ratatui::Frame,
+    area: Rect,
+    block: Block<'static>,
+    cols: &[Col],
+    rows: Vec<Vec<Line<'static>>>,
+    state: &mut TableState,
+) {
+    let inner = block.inner(area);
+    // The mark of the selected row has a column of its own.
+    let room = Rect {
+        width: inner.width.saturating_sub(1),
+        height: 1,
+        ..inner
+    };
+    let widths = Layout::horizontal(cols.iter().map(|c| c.width))
+        .spacing(1)
+        .split(room);
+    let cell = |line: Line<'static>, i: usize| {
+        let line = cut_line(line, widths[i].width.into());
+        Cell::from(if cols[i].right {
+            line.right_aligned()
+        } else {
+            line
+        })
+    };
+    let head = cols.iter().enumerate();
+    let head = head.map(|(i, c)| cell(Line::from(Span::styled(c.head, bold(pal::MUTED))), i));
+    let rows = rows
+        .into_iter()
+        .map(|r| Row::new(r.into_iter().enumerate().map(|(i, l)| cell(l, i))));
+    let lengths = widths.iter().map(|w| Constraint::Length(w.width));
+    let table = Table::new(rows, lengths)
+        .header(Row::new(head))
+        .block(block)
+        .column_spacing(1)
+        .row_highlight_style(Style::default().bg(pal::SEL_BG))
+        .highlight_symbol(Span::styled("▌", fg(pal::ACCENT)));
+    f.render_stateful_widget(table, area, state);
+}
+
+/// Move the selected row of a table with `n` rows.
+pub(super) fn step(state: &mut TableState, n: usize, by: isize) {
+    if n > 0 {
+        let cur = state.selected().unwrap_or(0) as isize;
+        state.select(Some(
+            cur.saturating_add(by).clamp(0, n as isize - 1) as usize
+        ));
+    }
+}
+
+/// How far a key moves in a list: one row, ten, or to an end.
+pub(super) fn steps(key: ratatui::crossterm::event::KeyCode) -> Option<isize> {
+    use ratatui::crossterm::event::KeyCode;
+    Some(match key {
+        KeyCode::Up | KeyCode::Char('k') => -1,
+        KeyCode::Down | KeyCode::Char('j') => 1,
+        KeyCode::PageUp => -10,
+        KeyCode::PageDown => 10,
+        KeyCode::Home => isize::MIN / 2,
+        KeyCode::End => isize::MAX / 2,
+        _ => return None,
+    })
 }
 
 /// The memory that the plan may use, over all its GPUs.
@@ -82,94 +247,6 @@ pub(super) fn gpu_budget(p: &Plan) -> u64 {
     } else {
         p.budget
     }
-}
-
-/// Each term has its own character, so the bar reads without colour.
-fn term_glyph(key: &str) -> &'static str {
-    match key {
-        "weights" => "█",
-        "kv" => "▓",
-        "compute" => "▒",
-        "mmproj" => "#",
-        _ => "+",
-    }
-}
-
-fn term_label(key: &str) -> &str {
-    match key {
-        "weights" => "weights",
-        "kv" => "KV cache",
-        "compute" => "compute",
-        "mmproj" => "projector",
-        k => k,
-    }
-}
-
-/// The GPU side of a plan as a stacked bar against its budget, then a legend.
-pub(super) fn memory_bar(p: &Plan, width: u16) -> Vec<Line<'static>> {
-    let budget = gpu_budget(p).max(p.footprint.gpu_bytes).max(1);
-    let w = f64::from(width);
-    let mut spans = Vec::new();
-    let mut used_cells = 0u16;
-    for t in &p.footprint.gpu {
-        let cells = ((t.bytes as f64 / budget as f64) * w).round() as u16;
-        let cells = cells.min(width - used_cells).max(u16::from(t.bytes > 0));
-        let cells = cells.min(width - used_cells);
-        used_cells += cells;
-        spans.push(Span::styled(
-            term_glyph(t.key).repeat(cells.into()),
-            fg(term_color(t.key)),
-        ));
-    }
-    spans.push(Span::styled(
-        "░".repeat((width - used_cells).into()),
-        fg(pal::FAINT),
-    ));
-    // The legend, wrapped to the bar's width between items.
-    let mut items: Vec<(Color, &str, String)> = p
-        .footprint
-        .gpu
-        .iter()
-        .map(|t| {
-            (
-                term_color(t.key),
-                term_glyph(t.key),
-                format!("{} {}", term_label(t.key), gib1(t.bytes)),
-            )
-        })
-        .collect();
-    items.push((
-        pal::FAINT,
-        "░",
-        format!(
-            "free {}",
-            gib1(gpu_budget(p).saturating_sub(p.footprint.gpu_bytes))
-        ),
-    ));
-    let mut lines = vec![Line::from(spans)];
-    let mut cur: Vec<Span<'static>> = Vec::new();
-    let mut cur_w = 0usize;
-    for (c, glyph, text) in items {
-        let w = text.chars().count() + 4;
-        if cur_w > 0 && cur_w + w > usize::from(width) {
-            lines.push(Line::from(std::mem::take(&mut cur)));
-            cur_w = 0;
-        }
-        cur.push(Span::styled(format!("{glyph} "), fg(c)));
-        cur.push(Span::styled(
-            format!("{text}  "),
-            fg(if c == pal::FAINT {
-                pal::MUTED
-            } else {
-                pal::TEXT
-            }),
-        ));
-        cur_w += w;
-    }
-    if !cur.is_empty() {
-        lines.push(Line::from(cur));
-    }
-    lines
 }
 
 /// GiB with one decimal, without the unit: table cells.
@@ -267,14 +344,19 @@ pub(super) fn wrap(line: &Line<'static>, width: usize, indent: usize) -> Vec<Lin
     out
 }
 
+/// Each of `lines` in lines of at most `width` columns.
+pub(super) fn wrap_all(lines: &[Line<'static>], width: usize, indent: usize) -> Vec<Line<'static>> {
+    lines.iter().flat_map(|l| wrap(l, width, indent)).collect()
+}
+
 /// A panel's text for a state with nothing to show: what it is, then what to do.
 pub(super) fn hint_lines(head: &str, rest: &[&str]) -> Vec<Line<'static>> {
     let mut out = vec![
         Line::raw(""),
-        Line::from(Span::styled(format!("  {head}"), bold(pal::TEXT))),
+        Line::from(Span::styled(head.to_owned(), bold(pal::TEXT))),
     ];
     let rest = rest.iter();
-    out.extend(rest.map(|l| Line::from(Span::styled(format!("  {l}"), fg(pal::MUTED)))));
+    out.extend(rest.map(|l| Line::from(Span::styled((*l).to_owned(), fg(pal::MUTED)))));
     out
 }
 
@@ -463,6 +545,18 @@ mod tests {
         assert_eq!(text(wrap(&line, 14, 2)), ["one two three", "  four five"]);
         let word = Line::raw("a".repeat(25));
         assert_eq!(text(wrap(&word, 12, 2))[1], format!("  {}", "a".repeat(10)));
+    }
+
+    #[test]
+    fn what_does_not_fit_ends_in_an_ellipsis() {
+        let line = || Line::from(vec![Span::raw("one "), Span::raw("two"), Span::raw(" x")]);
+        let text = |w| cut_line(line(), w).to_string();
+        assert_eq!(text(9), "one two x");
+        assert_eq!(text(8), "one two…");
+        assert_eq!(text(7), "one tw…");
+        assert_eq!(text(4), "one…");
+        assert_eq!(text(1), "…");
+        assert_eq!(text(0), "");
     }
 
     #[test]

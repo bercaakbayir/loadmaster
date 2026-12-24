@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable     ←→ ctx auto  r runtime auto  g GPU auto
+╭  plan  explain  layers [speed] ───────────────────────────────── v next view ╮
+│ qwen3-30b-a3b                                                                │
+│                                                                              │
+│ estimated 56-118 tok/s at the settings above                                 │
+│                                                                              │
+│ Not measured on this machine yet.                                            │
+│ b runs the model with fixed prompts and stores its real speed. It takes some │
+│   minutes.                                                                   │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ v next view  a add to lock  b bench  c copy command  Esc back  ? all keys
+
+100x30
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                                    ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                         ←→ ctx auto  r runtime auto  g GPU auto
+╭  plan  explain  layers [speed] ───────────────────────────────────────────────────── v next view ╮
+│ qwen3-30b-a3b                                                                                    │
+│                                                                                                  │
+│ estimated 56-118 tok/s at the settings above                                                     │
+│                                                                                                  │
+│ Not measured on this machine yet.                                                                │
+│ b runs the model with fixed prompts and stores its real speed. It takes some minutes.            │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ v next view  a add to lock  b bench  c copy command  Esc back  ←→ ctx  ↑↓ other model  ? all keys
+
+140x40
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                                                                            ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                                                                 ←→ ctx auto  r runtime auto  g GPU auto
+╭  plan  explain  layers [speed] ───────────────────────────────────────────────────────────────────────────────────────────── v next view ╮
+│ qwen3-30b-a3b                                                                                                                            │
+│                                                                                                                                          │
+│ estimated 56-118 tok/s at the settings above                                                                                             │
+│                                                                                                                                          │
+│ Not measured on this machine yet.                                                                                                        │
+│ b runs the model with fixed prompts and stores its real speed. It takes some minutes.                                                    │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ v next view  a add to lock  b bench  c copy command  Esc back  ←→ ctx  ↑↓ other model  Q print and quit  ? all keys

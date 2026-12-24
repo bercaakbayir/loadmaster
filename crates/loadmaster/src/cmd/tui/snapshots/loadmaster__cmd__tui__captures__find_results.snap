@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+ loadmaster  [1 Find]  2 Library   3 Serve   4 History                ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable     ←→ ctx auto  r runtime auto  g GPU auto
+╭ search the Hub ──────────────────────────────────────────────────────────────╮
+│ / qwen coder                                                                 │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭ models that run here ────────────────────────────────────────────────────────╮
+│  FIT       REPO                 QUANT     PARAMS  SIZE   CTX   GPU     TOK/S │
+│ ▌● GPU     bartowski/Qwen3-30B… Q4_K_M     28.9B  17.0   32k  19.0     41-58 │
+│  ● GPU     unsloth/Qwen3-Coder… Q4_K_M     30.6B  18.0   32k  20.0     41-58 │
+│  ● GPU     Qwen/Qwen3-8B-GGUF   Q4_K_M~     8.5B   5.0   32k   7.0     41-58 │
+│  ◐ OFFLOAD ggml-org/gpt-oss-12… Q4_K_M    102.0B  60.0   32k  62.0     41-58 │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰  4 results of 40 repos · sizes in GiB · rate limited: HF_TOKEN gives more  ──╯
+ Enter quants  / search  c copy pull command  C copy plan command  ? all keys
+
+100x30
+ loadmaster  [1 Find]  2 Library   3 Serve   4 History                                    ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                         ←→ ctx auto  r runtime auto  g GPU auto
+╭ search the Hub ──────────────────────────────────────────────────────────────────────────────────╮
+│ / qwen coder                                                                                     │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭ models that run here ────────────────────────────────────────────────────────────────────────────╮
+│  FIT       REPO                                  QUANT        PARAMS  SIZE   CTX   GPU     TOK/S │
+│ ▌● GPU     bartowski/Qwen3-30B-A3B-GGUF          Q4_K_M        28.9B  17.0   32k  19.0     41-58 │
+│  ● GPU     unsloth/Qwen3-Coder-30B-A3B-Instruct… Q4_K_M        30.6B  18.0   32k  20.0     41-58 │
+│  ● GPU     Qwen/Qwen3-8B-GGUF                    Q4_K_M~        8.5B   5.0   32k   7.0     41-58 │
+│  ◐ OFFLOAD ggml-org/gpt-oss-120b-GGUF            Q4_K_M       102.0B  60.0   32k  62.0     41-58 │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+╰  4 results of 40 repos · sizes in GiB · rate limited: HF_TOKEN gives more  ──────────────────────╯
+ Enter quants  / search  c copy pull command  C copy plan command  ? all keys
+
+140x40
+ loadmaster  [1 Find]  2 Library   3 Serve   4 History                                                                            ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                                                                 ←→ ctx auto  r runtime auto  g GPU auto
+╭ search the Hub ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ / qwen coder                                                                                                                             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭ models that run here ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│  FIT       REPO                                                                          QUANT        PARAMS  SIZE   CTX   GPU     TOK/S │
+│ ▌● GPU     bartowski/Qwen3-30B-A3B-GGUF                                                  Q4_K_M        28.9B  17.0   32k  19.0     41-58 │
+│  ● GPU     unsloth/Qwen3-Coder-30B-A3B-Instruct-1M-GGUF                                  Q4_K_M        30.6B  18.0   32k  20.0     41-58 │
+│  ● GPU     Qwen/Qwen3-8B-GGUF                                                            Q4_K_M~        8.5B   5.0   32k   7.0     41-58 │
+│  ◐ OFFLOAD ggml-org/gpt-oss-120b-GGUF                                                    Q4_K_M       102.0B  60.0   32k  62.0     41-58 │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+╰  4 results of 40 repos · sizes in GiB · rate limited: HF_TOKEN gives more  ──────────────────────────────────────────────────────────────╯
+ Enter quants  / search  c copy pull command  C copy plan command  ? all keys

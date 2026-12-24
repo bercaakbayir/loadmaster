@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+ loadmaster  [1 Find]  2 Library   3 Serve   4 History                ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable     ←→ ctx auto  r runtime auto  g GPU auto
+╭ search the Hub ──────────────────────────────────────────────────────────────╮
+│ / qwen coder▏                                                                │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭ models that run here ────────────────────────────────────────────────────────╮
+│                                                                              │
+│ Find models that run on this machine.                                        │
+│ Enter shows popular models that fit, the best fit first.                     │
+│ / searches by name. A name like ollama://llama3.2 opens an Ollama model.     │
+│ Then Enter on a model shows its quants, and Enter on a quant downloads it.   │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ Enter search  Esc stop typing
+
+100x30
+ loadmaster  [1 Find]  2 Library   3 Serve   4 History                                    ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                         ←→ ctx auto  r runtime auto  g GPU auto
+╭ search the Hub ──────────────────────────────────────────────────────────────────────────────────╮
+│ / qwen coder▏                                                                                    │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭ models that run here ────────────────────────────────────────────────────────────────────────────╮
+│                                                                                                  │
+│ Find models that run on this machine.                                                            │
+│ Enter shows popular models that fit, the best fit first.                                         │
+│ / searches by name. A name like ollama://llama3.2 opens an Ollama model.                         │
+│ Then Enter on a model shows its quants, and Enter on a quant downloads it.                       │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ Enter search  Esc stop typing
+
+140x40
+ loadmaster  [1 Find]  2 Library   3 Serve   4 History                                                                            ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                                                                 ←→ ctx auto  r runtime auto  g GPU auto
+╭ search the Hub ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ / qwen coder▏                                                                                                                            │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭ models that run here ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│                                                                                                                                          │
+│ Find models that run on this machine.                                                                                                    │
+│ Enter shows popular models that fit, the best fit first.                                                                                 │
+│ / searches by name. A name like ollama://llama3.2 opens an Ollama model.                                                                 │
+│ Then Enter on a model shows its quants, and Enter on a quant downloads it.                                                               │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ Enter search  Esc stop typing

@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable     ←→ ctx 256k  r runtime auto  g GPU auto
+╭ models · 2 of 2 ──────────────────────────────────── s sort fit · f show all ╮
+│  FIT       MODEL                     QUANT      SIZE   CTX   GPU     TOK/S   │
+│ ▌· n/a     qwen3-30b-a3b             Q4_K_M     16.1     -     -         -   │
+│  · n/a     qwen3-8b                  Q4_K_M      4.9     -     -         -   │
+│                                                                              │
+╰ sizes in GiB ────────────────────────────────────────────────────────────────╯
+╭ qwen3-30b-a3b ───────────────────────────────────────────────────────────────╮
+│ qwen3moe · 30.5B params · Q4_K_M · trained ctx 40k · path                    │
+│                                                                              │
+│ Trained for 40960 tokens of context; pick a shorter one with ←.              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ Enter open  a add to lock  b bench  c copy command  Space mark  ? all keys
+
+100x30
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                                    ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                         ←→ ctx 256k  r runtime auto  g GPU auto
+╭ models · 2 of 2 ──────────────────────────────────────────────────────── s sort fit · f show all ╮
+│  FIT       MODEL                                  KIND   QUANT      SIZE   CTX   GPU     TOK/S   │
+│ ▌· n/a     qwen3-30b-a3b                          chat   Q4_K_M     16.1     -     -         -   │
+│  · n/a     qwen3-8b                               chat   Q4_K_M      4.9     -     -         -   │
+│                                                                                                  │
+╰ sizes in GiB ────────────────────────────────────────────────────────────────────────────────────╯
+╭ qwen3-30b-a3b ───────────────────────────────────────────────────────────────────────────────────╮
+│ qwen3moe · 30.5B params · Q4_K_M · trained ctx 40k · path                                        │
+│                                                                                                  │
+│ Trained for 40960 tokens of context; pick a shorter one with ←.                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ Enter open  a add to lock  b bench  c copy command  Space mark  U clean up  / filter  ? all keys
+
+140x40
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                                                                            ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                                                                 ←→ ctx 256k  r runtime auto  g GPU auto
+╭ models · 2 of 2 ───────────────────────────────────── s sort fit · f show all ╮╭ qwen3-30b-a3b ──────────────────────────────────────────╮
+│  FIT       MODEL                      QUANT      SIZE   CTX   GPU     TOK/S   ││ qwen3moe · 30.5B params · Q4_K_M · trained ctx 40k ·    │
+│ ▌· n/a     qwen3-30b-a3b              Q4_K_M     16.1     -     -         -   ││   path                                                  │
+│  · n/a     qwen3-8b                   Q4_K_M      4.9     -     -         -   ││                                                         │
+│                                                                               ││ Trained for 40960 tokens of context; pick a shorter one │
+│                                                                               ││   with ←.                                               │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+╰ sizes in GiB ─────────────────────────────────────────────────────────────────╯╰─────────────────────────────────────────────────────────╯
+ Enter open  a add to lock  b bench  c copy command  Space mark  U clean up  / filter  Q print and quit  ? all keys

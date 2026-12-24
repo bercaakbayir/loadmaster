@@ -7,14 +7,14 @@ use super::*;
 fn with_model(dir: &Path) -> (App, String) {
     let mut a = app_in("rtx 3090", dir.join("models.lock"));
     press(&mut a, KeyCode::Char('a'));
-    press(&mut a, KeyCode::Char('2'));
+    press(&mut a, KeyCode::Char('3'));
     a.toast = None;
     let name = a.served_names()[0].clone();
     (a, name)
 }
 
 /// The model as the server reports it while it answers.
-fn busy(name: &str) -> Value {
+pub(in crate::cmd::tui) fn busy(name: &str) -> Value {
     const GIB: u64 = 1 << 30;
     json!({
         "name": name, "state": "ready", "pid": 1, "port": 41001,
@@ -45,11 +45,52 @@ fn event(seq: u64, event: Event) -> Logged {
     }
 }
 
+/// A running server that loaded the model and answered: fixed times, for the captures.
+pub(in crate::cmd::tui) fn answered(a: &mut App, name: &str) {
+    a.served_status(Ok(vec![busy(name)]));
+    a.served.reader = Some(9);
+    let at = |seq, event| Logged {
+        seq,
+        at_ms: 1_798_000_000_000 + seq * 1000,
+        event,
+    };
+    let share: Memory = serde_json::from_value(busy(name)["memory"].clone()).unwrap();
+    let model = name.to_owned();
+    for (i, e) in [
+        Event::Loading {
+            model: model.clone(),
+            cause: Cause::Request,
+            bytes: 6 << 30,
+        },
+        Event::Memory(share),
+        Event::Ready {
+            model: model.clone(),
+            took: Duration::from_millis(3200),
+        },
+        Event::Finished {
+            model,
+            end: loadmaster_serve::events::End::Complete(200),
+            measured: loadmaster_serve::metrics::traffic::Finished {
+                gen_tokens: Some(256),
+                prompt_tokens: Some(1200),
+                gen_tok_s: Some(41.2),
+                ttft: Some(Duration::from_millis(312)),
+            },
+            took: Duration::from_millis(6800),
+        },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        a.served_event(9, at(i as u64 + 1, e));
+    }
+}
+
 #[test]
 fn without_a_lockfile_it_says_how_to_start() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = app_in("rtx 3090", dir.path().join("models.lock"));
-    press(&mut a, KeyCode::Char('2'));
+    press(&mut a, KeyCode::Char('3'));
     shows(&mut a, &["press a to add it", "press u to start"]);
     std::fs::write(dir.path().join("models.lock"), "version = ").unwrap();
     a.served_reload();
@@ -60,7 +101,7 @@ fn without_a_lockfile_it_says_how_to_start() {
 fn a_stopped_server_says_which_key_starts_it() {
     let dir = tempfile::tempdir().unwrap();
     let (mut a, name) = with_model(dir.path());
-    shows(&mut a, &["checking", "asking http://", &name]);
+    shows(&mut a, &["checking", "asking if a server runs", &name]);
     a.served_status(Err("refused".into()));
     shows(&mut a, &["○ stopped", "Press u", "start the server"]);
     // Actions say why they do nothing.
@@ -81,25 +122,27 @@ fn a_busy_model_shows_its_live_numbers() {
     shows(
         &mut a,
         &[
-            "● running",
+            "● serving",
             "● ready",
             "▶41.5",
             "312 ms",
             "87%",
             "64%",
-            "5.0",
-            "generating · 42 tok/s · 2 requests · 3 waiting",
+            "generating · 42 tok/s · 2 requests",
             "Nothing happened yet",
         ],
     );
     // A wide screen has everything, a small one a panel at a time.
     let s = screen(&mut a);
-    for want in ["41001", "MEMORY", "budget 22.00 GiB", "command"] {
+    for want in ["41001", "of 22.0 GiB budget", "command"] {
         assert!(s.contains(want), "no `{want}` in\n{s}");
     }
     press(&mut a, KeyCode::Char('v'));
     let s = small(&mut a);
-    assert!(s.contains("MEMORY") && s.contains("free"), "{s}");
+    assert!(
+        s.contains("[memory]") && s.contains("░ free 17.0 GiB"),
+        "{s}"
+    );
     press(&mut a, KeyCode::Char('v'));
     let s = small(&mut a);
     assert!(s.contains("command") && s.contains("49/49"), "{s}");
@@ -233,7 +276,7 @@ mod server {
             models: lock.models.iter().map(|m| m.name.clone()).collect(),
         });
         lock.save(&path, true).unwrap();
-        press(&mut a, KeyCode::Char('2'));
+        press(&mut a, KeyCode::Char('3'));
         (a, name)
     }
 

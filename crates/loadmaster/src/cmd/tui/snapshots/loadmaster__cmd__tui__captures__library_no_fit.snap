@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                ○ stopped
+ pretend Apple M1 8 GiB · 5.3 GiB       ←→ ctx auto  r runtime auto  g GPU auto
+╭ models · 2 of 2 ──────────────────────────────────── s sort fit · f show all ╮
+│  FIT       MODEL                     QUANT      SIZE   CTX   GPU     TOK/S   │
+│ ▌✗ NO FIT  qwen3-30b-a3b             Q4_K_M     16.1     -     -         -   │
+│  ✗ NO FIT  qwen3-8b                  Q4_K_M      4.9     -     -         -   │
+│                                                                              │
+╰ sizes in GiB ────────────────────────────────────────────────────────────────╯
+╭ qwen3-30b-a3b ───────────────────────────────────────────────────────────────╮
+│ qwen3moe · 30.5B params · Q4_K_M · trained ctx 40k · path                    │
+│                                                                              │
+│ Qwen3 30B A3B  ·  Q4_K_M  ·  48 layers · MoE  ·  ctx 4096                    │
+│                                                                              │
+│ ✗ Doesn't fit: 12.4 GiB short on free RAM (GPU and CPU share 8.0 GiB)        │
+│                                                                              │
+│ Try:                                                                         │
+│   - use a quant at least 12.39 GiB smaller than Q4_K_M (16.12 GiB)           │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ Enter open  a add to lock  b bench  c copy command  Space mark  ? all keys
+
+100x30
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                                    ○ stopped
+ pretend Apple M1 8 GiB · 5.3 GiB usable                    ←→ ctx auto  r runtime auto  g GPU auto
+╭ models · 2 of 2 ──────────────────────────────────────────────────────── s sort fit · f show all ╮
+│  FIT       MODEL                                  KIND   QUANT      SIZE   CTX   GPU     TOK/S   │
+│ ▌✗ NO FIT  qwen3-30b-a3b                          chat   Q4_K_M     16.1     -     -         -   │
+│  ✗ NO FIT  qwen3-8b                               chat   Q4_K_M      4.9     -     -         -   │
+│                                                                                                  │
+╰ sizes in GiB ────────────────────────────────────────────────────────────────────────────────────╯
+╭ qwen3-30b-a3b ───────────────────────────────────────────────────────────────────────────────────╮
+│ qwen3moe · 30.5B params · Q4_K_M · trained ctx 40k · path                                        │
+│                                                                                                  │
+│ Qwen3 30B A3B  ·  Q4_K_M  ·  48 layers · MoE  ·  ctx 4096                                        │
+│                                                                                                  │
+│ ✗ Doesn't fit: 12.4 GiB short on free RAM (GPU and CPU share 8.0 GiB)                            │
+│                                                                                                  │
+│ Try:                                                                                             │
+│   - use a quant at least 12.39 GiB smaller than Q4_K_M (16.12 GiB)                               │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ Enter open  a add to lock  b bench  c copy command  Space mark  U clean up  / filter  ? all keys
+
+140x40
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                                                                            ○ stopped
+ pretend Apple M1 8 GiB · 5.3 GiB usable                                                            ←→ ctx auto  r runtime auto  g GPU auto
+╭ models · 2 of 2 ───────────────────────────────────── s sort fit · f show all ╮╭ qwen3-30b-a3b ──────────────────────────────────────────╮
+│  FIT       MODEL                      QUANT      SIZE   CTX   GPU     TOK/S   ││ qwen3moe · 30.5B params · Q4_K_M · trained ctx 40k ·    │
+│ ▌✗ NO FIT  qwen3-30b-a3b              Q4_K_M     16.1     -     -         -   ││   path                                                  │
+│  ✗ NO FIT  qwen3-8b                   Q4_K_M      4.9     -     -         -   ││                                                         │
+│                                                                               ││ Qwen3 30B A3B  ·  Q4_K_M  ·  48 layers · MoE  ·  ctx    │
+│                                                                               ││   4096                                                  │
+│                                                                               ││                                                         │
+│                                                                               ││ ✗ Doesn't fit: 12.4 GiB short on free RAM (GPU and CPU  │
+│                                                                               ││   share 8.0 GiB)                                        │
+│                                                                               ││                                                         │
+│                                                                               ││ Try:                                                    │
+│                                                                               ││   - use a quant at least 12.39 GiB smaller than Q4_K_M  │
+│                                                                               ││   (16.12 GiB)                                           │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+╰ sizes in GiB ─────────────────────────────────────────────────────────────────╯╰─────────────────────────────────────────────────────────╯
+ Enter open  a add to lock  b bench  c copy command  Space mark  U clean up  / filter  Q print and quit  ? all keys

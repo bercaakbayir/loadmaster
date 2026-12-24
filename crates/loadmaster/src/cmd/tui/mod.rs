@@ -1,18 +1,22 @@
-//! `loadmaster tui`: one screen to manage the models on this machine (ADR 0033).
+//! `loadmaster tui`: one screen to manage the models on this machine (ADR 0033, 0042).
 //!
-//! - **Models**: every model `scan` finds, planned at the current context, runtime and
-//!   GPUs, with the footprint drawn against the budget. Several models planned together,
-//!   `bench`, `models.lock`.
-//! - **Served**: the server, live: what it does now, each model's speed, load and memory,
-//!   and the events that `up` prints.
-//! - **Hub**: the `suggest` search, the quant list of a repo and its download.
-//! - **Layers**: which layers of a model run where.
-//! - **History**: what `history` prints. **Upkeep**: `outdated` and `gc`.
+//! Four screens, in the order of the work:
+//!
+//! - **Find**: the `suggest` search, the quant list of a repo and its download.
+//! - **Library**: every model `scan` finds, planned at the current context, runtime and GPUs.
+//!   One model opens in views: its plan, `--explain`, which layers run where, the measured
+//!   speed. Several models planned together. The clean-up: `outdated` and `gc`.
+//! - **Serve**: the server, live: its address, each model's speed and load, the events that
+//!   `up` prints, and the memory.
+//! - **History**: what `history` prints.
 //!
 //! Every number comes from the code behind the command of the same name. Whatever can take
 //! longer than a key press runs on a thread and comes back as a [`Msg`].
 
 mod bench;
+mod charts;
+#[cfg(test)]
+mod cuts;
 mod dialog;
 mod get;
 mod history;
@@ -29,12 +33,13 @@ mod widgets;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant, SystemTime};
 
 use loadmaster_hw::HwSnapshot;
 use loadmaster_model::ModelInfo;
-use loadmaster_plan::Runtime;
+use loadmaster_plan::{Runtime, explain};
 use loadmaster_state::clock::LocalClock;
 use ratatui::Frame;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -64,6 +69,19 @@ const RUNTIMES: [Runtime; 3] = [Runtime::LlamaCpp, Runtime::Vllm, Runtime::Exl3]
 /// How long quitting waits for a cancelled job to end by itself.
 const QUIT_GRACE: Duration = Duration::from_secs(10);
 
+/// The same after a signal, or when the terminal is gone: together with giving the terminal
+/// back it is less than a second.
+const SIGNAL_GRACE: Duration = Duration::from_millis(300);
+
+/// A signal or a closed terminal ends the program now.
+static ENDS: AtomicBool = AtomicBool::new(false);
+
+/// It ends without the UI thread.
+static ENDS_NOW: AtomicBool = AtomicBool::new(false);
+
+/// Then the UI thread writes no more to the terminal.
+static UI_STAYS: AtomicBool = AtomicBool::new(false);
+
 /// The terminal in the state for a full-screen program. Dropping it gives the terminal back.
 struct Screenful(ratatui::DefaultTerminal);
 
@@ -72,7 +90,7 @@ impl Screenful {
         use ratatui::crossterm::{execute, terminal};
         // Before the change: a failure half way must be undone too.
         let guard = |e: std::io::Error| {
-            ratatui::restore();
+            let _ = ratatui::try_restore();
             anyhow::Error::from(e).context("this terminal cannot show a full-screen program")
         };
         // `ratatui::init` would give the terminal back when any thread panics. Only a panic
@@ -81,7 +99,7 @@ impl Screenful {
         let before = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             if std::thread::current().id() == ui {
-                ratatui::restore();
+                let _ = ratatui::try_restore();
                 before(info);
             } else {
                 tracing::error!("{info}");
@@ -96,11 +114,16 @@ impl Screenful {
 
 impl Drop for Screenful {
     fn drop(&mut self) {
-        ratatui::restore();
+        stay_if_it_ends_now();
+        // The terminal can be gone: then there is nothing to tell, and nobody to tell it.
+        let _ = ratatui::try_restore();
     }
 }
 
-/// Tell the app to quit on a signal, so the terminal is given back first.
+/// End the program on a signal, or when its terminal closes: within a second, whatever the
+/// UI thread does. That thread gives the terminal back by itself when it can. It cannot when
+/// it waits for a terminal that takes no text, or for a key from one that is gone: crossterm
+/// 0.29 then reads for ever, so the message to quit is never seen.
 #[cfg(unix)]
 fn watch_signals(tx: Sender<Msg>) {
     use tokio::signal::unix::{SignalKind, signal};
@@ -119,26 +142,94 @@ fn watch_signals(tx: Sender<Msg>) {
             ) else {
                 return;
             };
+            let closed = async {
+                while !terminal_is_gone() {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            };
             tokio::select! {
                 _ = int.recv() => {}
                 _ = term.recv() => {}
                 _ = hup.recv() => {}
+                _ = closed => {}
             }
-            let _ = tx.send(Msg::Quit);
         });
+        ENDS.store(true, Ordering::SeqCst);
+        let _ = tx.send(Msg::Quit);
+        if !terminal_is_gone() {
+            std::thread::sleep(SIGNAL_GRACE + Duration::from_millis(100));
+        }
+        end_now();
     });
+}
+
+/// The other end of the terminal has closed, so nobody sees the screen.
+#[cfg(unix)]
+fn terminal_is_gone() -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let input = std::io::stdin();
+    let mut fds = [PollFd::new(&input, PollFlags::IN)];
+    let now = Timespec::default();
+    poll(&mut fds, Some(&now)).is_ok()
+        && fds[0]
+            .revents()
+            .intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)
+}
+
+/// Give the terminal back and end, without the UI thread.
+#[cfg(unix)]
+fn end_now() -> ! {
+    ENDS_NOW.store(true, Ordering::SeqCst);
+    super::report::end_runs();
+    let (tx, done) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        // The UI thread can be in the middle of a long text: each time this makes room for a
+        // part of it, until that thread has written all and stays.
+        for _ in 0..150 {
+            drop_text();
+            if UI_STAYS.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let _ = ratatui::crossterm::terminal::disable_raw_mode();
+        // Not through `Stdout`: the UI thread may hold its lock. The first screen and the
+        // cursor.
+        let _ = rustix::io::write(std::io::stdout(), b"\x1b[0m\x1b[?1049l\x1b[?25h");
+        std::thread::sleep(Duration::from_millis(50));
+        drop_text();
+        let _ = tx.send(());
+    });
+    let _ = done.recv_timeout(Duration::from_millis(300));
+    std::process::exit(0);
+}
+
+/// Drop the text that the terminal did not take: the system waits for it when the process
+/// ends.
+#[cfg(unix)]
+fn drop_text() {
+    let _ = rustix::termios::tcflush(std::io::stdout(), rustix::termios::QueueSelector::OFlush);
+}
+
+/// Another thread gives the terminal back and ends the program: this one writes no more.
+fn stay_if_it_ends_now() {
+    while ENDS_NOW.load(Ordering::SeqCst) {
+        UI_STAYS.store(true, Ordering::SeqCst);
+        std::thread::park();
+    }
 }
 
 #[cfg(not(unix))]
 fn watch_signals(_tx: Sender<Msg>) {}
 
-/// Send the host memory every few seconds, so the header follows what loads and unloads.
-fn watch_ram(tx: Sender<Msg>, hw: crate::HwArgs) {
+/// Read the memory of the machine every few seconds, so the memory view follows what loads
+/// and unloads.
+fn watch_memory(tx: Sender<Msg>, hw: crate::HwArgs) {
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(Duration::from_secs(3));
             if let Ok(snap) = super::snapshot(&hw)
-                && tx.send(Msg::Ram(snap.host)).is_err()
+                && tx.send(Msg::Now(Box::new(snap))).is_err()
             {
                 return;
             }
@@ -165,14 +256,17 @@ pub fn run(path: Vec<PathBuf>, lock: PathBuf, hw: &crate::HwArgs) -> anyhow::Res
     })));
     let mut terminal = Screenful::open()?;
     watch_signals(app.tx.clone());
-    watch_ram(app.tx.clone(), hw.clone());
+    watch_memory(app.tx.clone(), hw.clone());
     let result = (|| -> anyhow::Result<Option<String>> {
         loop {
             app.tick();
             if let Some(exit) = app.exit.take() {
                 return Ok(exit);
             }
-            terminal.0.draw(|f| app.draw(f))?;
+            stay_if_it_ends_now();
+            let drawn = terminal.0.draw(|f| app.draw(f)).map(|_| ());
+            stay_if_it_ends_now();
+            drawn?;
             if event::poll(Duration::from_millis(100))?
                 && let Event::Key(key) = event::read()?
                 && key.kind != KeyEventKind::Release
@@ -183,14 +277,17 @@ pub fn run(path: Vec<PathBuf>, lock: PathBuf, hw: &crate::HwArgs) -> anyhow::Res
     })();
     drop(terminal);
     crate::ui::redirect_logs(None);
+    // After an error of the terminal nobody has told the jobs to stop.
+    app.cancel_all();
     app.end_jobs();
+    super::report::end_runs();
     if let Some(url) = app.served_stays() {
         let _ = writeln!(
             std::io::stderr(),
             "the server still runs on {url}; `loadmaster down` stops it"
         );
     }
-    // Enter on a model quits with its launch command on stdout, so `$(lm tui)` works.
+    // Q on a model quits with its launch command on stdout, so `$(lm tui)` works.
     if let Some(command) = result? {
         println!("{command}");
     }
@@ -227,24 +324,20 @@ fn source_kind(e: &loadmaster_store::Entry) -> &'static str {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Screen {
-    Models,
-    Served,
-    Hub,
-    Layers,
+    Find,
+    Library,
+    Serve,
     History,
-    Upkeep,
 }
 
-const SCREENS: [(Screen, &str); 6] = [
-    (Screen::Models, "Models"),
-    (Screen::Served, "Served"),
-    (Screen::Hub, "Hub"),
-    (Screen::Layers, "Layers"),
+const SCREENS: [(Screen, &str); 4] = [
+    (Screen::Find, "Find"),
+    (Screen::Library, "Library"),
+    (Screen::Serve, "Serve"),
     (Screen::History, "History"),
-    (Screen::Upkeep, "Upkeep"),
 ];
 
-/// Settings every screen plans with.
+/// Settings that Find and Library plan with.
 struct Settings {
     ctx: usize,
     /// `None`: the model's natural runtime (llama.cpp for GGUF, vLLM or exl3 otherwise).
@@ -271,8 +364,8 @@ impl Settings {
 enum Msg {
     Scan(Box<Scanned>),
     Job(u64, jobs::JobMsg),
-    /// Host memory now, for the header.
-    Ram(loadmaster_hw::Host),
+    /// The hardware now, for the memory view.
+    Now(Box<HwSnapshot>),
     Status(Result<Vec<serde_json::Value>, String>),
     /// From the reader of the server's events with this number.
     Event(u64, Box<loadmaster_serve::event_log::Logged>),
@@ -280,7 +373,7 @@ enum Msg {
     EventsEnd(u64, Option<String>),
     /// What each loaded model's log says it allocated.
     Logs(std::collections::HashMap<String, super::report::llama_log::LoadLog>),
-    Hub(u64, Result<super::suggest::Found, String>),
+    Hub(u64, Result<hub::Found, String>),
     Quants(u64, Result<super::pull::Listing, String>),
     Prepared(u64, Result<Box<super::pull::Download>, String>),
     History(u64, Result<history::Data, String>),
@@ -317,8 +410,8 @@ const MESSAGES: usize = 100;
 pub(crate) struct App {
     /// The hardware that every plan uses, until the next scan.
     snap: HwSnapshot,
-    /// Host memory now. Only the header shows it: a plan does not change by itself.
-    ram: loadmaster_hw::Host,
+    /// The hardware now. Only the memory view shows it: a plan does not change by itself.
+    now: HwSnapshot,
     hw: crate::HwArgs,
     lock_path: PathBuf,
     /// Extra directories to scan.
@@ -369,7 +462,7 @@ impl App {
         gpu_choices.extend(snap.gpus.iter().map(|g| g.index.to_string()));
         let (tx, rx) = channel();
         let mut app = App {
-            ram: snap.host.clone(),
+            now: snap.clone(),
             snap,
             hw,
             lock_path,
@@ -384,7 +477,7 @@ impl App {
                 gpu_choices,
                 gpu: 0,
             },
-            screen: Screen::Models,
+            screen: Screen::Library,
             scanning: None,
             models: models::State::new(models),
             set: None,
@@ -464,7 +557,7 @@ impl App {
     fn scanned(&mut self, s: Scanned) {
         self.scanning = None;
         if let Some(snap) = s.snap {
-            self.ram = snap.host.clone();
+            self.now = snap.clone();
             self.snap = snap;
         }
         self.models_replace(s.models, s.unreadable, s.select);
@@ -508,7 +601,7 @@ impl App {
             match msg {
                 Msg::Scan(s) => self.scanned(*s),
                 Msg::Job(id, m) => self.job_msg(id, m),
-                Msg::Ram(h) => self.ram = h,
+                Msg::Now(snap) => self.now = *snap,
                 Msg::Status(s) => self.served_status(s),
                 Msg::Event(reader, e) => self.served_event(reader, *e),
                 Msg::EventsEnd(reader, why) => self.served_events_end(reader, why),
@@ -575,9 +668,15 @@ impl App {
         if !self.jobs_to_keep() {
             return;
         }
-        eprintln!("ending the work in the background…");
+        let _ = writeln!(std::io::stderr(), "ending the work in the background…");
         let start = Instant::now();
-        while self.jobs_to_keep() && (self.jobs_unstoppable() || start.elapsed() < QUIT_GRACE) {
+        let waits = |a: &App| {
+            if ENDS.load(Ordering::SeqCst) {
+                return start.elapsed() < SIGNAL_GRACE;
+            }
+            a.jobs_unstoppable() || start.elapsed() < QUIT_GRACE
+        };
+        while self.jobs_to_keep() && waits(self) {
             std::thread::sleep(Duration::from_millis(50));
             while let Ok(msg) = self.rx.try_recv() {
                 if let Msg::Job(id, m) = msg {
@@ -586,7 +685,7 @@ impl App {
             }
         }
         if let Some(t) = &self.toast {
-            eprintln!("{}", t.text);
+            let _ = writeln!(std::io::stderr(), "{}", t.text);
         }
     }
 
@@ -622,7 +721,7 @@ impl App {
         // Text entry owns the keyboard.
         if self.models.filtering || self.hub.editing {
             match self.screen {
-                Screen::Hub => self.hub_key(key),
+                Screen::Find => self.hub_key(key),
                 _ => self.models_key(key),
             }
             return;
@@ -632,7 +731,7 @@ impl App {
             KeyCode::Esc => self.back(),
             KeyCode::Tab => self.switch(1),
             KeyCode::BackTab => self.switch(SCREENS.len() - 1),
-            KeyCode::Char(c @ '1'..='6') => self.go(SCREENS[c as usize - '1' as usize].0),
+            KeyCode::Char(c @ '1'..='4') => self.go(SCREENS[c as usize - '1' as usize].0),
             KeyCode::Char('?') => self.help(),
             KeyCode::Char('m') => self.messages(),
             KeyCode::Char('K') => self.ask_cancel(),
@@ -641,11 +740,8 @@ impl App {
                     self.rescan(None);
                 }
             }
-            KeyCode::Left | KeyCode::Right | KeyCode::Char('h' | 'l')
-                if self.screen == Screen::History =>
-            {
-                self.history_key(key);
-            }
+            // The settings are only for the screens that plan.
+            _ if !self.plans_here() => self.screen_key(key),
             KeyCode::Left | KeyCode::Char('h') => {
                 if self.settings.ctx > 0 {
                     self.settings.ctx -= 1;
@@ -670,16 +766,28 @@ impl App {
                 self.settings.gpu = (self.settings.gpu + 1) % self.settings.gpu_choices.len();
                 self.replan();
             }
-            _ => match self.screen {
-                Screen::Models if self.set.is_some() => self.set_key(key),
-                Screen::Models => self.models_key(key),
-                Screen::Served => self.served_key(key),
-                Screen::Hub if self.get.is_some() => self.get_key(key),
-                Screen::Hub => self.hub_key(key),
-                Screen::Layers => self.layers_key(key),
-                Screen::History => self.history_key(key),
-                Screen::Upkeep => self.upkeep_key(key),
-            },
+            _ => self.screen_key(key),
+        }
+    }
+
+    /// The open screen uses the settings of the plan line.
+    fn plans_here(&self) -> bool {
+        match self.screen {
+            Screen::Find => true,
+            Screen::Library => !self.upkeep.open,
+            Screen::Serve | Screen::History => false,
+        }
+    }
+
+    fn screen_key(&mut self, key: KeyEvent) {
+        match self.screen {
+            Screen::Find if self.get.is_some() => self.get_key(key),
+            Screen::Find => self.hub_key(key),
+            Screen::Library if self.set.is_some() => self.set_key(key),
+            Screen::Library if self.upkeep.open => self.upkeep_key(key),
+            Screen::Library => self.models_key(key),
+            Screen::Serve => self.served_key(key),
+            Screen::History => self.history_key(key),
         }
     }
 
@@ -687,8 +795,13 @@ impl App {
     fn back(&mut self) {
         let told = self.toast.take().is_some() | self.failed_job.take().is_some();
         let closed = match self.screen {
-            Screen::Models => self.set.take().is_some() || self.models_unfilter(),
-            Screen::Hub => self.get.take().is_some(),
+            Screen::Library => {
+                self.set.take().is_some()
+                    || std::mem::take(&mut self.upkeep.open)
+                    || self.models.open.take().is_some()
+                    || self.models_unfilter()
+            }
+            Screen::Find => self.get.take().is_some(),
             Screen::History => self.history_close(),
             _ => false,
         };
@@ -709,7 +822,7 @@ impl App {
 
     fn go(&mut self, screen: Screen) {
         self.screen = screen;
-        if screen == Screen::Served {
+        if screen == Screen::Serve {
             // `lm add` or `lm init` in another terminal may have changed the file.
             self.served_reload();
             self.served_poll_now();
@@ -754,94 +867,193 @@ impl App {
         });
     }
 
+    /// `?`: the keys of the open screen first, then the ones of every screen.
     fn help(&mut self) {
-        let rows: &[(&str, &str)] = &[
-            ("", "Everywhere"),
-            ("1 … 6, Tab", "Models, Served, Hub, Layers, History, Upkeep"),
-            ("← →", "context length (auto, 4k … 1M)"),
-            ("r", "runtime: auto, llama.cpp, vLLM, exl3"),
-            ("g", "GPU: auto (all NVIDIA), or one by index"),
+        let (name, here) = self.screen_help();
+        let everywhere: &[(&str, &str)] = &[
+            ("1 … 4, Tab", "Find, Library, Serve, History"),
+            ("↑ ↓", "select; PgUp and PgDn go faster, or scroll"),
+            ("Esc", "back; it never quits"),
             ("R", "read the model folders and the hardware again"),
             ("K", "stop a download, a bench or a search that runs"),
             ("m", "all messages of this session"),
-            ("Esc", "back"),
             ("q, Ctrl-C", "quit; it asks first when work is running"),
-            ("", "Models"),
-            ("↑ ↓", "select"),
-            ("s", "sort: fit, name, size, speed"),
-            ("f", "show: all, runnable, on GPU only"),
-            ("/", "filter by name"),
-            ("e", "the full plan (--explain)"),
-            ("a", "add to models.lock at this context"),
-            ("c", "copy the launch command"),
-            ("p", "the layer map: where each layer runs"),
-            ("b", "bench: measure the real speed (asks first)"),
-            ("Space", "mark a model for a set"),
-            ("P", "plan the marked models together"),
-            ("Enter", "quit and print the launch command"),
-            ("", "Models: a set of marked models"),
-            ("o", "may a model move layers to the CPU"),
-            ("w", "write the set to models.lock as a group"),
-            ("", "Served"),
-            ("u", "start the server; it keeps running after you quit"),
-            ("Enter", "load the model now"),
-            ("o", "unload the model (asks when it is answering)"),
-            ("d", "stop the server (asks first); again: at once"),
-            ("v", "the panel below: activity, memory, entry"),
-            ("PgUp PgDn", "older and newer activity"),
-            ("L", "the model's log"),
-            ("x x", "remove from models.lock; the file stays on disk"),
-            ("", "Hub"),
-            ("/", "search, or type hf://org/repo or ollama://name"),
-            ("Enter", "the quants of the repo; on a quant: download it"),
-            ("c", "copy the command that does the same"),
-            ("p", "copy the `loadmaster plan` command"),
-            ("", "Layers (the selected model)"),
-            ("+ −", "move one layer onto the GPU / onto the CPU"),
-            ("[ ]", "MoE: experts of one more layer back on GPU / on CPU"),
-            ("G C", "everything on the GPU / on the CPU"),
-            ("0", "back to the planner's split"),
-            ("a", "add to models.lock with this split"),
-            ("", "History"),
-            ("← →", "the last 24 hours, 7, 30 or 90 days"),
-            ("Enter", "one model by hour or day, and its loads"),
-            ("", "Upkeep"),
-            ("o", "check models.lock for newer files upstream"),
-            ("d", "find model files that are on disk twice"),
-            ("Enter", "on a changed model: its quants, to download"),
-            ("e", "the details of a changed model"),
-            ("Space, A", "choose one extra copy, or all of them"),
-            (
-                "L",
-                "replace the chosen copies with hard links (asks first)",
-            ),
-            ("D", "delete the chosen copies (asks first)"),
-            ("", "Only on the command line"),
+        ];
+        let command_line: &[(&str, &str)] = &[
             ("lm import", "take over a llama-swap configuration"),
             ("lm probe", "check that a model really emits tool calls"),
             ("lm report", "compare a plan with a real load, for an issue"),
         ];
-        let lines = rows
-            .iter()
-            .enumerate()
-            .flat_map(|(i, (k, v))| {
-                if k.is_empty() {
-                    let gap = (i > 0).then(|| Line::raw(""));
-                    let head = Line::from(Span::styled((*v).to_owned(), bold(pal::ACCENT)));
-                    gap.into_iter().chain([head]).collect::<Vec<_>>()
-                } else {
-                    vec![Line::from(vec![
-                        Span::styled(format!("  {k:<12}"), bold(pal::TEXT)),
-                        Span::styled(*v, fg(pal::MUTED)),
-                    ])]
-                }
-            })
-            .collect::<Vec<_>>();
+        let mut lines: Vec<Line> = Vec::new();
+        for (head, rows) in [
+            (name, here),
+            ("Every screen", everywhere),
+            ("Only on the command line", command_line),
+        ] {
+            if !lines.is_empty() {
+                lines.push(Line::raw(""));
+            }
+            lines.push(Line::from(Span::styled(head, bold(pal::ACCENT))));
+            lines.extend(rows.iter().map(|(k, v)| {
+                Line::from(vec![
+                    Span::styled(format!("  {k:<12}"), bold(pal::TEXT)),
+                    Span::styled(*v, fg(pal::MUTED)),
+                ])
+            }));
+        }
         self.overlay = Some(Overlay {
             title: "keys".into(),
             text: Text::from(lines),
             scroll: 0,
         });
+    }
+
+    /// The name of what is open, and each of its keys.
+    fn screen_help(&self) -> (&'static str, &'static [(&'static str, &'static str)]) {
+        match self.screen {
+            Screen::Find if self.get.is_some() => (
+                "Find: the quants of one model",
+                &[
+                    ("Enter", "download the quant (asks first)"),
+                    ("c", "copy the command that does the same"),
+                    ("/", "another search"),
+                    ("← →", "context length to plan with (auto, 4k … 1M)"),
+                    ("r", "runtime: auto, llama.cpp, vLLM, exl3"),
+                    ("g", "GPU: auto (all NVIDIA), or one by index"),
+                ],
+            ),
+            Screen::Find => (
+                "Find",
+                &[
+                    ("/", "search, or type hf://org/repo or ollama://name"),
+                    ("Enter", "popular models; on a result: its quants"),
+                    ("c", "copy the pull command"),
+                    ("C", "copy the `loadmaster plan` command"),
+                    ("← →", "context length to plan with (auto, 4k … 1M)"),
+                    ("r", "runtime: auto, llama.cpp, vLLM, exl3"),
+                    ("g", "GPU: auto (all NVIDIA), or one by index"),
+                ],
+            ),
+            Screen::Library if self.set.is_some() => (
+                "Library: a set of marked models",
+                &[
+                    ("w", "write the set to models.lock as a group"),
+                    ("O", "may a model move layers to the CPU"),
+                    ("← →", "context length (auto, 4k … 1M)"),
+                    ("g", "GPU: auto (all NVIDIA), or one by index"),
+                    ("PgUp PgDn", "scroll"),
+                ],
+            ),
+            Screen::Library if self.upkeep.open => (
+                "Library: clean up",
+                &[
+                    ("n", "are there newer files of the models in models.lock"),
+                    ("Enter", "on a changed model: its quants, to download"),
+                    ("e", "the details of a changed model"),
+                    ("i", "find identical model files, on disk twice"),
+                    ("Space, A", "choose one extra copy, or all of them"),
+                    (
+                        "H",
+                        "replace the chosen copies with hard links (asks first)",
+                    ),
+                    ("D", "delete the chosen copies (asks first)"),
+                ],
+            ),
+            Screen::Library if self.models.open.is_some() => (
+                "Library: one model",
+                &[
+                    ("v", "the next view: plan, explain, layers, speed"),
+                    ("a", "add to models.lock, with this context and split"),
+                    ("c", "copy the launch command"),
+                    ("b", "bench: measure the real speed (asks first)"),
+                    ("Q", "quit and print the launch command"),
+                    ("← →", "context length (auto, 4k … 1M)"),
+                    ("r", "runtime: auto, llama.cpp, vLLM, exl3"),
+                    ("g", "GPU: auto (all NVIDIA), or one by index"),
+                    ("+ −", "layers: move one onto the GPU / onto the CPU"),
+                    (
+                        "[ ]",
+                        "layers, MoE: experts of one more back on GPU / on CPU",
+                    ),
+                    ("> <", "layers: everything on the GPU / on the CPU"),
+                    ("0", "layers: back to the planner's split"),
+                ],
+            ),
+            Screen::Library => (
+                "Library",
+                &[
+                    ("Enter", "open the model: plan, explain, layers, speed"),
+                    ("a", "add to models.lock at this context"),
+                    ("b", "bench: measure the real speed (asks first)"),
+                    ("c", "copy the launch command"),
+                    ("Q", "quit and print the launch command"),
+                    ("e", "the full plan (--explain)"),
+                    ("p", "the layer map: where each layer runs"),
+                    ("Space", "mark a model for a set"),
+                    ("P", "plan the marked models together"),
+                    ("U", "clean up: newer files, identical files"),
+                    ("/", "filter by name"),
+                    ("s", "sort: fit, name, size, speed"),
+                    ("f", "show: all, runnable, on GPU only"),
+                    ("← →", "context length (auto, 4k … 1M)"),
+                    ("r", "runtime: auto, llama.cpp, vLLM, exl3"),
+                    ("g", "GPU: auto (all NVIDIA), or one by index"),
+                ],
+            ),
+            Screen::Serve => (
+                "Serve",
+                &[
+                    ("u", "start the server; it keeps running after you quit"),
+                    ("Enter", "load the model now"),
+                    ("o", "unload the model (asks when it is answering)"),
+                    ("d", "stop the server (asks first); again: at once"),
+                    ("v", "the next view: activity, memory, entry"),
+                    ("PgUp PgDn", "older and newer activity; End: the newest"),
+                    ("L", "the model's log"),
+                    ("x x", "remove from models.lock; the file stays on disk"),
+                ],
+            ),
+            Screen::History => (
+                "History",
+                &[
+                    ("← →", "the last 24 hours, 7, 30 or 90 days"),
+                    ("Enter", "one model by hour or day, and its loads"),
+                    ("v", "next view: requests, tokens, memory, fingerprint"),
+                ],
+            ),
+        }
+    }
+
+    /// The keys of the open screen for the line at the bottom, the important ones first.
+    fn screen_keys(&self) -> Vec<(&'static str, &'static str)> {
+        let mut keys: Vec<(&str, &str)> = match self.screen {
+            _ if self.hub.editing => return vec![("Enter", "search"), ("Esc", "stop typing")],
+            _ if self.models.filtering => return vec![("Enter", "done"), ("Esc", "clear")],
+            Screen::Find if self.get.is_some() => vec![
+                ("Enter", "download"),
+                ("c", "copy command"),
+                ("/", "search"),
+                ("Esc", "back"),
+            ],
+            Screen::Find => {
+                let results = self.hub.has_results();
+                let mut keys = vec![
+                    ("Enter", if results { "quants" } else { "popular models" }),
+                    ("/", "search"),
+                ];
+                if results {
+                    keys.extend([("c", "copy pull command"), ("C", "copy plan command")]);
+                }
+                keys
+            }
+            Screen::Library if self.set.is_some() => self.set_keys(),
+            Screen::Library if self.upkeep.open => self.upkeep_keys(),
+            Screen::Library => self.models_keys(),
+            Screen::Serve => self.served_keys(),
+            Screen::History => self.history_keys(),
+        };
+        keys.push(("?", "all keys"));
+        keys
     }
 
     pub(crate) fn draw(&mut self, f: &mut Frame) {
@@ -857,45 +1069,44 @@ impl App {
             );
             return;
         }
-        let gpus = self.snap.gpus.len().max(1) as u16;
-        let strip = self.job_lines();
-        let [head, tabs, body, work, foot] = Layout::vertical([
-            // Many GPUs must leave room for the screen itself.
-            Constraint::Length((gpus + 3).min(area.height / 3)),
+        let mut strip = self.job_lines(usize::from(area.width));
+        // Above the keys, so what to press next always shows.
+        strip.extend(self.message_line(usize::from(area.width)));
+        let [head, plan, body, work, foot] = Layout::vertical([
             Constraint::Length(1),
+            Constraint::Length(u16::from(self.plans_here())),
             Constraint::Min(6),
             Constraint::Length(strip.len() as u16),
             Constraint::Length(1),
         ])
         .areas(area);
-        self.draw_hardware(f, head);
-        self.draw_tabs(f, tabs);
+        self.draw_header(f, head);
+        if self.plans_here() {
+            f.render_widget(Paragraph::new(self.plan_line(area.width.into())), plan);
+        }
         match self.screen {
-            Screen::Models if self.set.is_some() => self.set_draw(f, body),
-            Screen::Models => self.models_draw(f, body),
-            Screen::Served => self.served_draw(f, body),
-            Screen::Hub if self.get.is_some() => self.get_draw(f, body),
-            Screen::Hub => self.hub_draw(f, body),
-            Screen::Layers => self.layers_draw(f, body),
+            Screen::Find if self.get.is_some() => self.get_draw(f, body),
+            Screen::Find => self.hub_draw(f, body),
+            Screen::Library if self.set.is_some() => self.set_draw(f, body),
+            Screen::Library if self.upkeep.open => self.upkeep_draw(f, body),
+            Screen::Library => self.models_draw(f, body),
+            Screen::Serve => self.served_draw(f, body),
             Screen::History => self.history_draw(f, body),
-            Screen::Upkeep => self.upkeep_draw(f, body),
         }
         f.render_widget(Paragraph::new(strip), work);
-        self.draw_footer(f, foot);
+        let keys = widgets::keys_line(&self.screen_keys(), area.width.into());
+        f.render_widget(Paragraph::new(keys), foot);
         if let Some(o) = &mut self.overlay {
             let area = widgets::centered(f.area(), if area.width < 110 { 96 } else { 80 }, 90);
-            let width = usize::from(area.width.saturating_sub(2));
-            let lines: Vec<Line> = o
-                .text
-                .lines
-                .iter()
-                .flat_map(|l| widgets::wrap(l, width, 4))
-                .collect();
+            let lines = widgets::wrap_all(&o.text.lines, widgets::inside(area), 4);
             let room = usize::from(area.height.saturating_sub(2));
             o.scroll = o.scroll.min(lines.len().saturating_sub(room));
             let end = (o.scroll + room).min(lines.len());
             let place = if lines.len() > room {
-                format!(" {end} of {} lines · ↑↓ PgDn · Esc close ", lines.len())
+                format!(
+                    " {end} of {} lines · ↑↓ PgDn scroll · Esc close ",
+                    lines.len()
+                )
             } else {
                 " Esc close ".to_owned()
             };
@@ -903,7 +1114,7 @@ impl App {
             f.render_widget(Clear, area);
             f.render_widget(
                 Paragraph::new(shown).block(
-                    widgets::panel(&o.title)
+                    widgets::panel(widgets::cut(&o.title, widgets::inside(area)))
                         .title_bottom(Line::from(Span::styled(place, fg(pal::MUTED)))),
                 ),
                 area,
@@ -913,243 +1124,120 @@ impl App {
         self.colors.apply(f.buffer_mut());
     }
 
-    fn draw_hardware(&self, f: &mut Frame, area: Rect) {
-        let block = widgets::panel("loadmaster").title_top(
-            Line::from(Span::styled(
-                format!(" v{} ", env!("CARGO_PKG_VERSION")),
-                fg(pal::MUTED),
-            ))
-            .right_aligned(),
-        );
-        let narrow = area.width < 120;
-        let block = if narrow {
-            block.title_bottom(self.settings_line().right_aligned())
+    /// The program, the screens, and what the server does: it goes on while another screen
+    /// is open.
+    fn draw_header(&self, f: &mut Frame, area: Rect) {
+        // The state of the server says more than the name of the program.
+        let name = if area.width < 74 {
+            " "
         } else {
-            block
+            " loadmaster  "
         };
-        let inner = block.inner(area);
-        f.render_widget(block, area);
-        let name_w = if narrow { 18 } else { 29 };
-        let meter_w = inner
-            .width
-            .saturating_sub(name_w as u16 + if narrow { 42 } else { 58 })
-            .clamp(8, 40);
-        let mut lines = Vec::new();
-        if self.snap.gpus.is_empty() {
-            lines.push(Line::from(Span::styled(
-                "no GPU detected (NVIDIA needs a driver with NVML; Apple needs Apple Silicon)",
-                fg(pal::WARN),
-            )));
-        }
-        for g in &self.snap.gpus {
-            let kind = match g.memory {
-                loadmaster_hw::MemoryKind::Dedicated => "VRAM",
-                loadmaster_hw::MemoryKind::Unified => "unified",
-            };
-            let in_use = g.total_bytes.saturating_sub(g.usable_bytes);
-            let mut spans = vec![
-                Span::styled(format!(" GPU{} ", g.index), bold(pal::ACCENT)),
-                Span::styled(
-                    format!(
-                        "{:<name_w$} ",
-                        truncate(g.name.trim_start_matches("NVIDIA "), name_w)
-                    ),
-                    bold(pal::TEXT),
-                ),
-                Span::styled(format!("{kind:<8}"), fg(pal::MUTED)),
-            ];
-            spans.extend(widgets::meter(
-                meter_w,
-                in_use as f64 / g.total_bytes.max(1) as f64,
-            ));
-            spans.push(Span::styled(
-                format!(
-                    "  {} usable of {}",
-                    widgets::g1(g.usable_bytes),
-                    loadmaster_plan::explain::gib1(g.total_bytes)
-                ),
-                fg(pal::TEXT),
-            ));
-            if let Some(bw) = g.bandwidth_bytes_s.filter(|_| !narrow) {
+        let mut spans = vec![Span::styled(name, bold(pal::ACCENT))];
+        for (i, (s, name)) in SCREENS.iter().enumerate() {
+            if *s == self.screen {
                 spans.push(Span::styled(
-                    format!(" · {} GB/s", bw / 1_000_000_000),
-                    fg(pal::MUTED),
+                    format!("[{} {name}]", i + 1),
+                    bold(ratatui::style::Color::Black).bg(pal::ACCENT),
                 ));
+            } else {
+                spans.push(Span::styled(format!(" {} {name} ", i + 1), fg(pal::MUTED)));
             }
-            lines.push(Line::from(spans));
+            spans.push(Span::raw(" "));
         }
-        let h = &self.ram;
-        let mut spans = vec![
-            Span::styled(" RAM  ", bold(pal::ACCENT)),
-            Span::styled(format!("{:<name_w$} ", "host memory"), bold(pal::TEXT)),
-            Span::styled(format!("{:<8}", ""), fg(pal::MUTED)),
-        ];
-        spans.extend(widgets::meter(
-            meter_w,
-            h.total_bytes.saturating_sub(h.available_bytes) as f64 / h.total_bytes.max(1) as f64,
-        ));
-        spans.push(Span::styled(
-            format!(
-                "  {} free of {}",
-                widgets::g1(h.available_bytes),
-                loadmaster_plan::explain::gib1(h.total_bytes)
-            ),
-            fg(pal::TEXT),
-        ));
-        lines.push(Line::from(spans));
-        let room = usize::from(inner.height);
-        if lines.len() > room && room > 0 {
-            // The host line stays; the GPUs that do not fit are counted.
-            let host = lines.pop();
-            let shown = room.saturating_sub(2);
-            let more = lines.len() - shown;
-            lines.truncate(shown);
-            lines.push(Line::from(Span::styled(
-                format!(" + {more} more GPUs · `loadmaster gpu` lists them"),
-                fg(pal::MUTED),
-            )));
-            lines.extend(host);
-        }
-        f.render_widget(Paragraph::new(lines), inner);
+        let tabs = Line::from(spans);
+        let room = usize::from(area.width).saturating_sub(tabs.width() + 1);
+        f.render_widget(Paragraph::new(tabs), area);
+        let state = self.served_state(room);
+        f.render_widget(Paragraph::new(state.right_aligned()), area);
     }
 
-    /// The settings every plan uses.
-    fn settings_line(&self) -> Line<'static> {
+    /// What every plan uses: the hardware on the left, the settings with their keys on the
+    /// right.
+    fn plan_line(&self, width: usize) -> Line<'static> {
         let s = &self.settings;
-        let mut spans = Vec::new();
-        for (k, v) in [
-            ("ctx", s.ctx().map_or("auto".into(), ctx_label)),
+        let mut right = Vec::new();
+        for (key, what, value) in [
+            ("←→", "ctx", s.ctx().map_or("auto".into(), ctx_label)),
             (
+                "r",
                 "runtime",
                 s.runtime
                     .map_or("auto".into(), |i| RUNTIMES[i].name().to_owned()),
             ),
-            ("gpu", s.gpu().to_owned()),
+            ("g", "GPU", s.gpu().to_owned()),
         ] {
-            spans.push(Span::styled(format!(" {k} "), fg(pal::MUTED)));
-            spans.push(Span::styled(format!("{v} "), bold(pal::TEXT)));
+            right.push(Span::styled(format!(" {key}"), bold(pal::ACCENT)));
+            right.push(Span::styled(format!(" {what} "), fg(pal::MUTED)));
+            right.push(Span::styled(format!("{value} "), bold(pal::TEXT)));
         }
+        let room = width.saturating_sub(right.iter().map(Span::width).sum());
+        let (name, facts) = match super::pick_gpus(&self.snap, s.gpu()) {
+            Ok((gpu, extra)) => {
+                let bytes = gpu.usable_bytes + extra.iter().map(|g| g.usable_bytes).sum::<u64>();
+                let name = gpu.name.trim_start_matches("NVIDIA ");
+                let name = name.trim_start_matches("GeForce ");
+                let name = match extra.len() {
+                    0 => name.to_owned(),
+                    n => format!("{}x {name}", n + 1),
+                };
+                (name, format!(" · {} usable", explain::gib1(bytes)))
+            }
+            Err(_) => ("no GPU found".to_owned(), String::new()),
+        };
+        // Plans for other hardware must not pass for plans for this machine.
+        let (head, name) = match name.strip_suffix(" (pretend)") {
+            Some(n) => (" pretend ", n.to_owned()),
+            None => (" plan for ", name),
+        };
+        let used = |facts: &str| head.len() + facts.chars().count() + 1;
+        let facts = if used(&facts) + name.chars().count() > room {
+            facts.trim_end_matches(" usable").to_owned()
+        } else {
+            facts
+        };
+        let facts = if used(&facts) + name.chars().count() > room {
+            String::new()
+        } else {
+            facts
+        };
+        let left = room.saturating_sub(used(&facts));
+        let mut spans = vec![
+            Span::styled(head, fg(pal::MUTED)),
+            Span::styled(truncate(&name, left), bold(pal::TEXT)),
+            Span::styled(facts, fg(pal::MUTED)),
+        ];
+        let used: usize = spans.iter().map(Span::width).sum();
+        spans.push(Span::raw(" ".repeat(room.saturating_sub(used))));
+        spans.extend(right);
         Line::from(spans)
     }
 
-    fn draw_tabs(&self, f: &mut Frame, area: Rect) {
-        let mut spans = vec![Span::raw(" ")];
-        for (i, (s, name)) in SCREENS.iter().enumerate() {
-            let label = format!(" {} {name} ", i + 1);
-            if *s == self.screen {
-                spans.push(Span::styled(
-                    label,
-                    bold(ratatui::style::Color::Black).bg(pal::ACCENT),
-                ));
-            } else {
-                spans.push(Span::styled(label, fg(pal::MUTED)));
-            }
-            spans.push(Span::raw(" "));
-        }
-        f.render_widget(Paragraph::new(Line::from(spans)), area);
-        if area.width >= 120 {
-            f.render_widget(Paragraph::new(self.settings_line().right_aligned()), area);
-        }
-    }
-
-    fn draw_footer(&self, f: &mut Frame, area: Rect) {
-        let width = usize::from(area.width);
-        if let Some(t) = &self.toast {
-            let (icon, c) = if t.bad {
-                (" ✗ ", pal::BAD)
-            } else {
-                (" ✓ ", pal::OK)
-            };
-            let more = " · m shows it all";
-            let mut text = t.text.replace('\n', " ");
-            let mut tail = "";
-            if text.chars().count() + 3 > width {
-                text = truncate(&text, width.saturating_sub(3 + more.chars().count()));
-                tail = more;
-            }
-            f.render_widget(
-                Paragraph::new(Line::from(vec![
-                    Span::styled(icon, bold(c)),
-                    Span::styled(text, fg(pal::TEXT)),
-                    Span::styled(tail, fg(pal::MUTED)),
-                ])),
-                area,
-            );
-            return;
-        }
-        let keys: Vec<(&str, &str)> = match self.screen {
-            _ if self.hub.editing => vec![("Enter", "search"), ("Esc", "stop typing")],
-            _ if self.models.filtering => vec![("Enter", "done"), ("Esc", "clear")],
-            Screen::Models if self.set.is_some() => self.set_keys(),
-            Screen::Models => vec![
-                ("a", "add to lock"),
-                ("e", "explain"),
-                ("←→", "ctx"),
-                ("b", "bench"),
-                ("Space", "mark"),
-                ("P", "plan set"),
-                ("/", "filter"),
-                ("⏎", "print & quit"),
-                ("p", "layers"),
-                ("c", "copy cmd"),
-                ("s", "sort"),
-                ("f", "show"),
-                ("?", "keys"),
-            ],
-            Screen::Served => self.served_keys(),
-            Screen::Layers => vec![
-                ("↑↓", "model"),
-                ("a", "add to lock"),
-                ("⏎", "print & quit"),
-                ("?", "keys"),
-            ],
-            Screen::Hub if self.get.is_some() => vec![
-                ("⏎", "download"),
-                ("↑↓", "select"),
-                ("Esc", "back"),
-                ("c", "copy command"),
-                ("←→", "ctx"),
-                ("?", "keys"),
-            ],
-            Screen::Hub => vec![
-                ("/", "search"),
-                (
-                    "⏎",
-                    if self.hub.has_results() {
-                        "quants"
-                    } else {
-                        "trending"
-                    },
-                ),
-                ("↑↓", "select"),
-                ("c", "copy pull cmd"),
-                ("p", "copy plan cmd"),
-                ("?", "keys"),
-            ],
-            Screen::History => vec![
-                ("←→", "range"),
-                ("⏎", "one model"),
-                ("↑↓", "select"),
-                ("Esc", "back"),
-                ("?", "keys"),
-            ],
-            Screen::Upkeep => vec![
-                ("o", "check updates"),
-                ("d", "find duplicates"),
-                ("Space", "choose"),
-                ("L", "link"),
-                ("D", "delete"),
-                ("⏎", "get update"),
-                ("e", "details"),
-                ("?", "keys"),
-            ],
+    /// The newest message, for some seconds.
+    fn message_line(&self, width: usize) -> Option<Line<'static>> {
+        let t = self.toast.as_ref()?;
+        let (icon, c) = if t.bad {
+            (" ✗ ", pal::BAD)
+        } else {
+            (" ✓ ", pal::OK)
         };
-        f.render_widget(Paragraph::new(widgets::keys_line(&keys, width)), area);
+        let more = " · m shows it all";
+        let mut text = t.text.replace('\n', " ");
+        let mut tail = "";
+        if text.chars().count() + 3 > width {
+            text = truncate(&text, width.saturating_sub(3 + more.chars().count()));
+            tail = more;
+        }
+        Some(Line::from(vec![
+            Span::styled(icon, bold(c)),
+            Span::styled(text, fg(pal::TEXT)),
+            Span::styled(tail, fg(pal::MUTED)),
+        ]))
     }
 }
 
 fn truncate(s: &str, w: usize) -> String {
-    super::console::text::cut(s, w)
+    widgets::cut(s, w)
 }
 
 /// A path in at most `w` columns, with the home directory as `~`. The end of a path tells
@@ -1164,6 +1252,10 @@ fn short_path(path: &Path, w: usize) -> String {
     format!("…{end}")
 }
 
+#[cfg(all(test, unix))]
+mod captures;
+#[cfg(all(test, unix))]
+mod old_keys;
 #[cfg(test)]
 mod tests;
 
@@ -1229,7 +1321,7 @@ mod preview {
         press(&mut a, KeyCode::Right);
         std::fs::write(dir.join("models-32k.html"), html(&mut a)).unwrap();
         press(&mut a, KeyCode::Char('a'));
-        press(&mut a, KeyCode::Char('2'));
+        press(&mut a, KeyCode::Char('3'));
         let names: Vec<String> = a.served_names();
         a.served_status(Ok(vec![serde_json::json!({
             "name": names[0], "state": "ready", "port": 41001,
@@ -1237,7 +1329,7 @@ mod preview {
         })]));
         a.toast = None;
         std::fs::write(dir.join("served.html"), html(&mut a)).unwrap();
-        press(&mut a, KeyCode::Char('3'));
+        press(&mut a, KeyCode::Char('1'));
         std::fs::write(dir.join("hub.html"), html(&mut a)).unwrap();
     }
 }

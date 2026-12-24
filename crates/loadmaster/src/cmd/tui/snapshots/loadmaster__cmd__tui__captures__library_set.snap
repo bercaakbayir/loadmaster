@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable     ←→ ctx auto  r runtime auto  g GPU auto
+╭ a set of 2 models ────────────────────────────────────────── CPU offload off ╮
+│ qwen3-8b-q4_k_m + qwen3-30b-a3b-q4_k_m  ·  ctx 8192                          │
+│                                                                              │
+│ ✓ Fit together on RTX 3090 (pretend)                                         │
+│   memory     23.4 of 23.5 GiB                                                │
+│                                                                              │
+│   MODEL                 QUANT        CTX  KV        MEMORY  ON       LAYERS  │
+│   qwen3-8b-q4_k_m       Q4_K_M      8192  f16     5.83 GiB  GPU0     all 36  │
+│       on GPU                                                                 │
+│   qwen3-30b-a3b-q4_k_m  Q4_K_M      8192  f16    16.79 GiB  GPU0     all 48  │
+│       on GPU                                                                 │
+│                                                                              │
+│ ! incomplete download?                                                       │
+│ ! several models together: not validated yet                                 │
+│                                                                              │
+│ Run (each on its own --port, or all behind `loadmaster up`):                 │
+│   llama-server -m /home/ana/models/Qwen3-8B-Q4_K_M.gguf -c 8192 -ngl 37 -fa  │
+│       on -np 1 --jinja                                                       │
+│   llama-server -m /home/ana/models/Qwen3-30B-A3B-Q4_K_M.gguf -c 8192 -ngl 49 │
+│       -fa on -np 1 --jinja                                                   │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ w save as a group  ←→ ctx  O CPU offload  ↑↓ scroll  Esc back  ? all keys
+
+100x30
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                                    ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                         ←→ ctx auto  r runtime auto  g GPU auto
+╭ a set of 2 models ────────────────────────────────────────────────────────────── CPU offload off ╮
+│ qwen3-8b-q4_k_m + qwen3-30b-a3b-q4_k_m  ·  ctx 8192                                              │
+│                                                                                                  │
+│ ✓ Fit together on RTX 3090 (pretend)                                                             │
+│   memory     23.4 of 23.5 GiB                                                                    │
+│                                                                                                  │
+│   MODEL                 QUANT        CTX  KV        MEMORY  ON       LAYERS                      │
+│   qwen3-8b-q4_k_m       Q4_K_M      8192  f16     5.83 GiB  GPU0     all 36 on GPU               │
+│   qwen3-30b-a3b-q4_k_m  Q4_K_M      8192  f16    16.79 GiB  GPU0     all 48 on GPU               │
+│                                                                                                  │
+│ ! incomplete download?                                                                           │
+│ ! several models together: not validated yet                                                     │
+│                                                                                                  │
+│ Run (each on its own --port, or all behind `loadmaster up`):                                     │
+│   llama-server -m /home/ana/models/Qwen3-8B-Q4_K_M.gguf -c 8192 -ngl 37 -fa on -np 1 --jinja     │
+│   llama-server -m /home/ana/models/Qwen3-30B-A3B-Q4_K_M.gguf -c 8192 -ngl 49 -fa on -np 1        │
+│       --jinja                                                                                    │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ w save as a group  ←→ ctx  O CPU offload  ↑↓ scroll  Esc back  ? all keys
+
+140x40
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                                                                            ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                                                                 ←→ ctx auto  r runtime auto  g GPU auto
+╭ a set of 2 models ────────────────────────────────────────────────────────────────────────────────────────────────────── CPU offload off ╮
+│ qwen3-8b-q4_k_m + qwen3-30b-a3b-q4_k_m  ·  ctx 8192                                                                                      │
+│                                                                                                                                          │
+│ ✓ Fit together on RTX 3090 (pretend)                                                                                                     │
+│   memory     23.4 of 23.5 GiB                                                                                                            │
+│                                                                                                                                          │
+│   MODEL                 QUANT        CTX  KV        MEMORY  ON       LAYERS                                                              │
+│   qwen3-8b-q4_k_m       Q4_K_M      8192  f16     5.83 GiB  GPU0     all 36 on GPU                                                       │
+│   qwen3-30b-a3b-q4_k_m  Q4_K_M      8192  f16    16.79 GiB  GPU0     all 48 on GPU                                                       │
+│                                                                                                                                          │
+│ ! incomplete download?                                                                                                                   │
+│ ! several models together: not validated yet                                                                                             │
+│                                                                                                                                          │
+│ Run (each on its own --port, or all behind `loadmaster up`):                                                                             │
+│   llama-server -m /home/ana/models/Qwen3-8B-Q4_K_M.gguf -c 8192 -ngl 37 -fa on -np 1 --jinja                                             │
+│   llama-server -m /home/ana/models/Qwen3-30B-A3B-Q4_K_M.gguf -c 8192 -ngl 49 -fa on -np 1 --jinja                                        │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ w save as a group  ←→ ctx  O CPU offload  ↑↓ scroll  Esc back  ? all keys

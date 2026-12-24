@@ -8,6 +8,7 @@ pub mod llama_log;
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
@@ -243,7 +244,48 @@ struct Run {
     speed: Option<SpeedPart>,
 }
 
+/// The runtimes that run now, for [`end_runs`].
+struct Runs {
+    pids: Vec<u32>,
+    /// This process ends: nothing starts any more.
+    ended: bool,
+}
+
+static RUNS: Mutex<Runs> = Mutex::new(Runs {
+    pids: Vec::new(),
+    ended: false,
+});
+
+fn runs() -> MutexGuard<'static, Runs> {
+    RUNS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Kill the runtimes of this process, which must end now and cannot wait for the threads
+/// that started them. No other starts after this.
+pub(crate) fn end_runs() {
+    let mut runs = runs();
+    runs.ended = true;
+    // A pid is in the list only while its process is not waited for, so it is no other's.
+    #[cfg(unix)]
+    for pid in runs.pids.drain(..) {
+        if let Some(pid) = rustix::process::Pid::from_raw(pid as i32) {
+            let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+        }
+    }
+}
+
+fn start(cmd: &mut Command) -> std::io::Result<Child> {
+    let mut runs = runs();
+    if runs.ended {
+        return Err(std::io::Error::other("loadmaster ends"));
+    }
+    let child = cmd.spawn()?;
+    runs.pids.push(child.id());
+    Ok(child)
+}
+
 fn stop(child: &mut Child) {
+    runs().pids.retain(|p| *p != child.id());
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -285,19 +327,27 @@ pub(super) fn launch(
     let port = free_port()?;
     let log = std::fs::File::create(log_path)
         .with_context(|| format!("creating {}", log_path.display()))?;
-    let mut child = Command::new(&argv[0])
-        .args(&argv[1..])
+    let mut cmd = Command::new(&argv[0]);
+    cmd.args(&argv[1..])
         .args(["--host", "127.0.0.1", "--port", &port.to_string()])
         .stdin(Stdio::null())
         .stdout(log.try_clone()?)
-        .stderr(log)
-        .spawn()
-        .with_context(|| format!("starting {}", argv[0]))?;
+        .stderr(log);
+    let mut child = start(&mut cmd).with_context(|| format!("starting {}", argv[0]))?;
     let http = reqwest::blocking::Client::new();
     let base = format!("http://127.0.0.1:{port}");
     let start = Instant::now();
     loop {
-        if let Some(status) = child.try_wait()? {
+        // The list is locked: a pid that was waited for must not be in it.
+        let ended = {
+            let mut runs = runs();
+            let ended = child.try_wait()?;
+            if ended.is_some() {
+                runs.pids.retain(|p| *p != child.id());
+            }
+            ended
+        };
+        if let Some(status) = ended {
             let log = llama_log::parse(&std::fs::read_to_string(log_path).unwrap_or_default());
             let (observed, reason) = match log.outcome() {
                 Outcome::Oom(r) => ("oom", Some(r)),

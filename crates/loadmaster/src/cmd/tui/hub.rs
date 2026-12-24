@@ -1,4 +1,4 @@
-//! The Hub screen: `suggest` in the background.
+//! The Find screen: `suggest` in the background.
 
 use std::time::Instant;
 
@@ -6,18 +6,35 @@ use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState};
+use ratatui::widgets::{Paragraph, TableState};
 
-use super::super::suggest::{Found, Suggestion};
-use super::widgets::{self, bold, ctx_label, fg, g1, pal};
+use super::super::suggest::{self, Suggestion};
+use super::widgets::{self, Col, bold, ctx_label, fg, g1, pal};
 use super::{App, Msg};
+
+/// What the screen shows of a finished search.
+pub(super) struct Found {
+    pub(super) results: Vec<Suggestion>,
+    pub(super) searched: usize,
+    pub(super) rate_limited: bool,
+}
+
+impl From<suggest::Found> for Found {
+    fn from(f: suggest::Found) -> Self {
+        Found {
+            results: f.results,
+            searched: f.searched,
+            rate_limited: f.rate_limited,
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct State {
     query: String,
     pub(super) editing: bool,
     /// The search running now: its id (older results are dropped) and start.
-    running: Option<(u64, Instant)>,
+    pub(super) running: Option<(u64, Instant)>,
     found: Option<Found>,
     error: Option<String>,
     table: TableState,
@@ -79,7 +96,9 @@ impl App {
         self.hub.error = None;
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let r = super::super::suggest::find(&args).map_err(|e| format!("{e:#}"));
+            let r = suggest::find(&args)
+                .map(Found::from)
+                .map_err(|e| format!("{e:#}"));
             let _ = tx.send(Msg::Hub(id, r));
         });
     }
@@ -137,7 +156,7 @@ impl App {
         match key.code {
             KeyCode::Up | KeyCode::Char('k') => mv(-1),
             KeyCode::Down | KeyCode::Char('j') => mv(1),
-            KeyCode::Char('/') | KeyCode::Char('i') => self.hub.editing = true,
+            KeyCode::Char('/') => self.hub.editing = true,
             KeyCode::Enter => match self.hub_selected() {
                 Some(s) if s.file.is_some() => {
                     let model = format!("hf://{}", s.repo);
@@ -162,7 +181,7 @@ impl App {
                 let how = widgets::copy(&cmd);
                 self.say(format!("`{cmd}` {how}"));
             }
-            KeyCode::Char('p') => {
+            KeyCode::Char('C') => {
                 let Some(s) = self.hub_selected() else { return };
                 let cmd = s.plan.clone();
                 let how = widgets::copy(&cmd);
@@ -176,7 +195,7 @@ impl App {
         let [search, body] =
             Layout::vertical([Constraint::Length(3), Constraint::Min(5)]).areas(area);
         let h = &self.hub;
-        let mut spans = vec![Span::styled(" / ", fg(pal::ACCENT))];
+        let mut spans = vec![Span::styled("/ ", fg(pal::ACCENT))];
         if h.query.is_empty() && !h.editing {
             spans.push(Span::styled(
                 "press / and type a name, hf://org/repo or ollama://name",
@@ -188,73 +207,54 @@ impl App {
         if h.editing {
             spans.push(Span::styled("▏", fg(pal::ACCENT)));
         }
-        if let Some((_, t)) = h.running {
-            spans.push(Span::styled(
-                format!(
-                    "   {} searching and reading headers · {:.0} s",
-                    widgets::spinner(t),
-                    t.elapsed().as_secs_f64()
-                ),
-                fg(pal::WARN),
-            ));
-        }
         let border = if h.editing { pal::ACCENT } else { pal::FAINT };
+        let line = widgets::cut_line(Line::from(spans), widgets::inside(search));
         f.render_widget(
-            Paragraph::new(Line::from(spans))
-                .block(widgets::panel("hub search").border_style(fg(border))),
+            Paragraph::new(line).block(widgets::panel("search the Hub").border_style(fg(border))),
             search,
         );
 
+        let block = widgets::panel("models that run here");
+        let w = widgets::inside(body);
+        let say = |lines: Vec<Line<'static>>| Paragraph::new(widgets::wrap_all(&lines, w, 0));
+        if let Some((_, t)) = h.running {
+            let lines = widgets::hint_lines(
+                &format!(
+                    "{} searching and reading headers · {:.0} s",
+                    widgets::spinner(t),
+                    t.elapsed().as_secs_f64()
+                ),
+                &["Each repo is planned from its header (a few MB). Nothing is downloaded."],
+            );
+            return f.render_widget(say(lines).block(block), body);
+        }
+        if let Some(e) = &h.error {
+            let mut lines = widgets::hint_lines("The search failed.", &["Enter tries it again."]);
+            lines.push(Line::from(Span::styled(e.clone(), fg(pal::BAD))));
+            return f.render_widget(say(lines).block(block), body);
+        }
         let Some(found) = &h.found else {
-            let mut lines = vec![Line::raw("")];
-            match &h.error {
-                Some(e) => {
-                    lines.push(Line::from(Span::styled(
-                        "  The search failed. Press Enter to try again.",
-                        bold(pal::TEXT),
-                    )));
-                    lines.push(Line::from(Span::styled(format!("  {e}"), fg(pal::BAD))));
-                }
-                None => {
-                    lines.push(Line::from(Span::styled(
-                        "  Find models on the Hub that run on this machine, best score first.",
-                        bold(pal::TEXT),
-                    )));
-                    lines.push(Line::from(Span::styled(
-                        "  Each repo is planned from its header (a few MB), at the context, runtime and GPUs set above.",
-                        fg(pal::MUTED),
-                    )));
-                    lines.push(Line::from(Span::styled(
-                        "  Press Enter for trending models, or / to search by name.",
-                        fg(pal::MUTED),
-                    )));
-                    lines.push(Line::from(Span::styled(
-                        "  A name like ollama://llama3.2 opens the tags of an Ollama model.",
-                        fg(pal::MUTED),
-                    )));
-                }
-            }
-            let w = usize::from(body.width.saturating_sub(2));
-            let lines: Vec<Line> = lines.iter().flat_map(|l| widgets::wrap(l, w, 2)).collect();
-            f.render_widget(Paragraph::new(lines).block(widgets::panel("results")), body);
-            return;
+            let lines = widgets::hint_lines(
+                "Find models that run on this machine.",
+                &[
+                    "Enter shows popular models that fit, the best score first.",
+                    "/ searches by name. A name like ollama://llama3.2 opens an Ollama model.",
+                    "Then Enter on a model shows its quants, and Enter on a quant downloads it.",
+                ],
+            );
+            return f.render_widget(say(lines).block(block), body);
         };
         if found.results.is_empty() {
             let lines = widgets::hint_lines(
                 "No model for this name runs on this machine.",
-                &["Press / to change the search, or ← for a shorter context."],
+                &[
+                    "/ changes the search. ← plans with a shorter context, then Enter searches again.",
+                ],
             );
-            f.render_widget(Paragraph::new(lines).block(widgets::panel("results")), body);
-            return;
+            return f.render_widget(say(lines).block(block), body);
         }
 
-        let header = Row::new(
-            [
-                "FIT", "REPO", "QUANT", "PARAMS", "SIZE", "CTX", "GPU", "TOK/S",
-            ]
-            .map(|h| Cell::from(Span::styled(h, bold(pal::MUTED)))),
-        );
-        let rows: Vec<Row> = found
+        let rows = found
             .results
             .iter()
             .map(|s| {
@@ -263,68 +263,61 @@ impl App {
                     "offload" => super::models::Fit::Offload,
                     _ => super::models::Fit::No,
                 };
-                Row::new(vec![
-                    Cell::from(fit.badge()),
-                    Cell::from(Span::styled(s.repo.clone(), bold(pal::TEXT))),
-                    Cell::from(Span::styled(
-                        format!("{}{}", s.quant, if s.exact { "" } else { "~" }),
-                        fg(pal::TEXT),
+                let text = |t: String| Line::from(Span::styled(t, fg(pal::TEXT)));
+                vec![
+                    Line::from(fit.badge()),
+                    Line::from(Span::styled(s.repo.clone(), bold(pal::TEXT))),
+                    text(format!("{}{}", s.quant, if s.exact { "" } else { "~" })),
+                    text(
+                        s.params
+                            .map_or("-".into(), |p| format!("{:.1}B", p as f64 / 1e9)),
+                    ),
+                    text(g1(s.size_bytes)),
+                    text(ctx_label(s.ctx)),
+                    text(g1(s.gpu_bytes)),
+                    Line::from(Span::styled(
+                        s.tok_s_x10.map_or("-".into(), |b| {
+                            loadmaster_plan::speed::band_text(b)
+                                .trim_end_matches(" tok/s")
+                                .to_owned()
+                        }),
+                        fg(pal::OK),
                     )),
-                    Cell::from(
-                        Line::from(
-                            s.params
-                                .map_or("-".into(), |p| format!("{:.1}B", p as f64 / 1e9)),
-                        )
-                        .right_aligned(),
-                    ),
-                    Cell::from(Line::from(g1(s.size_bytes)).right_aligned()),
-                    Cell::from(Line::from(ctx_label(s.ctx)).right_aligned()),
-                    Cell::from(Line::from(g1(s.gpu_bytes)).right_aligned()),
-                    Cell::from(
-                        Line::from(Span::styled(
-                            s.tok_s_x10.map_or("-".into(), |b| {
-                                loadmaster_plan::speed::band_text(b)
-                                    .trim_end_matches(" tok/s")
-                                    .to_owned()
-                            }),
-                            fg(pal::OK),
-                        ))
-                        .right_aligned(),
-                    ),
-                ])
+                ]
             })
             .collect();
-        let note = format!(
-            " {} results · {} repos searched on {}{} ",
-            found.results.len(),
-            found.searched,
-            found.hw,
-            if found.rate_limited {
-                " · rate limited: set HF_TOKEN"
-            } else {
-                ""
-            }
-        );
-        let table = Table::new(
-            rows,
-            [
-                Constraint::Length(9),
-                Constraint::Min(16),
-                Constraint::Length(if body.width < 100 { 9 } else { 12 }),
-                Constraint::Length(6),
-                Constraint::Length(5),
-                Constraint::Length(5),
-                Constraint::Length(5),
-                Constraint::Length(9),
+        let mut note = vec![Span::styled(
+            format!(
+                " {} results of {} repos · sizes in GiB ",
+                found.results.len(),
+                found.searched
+            ),
+            fg(pal::MUTED),
+        )];
+        if found.rate_limited {
+            note.push(Span::styled(
+                "· rate limited: HF_TOKEN gives more ",
+                fg(pal::WARN),
+            ));
+        }
+        let quant = if body.width < 100 { 9 } else { 12 };
+        widgets::table(
+            f,
+            body,
+            block.title_bottom(widgets::note(note, body)),
+            &[
+                Col::left("FIT", 9),
+                Col::rest("REPO", 16),
+                Col::left("QUANT", quant),
+                Col::right("PARAMS", 6),
+                Col::right("SIZE", 5),
+                Col::right("CTX", 5),
+                Col::right("GPU", 5),
+                Col::right("TOK/S", 9),
             ],
-        )
-        .header(header)
-        .block(
-            widgets::panel("results").title_bottom(Line::from(Span::styled(note, fg(pal::MUTED)))),
-        )
-        .row_highlight_style(ratatui::style::Style::default().bg(pal::SEL_BG))
-        .highlight_symbol(Span::styled("▌", fg(pal::ACCENT)));
-        f.render_stateful_widget(table, body, &mut self.hub.table);
+            rows,
+            &mut self.hub.table,
+        );
     }
 }
 
@@ -336,8 +329,8 @@ mod tests {
     #[test]
     fn typing_a_query_and_stale_results_are_dropped() {
         let mut a = app("rtx 3090");
-        press(&mut a, KeyCode::Char('3'));
-        assert!(screen(&mut a).contains("Find models on the Hub"));
+        press(&mut a, KeyCode::Char('1'));
+        assert!(screen(&mut a).contains("Find models that run"));
         press(&mut a, KeyCode::Char('/'));
         for c in "qwen".chars() {
             press(&mut a, KeyCode::Char(c));

@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable     ←→ ctx auto  r runtime auto  g GPU auto
+╭  plan [explain] layers  speed  ───────────────────────────────── v next view ╮
+│ qwen3-30b-a3b                                                                │
+│                                                                              │
+│ WEIGHT   Qwen3 30B A3B · qwen3moe · Q4_K_M · 48 layers · MoE                 │
+│   weights             15.96 GiB   48/48 layers + output head 0.24 GiB; token │
+│     embeddings 0.16 GiB stay on CPU                                          │
+│   KV cache             3.75 GiB   f16: 48 layers x 40960 cells x (K 512 + V  │
+│     512) x 2 B                                                               │
+│   compute buffer       0.17 GiB   16 MiB + mask 2 B x n_ubatch 512 x ctx     │
+│     40960 + peak of attention 12 B x n_ubatch 512 x (n_embd 2048 + q 4096 +  │
+│     k 512 + v 512) + 2 B x ctx 40960 x (k + v); flash attention              │
+│   headroom             0.78 GiB   NVIDIA driver and CUDA context (default    │
+│     800 MiB)                                                                 │
+│   ------------------------------                                             │
+│   GPU total           20.66 GiB   of 23.51 GiB usable on NVIDIA GeForce RTX  │
+│     3090 (pretend) (pretend: total minus 500 MiB for the driver and a        │
+│     desktop session; 0.49 GiB held by other processes)                       │
+│   weights on CPU       0.16 GiB   token embeddings                           │
+│   compute on CPU       0.05 GiB   mask 2 B x n_ubatch 512 x ctx 40960 + 16 B │
+│     x n_ubatch x n_embd 2048                                                 │
+╰ 19 of 48 lines · PgUp PgDn scroll ───────────────────────────────────────────╯
+ v next view  a add to lock  b bench  c copy command  Esc back  ? all keys
+
+100x30
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                                    ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                         ←→ ctx auto  r runtime auto  g GPU auto
+╭  plan [explain] layers  speed  ───────────────────────────────────────────────────── v next view ╮
+│ qwen3-30b-a3b                                                                                    │
+│                                                                                                  │
+│ WEIGHT   Qwen3 30B A3B · qwen3moe · Q4_K_M · 48 layers · MoE                                     │
+│   weights             15.96 GiB   48/48 layers + output head 0.24 GiB; token embeddings 0.16 GiB │
+│     stay on CPU                                                                                  │
+│   KV cache             3.75 GiB   f16: 48 layers x 40960 cells x (K 512 + V 512) x 2 B           │
+│   compute buffer       0.17 GiB   16 MiB + mask 2 B x n_ubatch 512 x ctx 40960 + peak of         │
+│     attention 12 B x n_ubatch 512 x (n_embd 2048 + q 4096 + k 512 + v 512) + 2 B x ctx 40960 x   │
+│     (k + v); flash attention                                                                     │
+│   headroom             0.78 GiB   NVIDIA driver and CUDA context (default 800 MiB)               │
+│   ------------------------------                                                                 │
+│   GPU total           20.66 GiB   of 23.51 GiB usable on NVIDIA GeForce RTX 3090 (pretend)       │
+│     (pretend: total minus 500 MiB for the driver and a desktop session; 0.49 GiB held by other   │
+│     processes)                                                                                   │
+│   weights on CPU       0.16 GiB   token embeddings                                               │
+│   compute on CPU       0.05 GiB   mask 2 B x n_ubatch 512 x ctx 40960 + 16 B x n_ubatch x n_embd │
+│     2048                                                                                         │
+│   host total           0.22 GiB   of 24.00 GiB available host memory                             │
+│                                                                                                  │
+│ BALANCE  all 48 layers and the output head on GPU                                                │
+│   ctx 40960: not given; the training context 40960 fits on GPU with f16 KV                       │
+│   KV cache f16: f16 fits with every layer on GPU                                                 │
+│   flash attention on: required for a quantised V cache and smaller compute buffers               │
+│   tried:                                                                                         │
+│     fits all layers on GPU, f16 KV                          GPU   20.66 GiB  host    0.22 GiB    │
+╰ 25 of 42 lines · PgUp PgDn scroll ───────────────────────────────────────────────────────────────╯
+ v next view  a add to lock  b bench  c copy command  Esc back  ←→ ctx  ↑↓ other model  ? all keys
+
+140x40
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                                                                            ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                                                                 ←→ ctx auto  r runtime auto  g GPU auto
+╭  plan [explain] layers  speed  ───────────────────────────────────────────────────────────────────────────────────────────── v next view ╮
+│ qwen3-30b-a3b                                                                                                                            │
+│                                                                                                                                          │
+│ WEIGHT   Qwen3 30B A3B · qwen3moe · Q4_K_M · 48 layers · MoE                                                                             │
+│   weights             15.96 GiB   48/48 layers + output head 0.24 GiB; token embeddings 0.16 GiB stay on CPU                             │
+│   KV cache             3.75 GiB   f16: 48 layers x 40960 cells x (K 512 + V 512) x 2 B                                                   │
+│   compute buffer       0.17 GiB   16 MiB + mask 2 B x n_ubatch 512 x ctx 40960 + peak of attention 12 B x n_ubatch 512 x (n_embd 2048 +  │
+│     q 4096 + k 512 + v 512) + 2 B x ctx 40960 x (k + v); flash attention                                                                 │
+│   headroom             0.78 GiB   NVIDIA driver and CUDA context (default 800 MiB)                                                       │
+│   ------------------------------                                                                                                         │
+│   GPU total           20.66 GiB   of 23.51 GiB usable on NVIDIA GeForce RTX 3090 (pretend) (pretend: total minus 500 MiB for the driver  │
+│     and a desktop session; 0.49 GiB held by other processes)                                                                             │
+│   weights on CPU       0.16 GiB   token embeddings                                                                                       │
+│   compute on CPU       0.05 GiB   mask 2 B x n_ubatch 512 x ctx 40960 + 16 B x n_ubatch x n_embd 2048                                    │
+│   host total           0.22 GiB   of 24.00 GiB available host memory                                                                     │
+│                                                                                                                                          │
+│ BALANCE  all 48 layers and the output head on GPU                                                                                        │
+│   ctx 40960: not given; the training context 40960 fits on GPU with f16 KV                                                               │
+│   KV cache f16: f16 fits with every layer on GPU                                                                                         │
+│   flash attention on: required for a quantised V cache and smaller compute buffers                                                       │
+│   tried:                                                                                                                                 │
+│     fits all layers on GPU, f16 KV                          GPU   20.66 GiB  host    0.22 GiB                                            │
+│   ! incomplete download?: the model file is shorter than its tensor table                                                                │
+│                                                                                                                                          │
+│ SPEED    generation, memory-bound (estimate)                                                                                             │
+│   bandwidth          936 GB/s (pretend: 936 GB/s, NVIDIA GeForce RTX 3090 spec sheet)                                                    │
+│   CUDA fit           efficiency 0.95-1.00, 40-110 us per layer per token (ADR 0009)                                                      │
+│   at 4096 tokens     read 2.10 GiB from GPU per token: 128-231 tok/s                                                                     │
+│   at 40960 tokens    read 5.47 GiB from GPU per token: 84-122 tok/s                                                                      │
+│                                                                                                                                          │
+│ COMMAND                                                                                                                                  │
+│   llama-server -m /home/ana/models/Qwen3-30B-A3B-Q4_K_M.gguf -c 40960 -ngl 49 -fa on -np 1 --jinja                                       │
+│                                                                                                                                          │
+│ Other options:                                                                                                                           │
+│   Q5_K_M  ~23.3 GiB  all on GPU, f16 KV  ~82-117 tok/s                                                                                   │
+│           size estimated from 5.70 bpw; plan the real file to confirm                                                                    │
+╰ 35 of 37 lines · PgUp PgDn scroll ───────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ v next view  a add to lock  b bench  c copy command  Esc back  ←→ ctx  ↑↓ other model  Q print and quit  ? all keys

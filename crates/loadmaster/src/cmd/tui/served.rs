@@ -1,6 +1,6 @@
-//! The Served screen: the server, live. It shows what the server does now, each model's
-//! speed, load and memory, and the events that `up` prints, and it starts, loads, unloads
-//! and stops.
+//! The Serve screen: the server, live. It shows the address to use, each model's name,
+//! state and speed, the memory, and the events that `up` prints, and it starts, loads,
+//! unloads and stops.
 //!
 //! The server is its own process, so it goes on when this program ends. Its numbers come
 //! from `/loadmaster/status` and its events from `/loadmaster/events` (ADR 0034).
@@ -15,16 +15,17 @@ use loadmaster_lock::Lockfile;
 use loadmaster_serve::State as ModelState;
 use loadmaster_serve::event_log::Logged;
 use loadmaster_serve::events::{Activity, Event, ModelActivity};
-use loadmaster_serve::memory::Memory;
+use loadmaster_serve::memory::{Memory, Pool};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState};
+use ratatui::widgets::{Paragraph, TableState};
 use serde_json::Value;
 
+use super::charts::{self, Part};
 use super::dialog::{Act, Dialog};
-use super::widgets::{self, bold, ctx_label, fg, g1, hint_lines, pal};
+use super::widgets::{self, Col, bold, fg, g1, hint_lines, pal};
 use super::{App, Msg, Overlay, Screen, short_path};
 use crate::cmd::console::text;
 use crate::cmd::report::llama_log::{self, Kind, LoadLog};
@@ -50,7 +51,7 @@ const ANSI: Style = Style {
     wrap: false,
 };
 
-/// What the panel below the table shows on a small terminal.
+/// The views below the table. A wide terminal shows them side by side.
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
 enum Panel {
     #[default]
@@ -58,6 +59,12 @@ enum Panel {
     Memory,
     Entry,
 }
+
+const PANELS: [(Panel, &str); 3] = [
+    (Panel::Activity, "activity"),
+    (Panel::Memory, "memory"),
+    (Panel::Entry, "entry"),
+];
 
 /// The server stops and lets the running responses finish until `until`.
 struct Stopping {
@@ -77,6 +84,8 @@ pub(super) struct State {
     last_poll: Option<Instant>,
     table: TableState,
     panel: Panel,
+    /// The first line that shows of the memory and the entry view.
+    scroll: usize,
     /// The server that this program started, and since when it is starting.
     child: Option<Child>,
     starting: Option<Instant>,
@@ -120,7 +129,75 @@ fn tail(path: &Path) -> std::io::Result<String> {
     Ok(text.replace('\r', "\n").replace('\t', "    "))
 }
 
+fn memory_head(name: String, text: &str) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(name, bold(pal::TEXT)),
+        Span::styled(format!("  {text}"), fg(pal::MUTED)),
+    ])
+}
+
+/// One measured memory: a bar when every part of it is known, else the sizes that are.
+fn memory_pool(p: &Pool, names: &[&str], width: usize) -> Vec<Line<'static>> {
+    let name = match p.gpu {
+        Some(i) => format!("GPU{i} {}", p.name.trim_start_matches("NVIDIA ")),
+        None => "RAM".to_owned(),
+    };
+    let text = format!(
+        "{} GiB in use of {} GiB",
+        g1(p.used_bytes),
+        g1(p.total_bytes)
+    );
+    let mut lines = vec![memory_head(name, &text)];
+    // The same model has the same letter in every bar.
+    let place = |n: &str| names.iter().position(|x| *x == n).unwrap_or(0);
+    let mut parts: Vec<Part> = p
+        .models
+        .iter()
+        .filter_map(|m| {
+            let mut part = Part::model(place(&m.name), &m.name, m.bytes?);
+            part.note = match m.state {
+                ModelState::Loading => ", loading".to_owned(),
+                ModelState::Stopping => ", unloading".to_owned(),
+                _ => String::new(),
+            };
+            Some(part)
+        })
+        .collect();
+    let unknown: Vec<&str> = p
+        .models
+        .iter()
+        .filter(|m| m.bytes.is_none())
+        .map(|m| m.name.as_str())
+        .collect();
+    if unknown.is_empty() {
+        if let Some(other) = p.other_bytes {
+            parts.push(Part::other(other));
+        }
+        lines.extend(charts::bar(parts, p.total_bytes, width));
+        if p.other_bytes.is_none() {
+            lines.push(Line::from(Span::styled(
+                "The system counts some memory of the models as free.",
+                fg(pal::MUTED),
+            )));
+        }
+    } else {
+        lines.push(Line::from(Span::styled(
+            format!(
+                "no bar: the memory of {} is not known yet",
+                unknown.join(", ")
+            ),
+            fg(pal::MUTED),
+        )));
+    }
+    lines
+}
+
 impl State {
+    #[cfg(test)]
+    pub(super) fn asked_now(&mut self) {
+        self.last_poll = Some(Instant::now());
+    }
+
     fn is_up(&self) -> bool {
         self.running == Some(true)
     }
@@ -173,7 +250,8 @@ impl State {
                         requests: self.requests(&m.name),
                         tok_s: self.number(&m.name, "traffic", "tok_s"),
                         bytes: self.status[&m.name]["resident_bytes"].as_u64().unwrap_or(0),
-                        measured: self.memory.as_ref().and_then(|x| x.of(&m.name)),
+                        // The memory has a view of its own.
+                        measured: None,
                     })
                 })
                 .collect(),
@@ -218,7 +296,9 @@ impl App {
 
     pub(super) fn served_tick(&mut self) {
         self.served_child();
-        let every = if self.screen == Screen::Served || self.served.starting.is_some() {
+        let every = if matches!(self.screen, Screen::Serve | Screen::History)
+            || self.served.starting.is_some()
+        {
             POLL
         } else {
             POLL_HIDDEN
@@ -344,6 +424,7 @@ impl App {
     }
 
     fn served_gone(&mut self) {
+        self.history.new_server();
         let s = &mut self.served;
         s.running = Some(false);
         s.stopping = None;
@@ -369,7 +450,7 @@ impl App {
                 "the server did not start ({status}); its log is {}",
                 path.display()
             ));
-            if !self.may_open_on(super::Screen::Served) {
+            if !self.may_open_on(super::Screen::Serve) {
                 return;
             }
             let mut text = widgets::ansi_text(log.trim_end());
@@ -407,6 +488,7 @@ impl App {
             }
         };
         s.running = Some(true);
+        let asked_at = s.last_poll;
         s.memory = v
             .first()
             .and_then(|m| serde_json::from_value(m["memory"].clone()).ok());
@@ -414,6 +496,8 @@ impl App {
             .into_iter()
             .filter_map(|m| Some((m["name"].as_str()?.to_owned(), m)))
             .collect();
+        self.history_counted(asked_at);
+        let s = &mut self.served;
         // Read the logs of the loaded models off the UI thread: the buffers of each
         // device are only there.
         if !s.reading && s.logs_read.is_none_or(|t| t.elapsed() > LOGS) {
@@ -439,6 +523,23 @@ impl App {
             let url = self.served.lock.as_ref().map(base_url).unwrap_or_default();
             self.say(format!("the server answers on {url}"));
         }
+    }
+
+    /// What a model did since the server started: requests, prompt and generated tokens.
+    pub(super) fn served_totals(&self) -> HashMap<String, [u64; 3]> {
+        let s = &self.served;
+        let of = |n: &str, k: &str| s.number(n, "traffic", k).unwrap_or(0.0) as u64;
+        s.status
+            .keys()
+            .map(|n| {
+                let keys = ["requests_total", "prompt_tokens_total", "gen_tokens_total"];
+                (n.clone(), keys.map(|k| of(n, k)))
+            })
+            .collect()
+    }
+
+    pub(super) fn served_is_up(&self) -> bool {
+        self.served.is_up()
     }
 
     #[cfg(test)]
@@ -477,9 +578,10 @@ impl App {
 
     /// The selected entry's CPU/GPU split as launched, and, while it runs, what it really
     /// uses: its process and the buffers its log reports per device.
-    fn served_allocation(&self, m: &loadmaster_lock::Model) -> Vec<Line<'static>> {
+    fn served_allocation(&self, m: &loadmaster_lock::Model, width: usize) -> Vec<Line<'static>> {
         let mut lines = Vec::new();
-        let label = |k: &str| Span::styled(format!(" {k:<9}"), fg(pal::MUTED));
+        let label = |k: &str| Span::styled(format!("{k:<9}"), fg(pal::MUTED));
+        let fact = |k: &str, v: String| Line::from(vec![label(k), Span::styled(v, fg(pal::TEXT))]);
         // The split from the frozen flags, drawn one cell per layer.
         let n_layer = self
             .models
@@ -492,35 +594,43 @@ impl App {
         {
             let (pl, split) = super::live::flags_placement(&m.flags, n);
             let (devs, experts) = super::layers::layer_map(pl, n, &split);
-            let mut spans = vec![label("split")];
-            for (il, d) in devs.iter().enumerate() {
-                let c = super::layers::dev_color(*d);
-                let cell = if *d == super::layers::Dev::Cpu {
-                    "░"
-                } else if experts.get(il).copied().unwrap_or(false) {
-                    "▄"
-                } else {
-                    "█"
-                };
-                spans.push(Span::styled(cell, fg(c)));
-            }
             let gpu = devs
                 .iter()
                 .filter(|d| **d != super::layers::Dev::Cpu)
                 .count();
-            spans.push(Span::styled(
+            lines.push(fact(
+                "split",
+                format!("{gpu}/{} layers on the GPU, the output head too", n + 1),
+            ));
+            let mut spans = Vec::new();
+            for (il, d) in devs.iter().enumerate() {
+                let c = super::layers::dev_color(*d);
+                // The letters of the layer map, one column each.
+                let cell = match d {
+                    super::layers::Dev::Cpu => "c".to_owned(),
+                    _ if experts.get(il).copied().unwrap_or(false) => "g".to_owned(),
+                    super::layers::Dev::Gpu(i) => (i % 10).to_string(),
+                };
+                spans.push(Span::styled(cell, fg(c)));
+            }
+            let room = width.saturating_sub(10).max(8);
+            for row in spans.chunks(room) {
+                let mut row = row.to_vec();
+                row.insert(0, label(""));
+                lines.push(Line::from(row));
+            }
+            lines.push(fact(
+                "",
                 format!(
-                    "  {gpu}/{} slots on GPU{}",
-                    n + 1,
+                    "one column for each layer: the digit is its GPU{}{}",
+                    if gpu <= n as usize { ", c the CPU" } else { "" },
                     if pl.n_cpu_moe > 0 {
-                        format!(", experts of {} layers on CPU", pl.n_cpu_moe)
+                        ", g has its experts on the CPU"
                     } else {
-                        String::new()
+                        ""
                     }
                 ),
-                fg(pal::TEXT),
             ));
-            lines.push(Line::from(spans));
         }
         let Some(st) = self.served.status.get(&m.name) else {
             return lines;
@@ -639,17 +749,30 @@ impl App {
 
     pub(super) fn served_keys(&self) -> Vec<(&'static str, &'static str)> {
         let s = &self.served;
+        let models = s.lock.as_ref().map_or(0, |l| l.models.len());
+        if models == 0 {
+            return if self.models.models.is_empty() {
+                vec![("1", "find a model")]
+            } else {
+                vec![("2", "add a model")]
+            };
+        }
         let mut keys = match (s.running, &s.stopping) {
             (_, Some(_)) => vec![("d", "stop at once")],
-            (Some(true), _) => vec![("⏎", "load"), ("o", "unload"), ("d", "stop")],
-            _ => vec![("u", "start the server")],
+            (Some(true), _) => vec![
+                ("Enter", "load"),
+                ("o", "unload"),
+                ("c", "copy curl"),
+                ("d", "stop"),
+            ],
+            _ if s.starting.is_some() => vec![("c", "copy curl")],
+            _ => vec![("u", "start the server"), ("c", "copy curl")],
         };
         keys.extend([
-            ("v", "other panel"),
+            ("v", "next view"),
             ("L", "log"),
             ("x", "remove"),
             ("↑↓", "select"),
-            ("?", "keys"),
         ]);
         keys
     }
@@ -657,29 +780,25 @@ impl App {
     pub(super) fn served_key(&mut self, key: KeyEvent) {
         let confirm = self.served.confirm_remove.take();
         let n = self.served.lock.as_ref().map_or(0, |l| l.models.len());
-        let mv = |s: &mut State, by: isize| {
-            if n > 0 {
-                let cur = s.table.selected().unwrap_or(0) as isize;
-                s.table
-                    .select(Some((cur + by).clamp(0, n as isize - 1) as usize));
-            }
-        };
+        let s = &mut self.served;
         match key.code {
-            KeyCode::Up | KeyCode::Char('k') => mv(&mut self.served, -1),
-            KeyCode::Down | KeyCode::Char('j') => mv(&mut self.served, 1),
+            KeyCode::Up | KeyCode::Char('k') => widgets::step(&mut s.table, n, -1),
+            KeyCode::Down | KeyCode::Char('j') => widgets::step(&mut s.table, n, 1),
+            KeyCode::PageUp if s.panel != Panel::Activity => {
+                s.scroll = s.scroll.saturating_sub(5);
+            }
+            KeyCode::PageDown if s.panel != Panel::Activity => s.scroll += 5,
             KeyCode::PageUp => {
-                let s = &mut self.served;
                 s.back = (s.back + 5).min(s.events.len().saturating_sub(1));
             }
-            KeyCode::PageDown => self.served.back = self.served.back.saturating_sub(5),
-            KeyCode::End => self.served.back = 0,
+            KeyCode::PageDown => s.back = s.back.saturating_sub(5),
+            KeyCode::End => s.back = 0,
             KeyCode::Char('v') => {
-                self.served.panel = match self.served.panel {
-                    Panel::Activity => Panel::Memory,
-                    Panel::Memory => Panel::Entry,
-                    Panel::Entry => Panel::Activity,
-                };
+                let i = PANELS.iter().position(|(p, _)| *p == s.panel).unwrap_or(0);
+                s.panel = PANELS[(i + 1) % PANELS.len()].0;
+                s.scroll = 0;
             }
+            KeyCode::Char('c') => self.served_copy(),
             KeyCode::Char('u') => self.served_ask_up(),
             KeyCode::Char('d') => self.served_ask_down(),
             KeyCode::Char('o') => {
@@ -768,6 +887,42 @@ impl App {
         }
     }
 
+    /// `c`: a request to the selected model that a shell runs as it is.
+    fn served_copy(&mut self) {
+        let Some(line) = self.served_curl() else {
+            return self.warn("no model to ask: add one in Library (2) with a");
+        };
+        let how = widgets::copy(&line);
+        self.say(format!("{how}: {line}"));
+    }
+
+    fn served_curl(&self) -> Option<String> {
+        let lock = self.served.lock.as_ref()?;
+        let m = self.served_selected()?;
+        let embedding = self.served_kind(m) == "embed";
+        Some(text::curl(&lock.proxy.listen, &m.name, embedding))
+    }
+
+    /// What the model takes: `chat`, `embed`, `vision`, `audio`, `omni`.
+    fn served_kind(&self, m: &loadmaster_lock::Model) -> &'static str {
+        let local = self.models.models.iter();
+        let mut local = local
+            .filter(|x| loadmaster_lock::source_string(&x.info.source, &x.info.path) == m.source);
+        if let Some(x) = local.next() {
+            return x.info.kind_label();
+        }
+        // The file was not found here: what the frozen flags say.
+        let embeds = |f: &String| {
+            let f = f.split('=').next().unwrap_or(f);
+            ["--embedding", "--embeddings", "--pooling"].contains(&f)
+        };
+        match (m.flags.iter().any(embeds), &m.mmproj) {
+            (true, _) => "embed",
+            (_, Some(_)) => "vision",
+            _ => "chat",
+        }
+    }
+
     pub(super) fn served_unload(&mut self, name: &str) {
         let done = format!("{name} is unloaded; the next request for it loads it again");
         self.served_admin(
@@ -787,7 +942,7 @@ impl App {
         let Some(lock) = &s.lock else {
             let text = match &s.lock_err {
                 Some(e) => format!("models.lock cannot be read: {e}"),
-                None => "no models.lock yet: add a model on the Models screen with a".to_owned(),
+                None => "no models.lock yet: add a model in Library (2) with a".to_owned(),
             };
             return self.warn(text);
         };
@@ -795,7 +950,7 @@ impl App {
             return self.warn("the server runs already");
         }
         if lock.models.is_empty() {
-            return self.warn("models.lock has no model: add one on the Models screen with a");
+            return self.warn("models.lock has no model: add one in Library (2) with a");
         }
         if lock.groups.is_empty() {
             return self.served_up(None);
@@ -885,7 +1040,7 @@ impl App {
         }
         if waiting > 0 {
             lines.push(Line::from(format!(
-                "{} in the queue gets an error.",
+                "{} in the queue: the answer is an error.",
                 text::plural(waiting, "request")
             )));
         }
@@ -947,17 +1102,32 @@ impl App {
     /// The state of the server, in words that read without colour.
     fn served_badge(&self) -> Span<'static> {
         let s = &self.served;
-        if s.stopping.is_some() {
-            return Span::styled(" ◐ stopping ", bold(pal::WARN));
+        let (text, c) = if s.stopping.is_some() {
+            ("◐ stopping", pal::WARN)
+        } else if s.starting.is_some() {
+            ("◐ starting", pal::WARN)
+        } else {
+            match s.running {
+                Some(true) => ("● serving", pal::OK),
+                None if s.lock.is_some() => ("… checking", pal::MUTED),
+                _ => ("○ stopped", pal::MUTED),
+            }
+        };
+        Span::styled(text, bold(c))
+    }
+
+    /// The state for the header, with the address when there is room.
+    pub(super) fn served_state(&self, room: usize) -> Line<'static> {
+        let badge = self.served_badge();
+        let mut spans = vec![badge];
+        if let Some(url) = self.served_stays() {
+            let on = format!(" on {}", url.trim_start_matches("http://"));
+            if spans[0].width() + on.chars().count() < room {
+                spans.push(Span::styled(on, fg(pal::MUTED)));
+            }
         }
-        if s.starting.is_some() {
-            return Span::styled(" ◐ starting ", bold(pal::WARN));
-        }
-        match s.running {
-            Some(true) => Span::styled(" ● running ", bold(pal::OK)),
-            Some(false) => Span::styled(" ○ stopped ", bold(pal::MUTED)),
-            None => Span::styled(" … checking ", bold(pal::MUTED)),
-        }
+        spans.push(Span::raw(" "));
+        widgets::cut_line(Line::from(spans), room)
     }
 
     /// What happens now, in one line.
@@ -965,10 +1135,10 @@ impl App {
         let s = &self.served;
         if let Some(t) = s.starting {
             return Line::from(vec![
-                Span::styled(format!(" {} ", widgets::spinner(t)), bold(pal::ACCENT)),
+                Span::styled(format!("{} ", widgets::spinner(t)), bold(pal::ACCENT)),
                 Span::styled(
                     format!(
-                        "starting · {:.0} s · reads models.lock and each model file's header",
+                        "starting · {:.0} s · reads the header of each model file",
                         t.elapsed().as_secs_f64()
                     ),
                     fg(pal::TEXT),
@@ -978,21 +1148,22 @@ impl App {
         let url = s.lock.as_ref().map(base_url).unwrap_or_default();
         match s.running {
             Some(true) => {
-                let a = s.activity();
-                let line = text::live_line(&a, &url, width.saturating_sub(1))
-                    .replace(text::STOP_AT_ONCE, STOP_KEY);
-                Line::from(Span::styled(format!(" {line}"), bold(pal::TEXT)))
+                // The address is in the line above.
+                let place = format!(" on {url}");
+                let room = width + place.chars().count();
+                let line = text::live_line(&s.activity(), &url, room)
+                    .replace(text::STOP_AT_ONCE, STOP_KEY)
+                    .replace(&place, "");
+                let line = widgets::cut(&line, width);
+                Line::from(Span::styled(line, bold(pal::TEXT)))
             }
             Some(false) => Line::from(vec![
-                Span::styled(" Press ", fg(pal::MUTED)),
+                Span::styled("the server does not run · ", fg(pal::MUTED)),
                 Span::styled("u", bold(pal::ACCENT)),
-                Span::styled(
-                    " to serve these models on one OpenAI-compatible port.",
-                    fg(pal::MUTED),
-                ),
+                Span::styled(" starts it", fg(pal::MUTED)),
             ]),
             None => Line::from(Span::styled(
-                format!(" asking {url} if a server runs there…"),
+                "asking if a server runs there…",
                 fg(pal::MUTED),
             )),
         }
@@ -1000,104 +1171,115 @@ impl App {
 
     pub(super) fn served_draw(&mut self, f: &mut Frame, area: Rect) {
         let s = &self.served;
-        let Some(lock) = &s.lock else {
+        let lock = s.lock.as_ref().filter(|l| !l.models.is_empty());
+        let Some(lock) = lock else {
+            let found = !self.models.models.is_empty();
             let lines = match &s.lock_err {
                 Some(e) => {
                     let mut lines = hint_lines(
                         "This models.lock cannot be read. Correct it in an editor:",
                         &[],
                     );
-                    lines.push(Line::from(Span::styled(format!("  {e}"), fg(pal::BAD))));
+                    lines.push(Line::from(Span::styled(e.clone(), fg(pal::BAD))));
                     lines
                 }
-                None => hint_lines(
-                    &format!("No {} here yet.", self.lock_path.display()),
+                None if found => hint_lines(
+                    "No model to serve yet.",
                     &[
-                        "It lists the models to serve, with their settings.",
-                        "1. Press 1 for Models, select a model and press a to add it.",
-                        "2. Come back with 2 and press u to start the server.",
+                        "Press 2 for Library, select a model and press a to add it.",
+                        "Then come back with 3 and press u to start the server.",
+                    ],
+                ),
+                None => hint_lines(
+                    "No model to serve yet.",
+                    &[
+                        "Press 1 for Find: it shows models that run on this machine, and downloads one.",
+                        "Then press 2 for Library and a to add it, and 3 and u to serve it.",
                     ],
                 ),
             };
-            let w = usize::from(area.width.saturating_sub(2));
-            let lines: Vec<Line> = lines.iter().flat_map(|l| widgets::wrap(l, w, 2)).collect();
-            f.render_widget(Paragraph::new(lines).block(widgets::panel("served")), area);
+            let lines = widgets::wrap_all(&lines, widgets::inside(area), 0);
+            let block = widgets::panel("endpoints");
+            f.render_widget(Paragraph::new(lines).block(block), area);
             return;
         };
         let n = lock.models.len() as u16;
-        let listen = base_url(lock);
-        let room = area.height.saturating_sub(4);
-        let [top, table_area, below] = Layout::vertical([
-            Constraint::Length(4),
-            Constraint::Length((n + 3).clamp(4, (room / 2).max(4))),
+        let [top, below] = Layout::vertical([
+            // Two lines, an empty one, the headings, and the models.
+            Constraint::Length((n + 6).clamp(7, (area.height / 2).max(8))),
             Constraint::Min(3),
         ])
         .areas(area);
-
-        let head = Line::from(vec![
-            self.served_badge(),
-            Span::styled(listen, bold(pal::TEXT)),
-            Span::styled(
-                format!(
-                    "  · {} · planned on {}",
-                    text::plural(lock.models.len(), "model"),
-                    lock.host.gpu
-                ),
-                fg(pal::MUTED),
-            ),
-        ]);
-        let now = self.served_now(usize::from(top.width.saturating_sub(2)));
-        f.render_widget(
-            Paragraph::new(vec![head, now]).block(widgets::panel(format!(
-                "server · {}",
-                short_path(&self.lock_path, usize::from(top.width.saturating_sub(16)))
-            ))),
-            top,
-        );
-        self.served_table(f, table_area);
+        self.served_endpoints(f, top);
 
         if below.width >= 130 && below.height >= 12 {
             let [left, right] =
                 Layout::horizontal([Constraint::Percentage(54), Constraint::Percentage(46)])
                     .areas(below);
-            let memory = self.served_memory(usize::from(right.width.saturating_sub(2)));
+            let memory = self.served_memory(widgets::inside(right));
             let height = (memory.len() as u16 + 2).min(right.height.saturating_sub(5));
             let [mem, entry] =
                 Layout::vertical([Constraint::Length(height), Constraint::Min(5)]).areas(right);
-            self.served_panel(f, left, Panel::Activity, false);
-            self.served_panel(f, mem, Panel::Memory, false);
-            self.served_panel(f, entry, Panel::Entry, false);
+            for (area, panel) in [
+                (left, Panel::Activity),
+                (mem, Panel::Memory),
+                (entry, Panel::Entry),
+            ] {
+                self.served_panel(f, area, panel, false);
+            }
         } else {
             self.served_panel(f, below, self.served.panel, true);
         }
     }
 
+    /// The address and the models: what a client needs, and what happens now.
+    fn served_endpoints(&mut self, f: &mut Frame, area: Rect) {
+        let s = &self.served;
+        let Some(lock) = &s.lock else { return };
+        let title = format!("endpoints · {}", text::plural(lock.models.len(), "model"));
+        let w = widgets::inside(area);
+        let file = short_path(&self.lock_path, w.saturating_sub(title.chars().count() + 6));
+        let block = widgets::panel(title)
+            .title_top(
+                Line::from(Span::styled(format!(" {file} "), fg(pal::MUTED))).right_aligned(),
+            )
+            .title_bottom(widgets::note(
+                Span::styled(
+                    "NAME is the \"model\" of a request · ▶ live, else the last answer",
+                    fg(pal::MUTED),
+                ),
+                area,
+            ));
+        let inner = block.inner(area);
+        f.render_widget(block, area);
+        let [head, table] =
+            Layout::vertical([Constraint::Length(3), Constraint::Min(2)]).areas(inner);
+        let now = Span::styled(format!("{:<12}", "now"), fg(pal::MUTED));
+        let mut now = vec![now];
+        now.extend(self.served_now(w.saturating_sub(12)).spans);
+        let badge = self.served_badge();
+        let pad = " ".repeat(12usize.saturating_sub(badge.width()));
+        let lines = vec![
+            Line::from(vec![
+                badge,
+                Span::raw(pad),
+                Span::styled(format!("{}/v1", base_url(lock)), bold(pal::TEXT)),
+            ]),
+            Line::from(now),
+        ];
+        let lines: Vec<Line> = lines.into_iter().map(|l| widgets::cut_line(l, w)).collect();
+        f.render_widget(Paragraph::new(lines), head);
+        self.served_table(f, table);
+    }
+
     fn served_table(&mut self, f: &mut Frame, area: Rect) {
         let s = &self.served;
         let Some(lock) = &s.lock else { return };
-        let wide = area.width >= 120;
-        let mut head = vec![
-            "STATE", "NAME", "TOK/S", "1ST TOK", "REQ", "WAIT", "CPU", "GPU", "MEM", "PLAN",
-        ];
-        if wide {
-            head.extend(["RUNTIME", "CTX", "PORT", "RESTARTS", "WARM", "VERIFY"]);
-        }
-        let right = |s: String, c| Cell::from(Line::from(Span::styled(s, c)).right_aligned());
-        let header = Row::new(head.iter().enumerate().map(|(i, h)| {
-            let span = Span::styled(*h, bold(pal::MUTED));
-            // Numbers are on the right, and so are their headings.
-            Cell::from(match i {
-                2..=9 | 11..=13 => Line::from(span).right_aligned(),
-                _ => Line::from(span),
-            })
-        }));
-        let rows: Vec<Row> = lock
+        let rows = lock
             .models
             .iter()
             .map(|m| {
-                let st = s.status.get(&m.name);
-                let state = s.state_of(&m.name);
-                let (word, sc) = match state {
+                let (word, sc) = match s.state_of(&m.name) {
                     Some(ModelState::Ready) => ("● ready", pal::OK),
                     Some(ModelState::Loading) => ("◐ load", pal::WARN),
                     Some(ModelState::Stopping) => ("◐ unload", pal::WARN),
@@ -1132,148 +1314,94 @@ impl App {
                     used.and_then(|r| r[k].as_f64())
                         .map_or(dash(), |p| format!("{p:.0}%"))
                 };
-                let memory = s
-                    .memory
-                    .as_ref()
-                    .and_then(|x| x.of(&m.name))
-                    .map_or(dash(), g1);
-                let plan = st
-                    .and_then(|v| v["resident_bytes"].as_u64())
-                    .filter(|b| *b > 0)
-                    .map(g1)
-                    .or(m.footprint_gb.map(|g| {
-                        let headroom = loadmaster_lock::gb_to_bytes(lock.host.headroom_gb);
-                        g1(crate::cmd::serve::planned_bytes(m, g, headroom))
-                    }))
-                    .unwrap_or_else(dash);
-                let mut cells = vec![
-                    Cell::from(Span::styled(word, bold(sc))),
-                    Cell::from(Span::styled(m.name.clone(), bold(pal::TEXT))),
-                    right(speed, speed_style),
-                    right(first, fg(pal::TEXT)),
-                    right(req, req_style),
-                    right(wait, wait_style),
-                    right(percent("cpu_percent"), fg(pal::TEXT)),
-                    right(percent("gpu_percent"), fg(pal::TEXT)),
-                    right(memory, fg(pal::TEXT)),
-                    right(plan, fg(pal::MUTED)),
-                ];
-                if wide {
-                    let int = |k: &str| {
-                        st.and_then(|v| v[k].as_u64())
-                            .map_or(dash(), |n| n.to_string())
-                    };
-                    let verdict = m.verify.as_ref().map(|v| v.verdict.clone());
-                    let c = match verdict.as_deref() {
-                        Some("pass") => pal::OK,
-                        Some("partial") => pal::WARN,
-                        Some(_) => pal::BAD,
-                        None => pal::MUTED,
-                    };
-                    cells.extend([
-                        Cell::from(Span::styled(m.runtime.clone(), fg(pal::MUTED))),
-                        right(ctx_label(m.ctx), fg(pal::TEXT)),
-                        right(int("port"), fg(pal::TEXT)),
-                        right(int("restarts"), fg(pal::TEXT)),
-                        Cell::from(if m.keep_warm { "yes" } else { "" }),
-                        Cell::from(Span::styled(verdict.unwrap_or_else(dash), fg(c))),
-                    ]);
-                }
-                Row::new(cells)
+                [
+                    (word.to_owned(), bold(sc)),
+                    (m.name.clone(), bold(pal::TEXT)),
+                    (self.served_kind(m).to_owned(), fg(pal::MUTED)),
+                    (speed, speed_style),
+                    (first, fg(pal::TEXT)),
+                    (req, req_style),
+                    (wait, wait_style),
+                    (percent("cpu_percent"), fg(pal::TEXT)),
+                    (percent("gpu_percent"), fg(pal::TEXT)),
+                ]
+                .map(|(t, style)| Line::from(Span::styled(t, style)))
+                .to_vec()
             })
             .collect();
-        let mut widths = vec![
-            Constraint::Length(8),
-            Constraint::Min(8),
-            Constraint::Length(6),
-            Constraint::Length(7),
-            Constraint::Length(3),
-            Constraint::Length(4),
-            Constraint::Length(5),
-            Constraint::Length(4),
-            Constraint::Length(5),
-            Constraint::Length(5),
+        let cols = [
+            Col::left("STATE", 8),
+            Col::rest("NAME", 8),
+            Col::left("KIND", 6),
+            Col::right("TOK/S", 6),
+            Col::right("1ST TOK", 7),
+            Col::right("REQ", 3),
+            Col::right("WAIT", 4),
+            Col::right("CPU", 5),
+            Col::right("GPU", 4),
         ];
-        if wide {
-            widths.extend([
-                Constraint::Length(9),
-                Constraint::Length(5),
-                Constraint::Length(5),
-                Constraint::Length(8),
-                Constraint::Length(4),
-                Constraint::Length(8),
-            ]);
-        }
-        let table = Table::new(rows, widths)
-            .header(header)
-            .block(
-                widgets::panel("models").title_top(
-                    Line::from(Span::styled(
-                        " ▶ live, else the last answer · MEM, PLAN in GiB ",
-                        fg(pal::MUTED),
-                    ))
-                    .right_aligned(),
-                ),
-            )
-            .row_highlight_style(ratatui::style::Style::default().bg(pal::SEL_BG))
-            .highlight_symbol(Span::styled("▌", fg(pal::ACCENT)));
-        f.render_stateful_widget(table, area, &mut self.served.table);
+        let block = ratatui::widgets::Block::default();
+        widgets::table(f, area, block, &cols, rows, &mut self.served.table);
     }
 
-    fn served_panel(&self, f: &mut Frame, area: Rect, panel: Panel, one_of: bool) {
-        let width = usize::from(area.width.saturating_sub(2));
-        let room = usize::from(area.height.saturating_sub(2));
-        let (title, mut lines) = match panel {
-            Panel::Activity => ("activity", self.served_activity(width, room)),
-            Panel::Memory => ("memory", self.served_memory(width)),
-            Panel::Entry => ("entry", self.served_entry(width)),
+    fn served_panel(&mut self, f: &mut Frame, area: Rect, panel: Panel, one_of: bool) {
+        let width = widgets::inside(area);
+        let name = PANELS.iter().find(|(p, _)| *p == panel).map_or("", |p| p.1);
+        let mut block = if one_of {
+            widgets::view_panel(&PANELS.map(|(_, n)| n), name)
+        } else {
+            widgets::panel(name)
         };
-        let mut block = widgets::panel(title);
-        if one_of {
-            let names = [Panel::Activity, Panel::Memory, Panel::Entry]
-                .map(|p| format!("{p:?}").to_lowercase());
-            let others: Vec<&str> = names
-                .iter()
-                .map(String::as_str)
-                .filter(|n| *n != title)
-                .collect();
-            block = block.title_top(
-                Line::from(Span::styled(
-                    format!(" v: {} ", others.join(", ")),
-                    fg(pal::MUTED),
-                ))
-                .right_aligned(),
-            );
-        }
-        if panel == Panel::Activity && self.served.back > 0 {
-            block = block.title_bottom(Line::from(Span::styled(
-                format!(" {} newer · PgDn, End ", self.served.back),
-                fg(pal::WARN),
-            )));
-        }
-        lines.truncate(room);
-        f.render_widget(Paragraph::new(lines).block(block), area);
+        let lines = match panel {
+            Panel::Activity => {
+                if self.served.back > 0 {
+                    block = block.title_bottom(Line::from(Span::styled(
+                        format!(" {} newer · PgDn, End ", self.served.back),
+                        fg(pal::WARN),
+                    )));
+                }
+                let room = usize::from(area.height.saturating_sub(2));
+                let mut lines = self.served_activity(width, room);
+                lines.truncate(room);
+                return f.render_widget(Paragraph::new(lines).block(block), area);
+            }
+            Panel::Memory => self.served_memory(width),
+            Panel::Entry => self.served_entry(width),
+        };
+        let mut all = 0;
+        let scroll = if one_of {
+            &mut self.served.scroll
+        } else {
+            &mut all
+        };
+        widgets::scrolled(f, area, block, &lines, scroll);
     }
 
     /// The newest events that fit, in the words of `up`.
     fn served_activity(&self, width: usize, room: usize) -> Vec<Line<'static>> {
         let s = &self.served;
-        if s.events.is_empty() {
+        // How the memory is shared out has a view of its own, which is always the newest.
+        let told = || {
+            s.events
+                .iter()
+                .filter(|l| !matches!(l.event, Event::Memory(_)))
+        };
+        let say = |head: &str, rest: &[&str]| widgets::wrap_all(&hint_lines(head, rest), width, 0);
+        if told().next().is_none() {
             return match (&s.events_err, s.running, s.starting) {
-                (Some(e), Some(true), _) => hint_lines("The events cannot be read.", &[e]),
-                (_, _, Some(_)) => hint_lines(
+                (Some(e), Some(true), _) => say("The events cannot be read.", &[e]),
+                (_, _, Some(_)) => say(
                     "The server starts.",
                     &["Its events show here: loads, requests, evictions, problems."],
                 ),
-                (_, Some(true), _) => hint_lines(
+                (_, Some(true), _) => say(
                     "Nothing happened yet.",
                     &["Send a request, or press Enter to load the selected model."],
                 ),
-                _ => hint_lines(
+                _ => say(
                     "The server does not run.",
                     &[
-                        "Press u to start it. Loads, requests and problems then show here,",
-                        "as `lm up` prints them.",
+                        "Press u to start it. Loads, requests and problems then show here, as `lm up` prints them.",
                     ],
                 ),
             };
@@ -1286,7 +1414,7 @@ impl App {
         );
         let mut out: Vec<Vec<Line>> = Vec::new();
         let mut used = 0;
-        for l in s.events.iter().rev().skip(s.back) {
+        for l in told().rev().skip(s.back) {
             let hms = self.clock.hms(UNIX_EPOCH + Duration::from_millis(l.at_ms));
             let line = text::event_line(&hms, &l.event, names, ANSI, &ui::tilde)
                 .replace(text::STOP_AT_ONCE, STOP_KEY);
@@ -1304,22 +1432,88 @@ impl App {
         out.into_iter().rev().flatten().collect()
     }
 
-    /// The memory bar of `status`.
+    /// How the memory is shared out: each loaded model, other programs, and what is free, as
+    /// the server measured it. Without a server, what this machine has now.
     fn served_memory(&self, width: usize) -> Vec<Line<'static>> {
         let s = &self.served;
-        let (Some(m), Some(lock)) = (&s.memory, &s.lock) else {
-            return hint_lines(
-                "No memory to show: the server does not run.",
-                &["Press u to start it. Each loaded model then has its part of the bar."],
+        let mut lines = Vec::new();
+        match (&s.memory, &s.lock) {
+            (Some(m), Some(lock)) if !m.pools.is_empty() => {
+                let names: Vec<&str> = lock.models.iter().map(|m| m.name.as_str()).collect();
+                for p in &m.pools {
+                    lines.extend(memory_pool(p, &names, width));
+                }
+                lines.push(Line::from(vec![
+                    Span::styled("plan  ", bold(pal::TEXT)),
+                    Span::styled(
+                        format!(
+                            "{} of {} GiB budget taken, {} GiB for another model",
+                            g1(m.budget.planned_bytes),
+                            g1(m.budget.bytes),
+                            g1(m.budget.left_bytes)
+                        ),
+                        fg(pal::MUTED),
+                    ),
+                ]));
+            }
+            _ => lines.extend(self.memory_now(width)),
+        }
+        // The plan of each model, loaded or not.
+        if let Some(lock) = &s.lock {
+            let headroom = loadmaster_lock::gb_to_bytes(lock.host.headroom_gb);
+            for m in &lock.models {
+                let planned = m
+                    .footprint_gb
+                    .map(|g| crate::cmd::serve::planned_bytes(m, g, headroom));
+                let measured = s.memory.as_ref().and_then(|x| x.of(&m.name));
+                let mut text =
+                    planned.map_or("no plan".to_owned(), |b| format!("planned {} GiB", g1(b)));
+                match measured {
+                    Some(b) => text.push_str(&format!(" · measured {} GiB", g1(b))),
+                    None => text.push_str(" · not loaded"),
+                }
+                lines.push(Line::from(vec![
+                    Span::styled(m.name.clone(), fg(pal::TEXT)),
+                    Span::styled(format!("  {text}"), fg(pal::MUTED)),
+                ]));
+            }
+        }
+        widgets::wrap_all(&lines, width, 2)
+    }
+
+    /// The memory of each GPU and of the machine, from the newest reading.
+    fn memory_now(&self, width: usize) -> Vec<Line<'static>> {
+        let mut lines = Vec::new();
+        if self.now.gpus.is_empty() {
+            lines.push(Line::from(Span::styled(
+                "no GPU detected (NVIDIA needs a driver with NVML; Apple needs Apple Silicon)",
+                fg(pal::WARN),
+            )));
+        }
+        for g in &self.now.gpus {
+            let name = format!("GPU{} {}", g.index, g.name.trim_start_matches("NVIDIA "));
+            let left = format!(
+                "{} GiB usable of {} GiB",
+                g1(g.usable_bytes),
+                g1(g.total_bytes)
             );
-        };
-        let names: Vec<&str> = lock.models.iter().map(|m| m.name.as_str()).collect();
-        let bar = crate::cmd::status::memory::section(m, &names, width, ANSI);
-        widgets::ansi_text(bar.trim_matches('\n'))
-            .lines
-            .iter()
-            .flat_map(|l| widgets::wrap(l, width, 2))
-            .collect()
+            lines.push(memory_head(name, &left));
+            // Unified memory is the memory of the machine, which has its bar below.
+            if g.memory == loadmaster_hw::MemoryKind::Dedicated {
+                let used = g.total_bytes.saturating_sub(g.usable_bytes);
+                lines.extend(charts::bar(vec![Part::other(used)], g.total_bytes, width));
+            }
+        }
+        let h = &self.now.host;
+        let left = format!(
+            "{} GiB free of {} GiB",
+            g1(h.available_bytes),
+            g1(h.total_bytes)
+        );
+        lines.push(memory_head("RAM".to_owned(), &left));
+        let used = h.total_bytes.saturating_sub(h.available_bytes);
+        lines.extend(charts::bar(vec![Part::other(used)], h.total_bytes, width));
+        lines
     }
 
     /// The selected entry of models.lock.
@@ -1327,7 +1521,7 @@ impl App {
         let Some(m) = self.served_selected() else {
             return hint_lines(
                 "models.lock has no model.",
-                &["Press 1 for Models, select one and press a to add it."],
+                &["Press 2 for Library, select one and press a to add it."],
             );
         };
         let mut lines = Vec::new();
@@ -1338,17 +1532,36 @@ impl App {
             .and_then(|v| v["error"].as_str())
         {
             lines.push(Line::from(vec![
-                Span::styled(" ✗ ", bold(pal::BAD)),
+                Span::styled("✗ ", bold(pal::BAD)),
                 Span::styled(format!("{err} · L shows its log"), fg(pal::BAD)),
             ]));
         }
-        lines.extend(self.served_allocation(m));
+        lines.extend(self.served_allocation(m, width));
         let mut fact = |k: &str, v: String| {
             lines.push(Line::from(vec![
-                Span::styled(format!(" {k:<9}"), fg(pal::MUTED)),
+                Span::styled(format!("{k:<9}"), fg(pal::MUTED)),
                 Span::styled(v, fg(pal::TEXT)),
             ]));
         };
+        let status = self.served.status.get(&m.name);
+        let int = |k: &str| status.and_then(|v| v[k].as_u64());
+        fact("runtime", m.runtime.clone());
+        fact("context", format!("{} tokens for each request", m.ctx));
+        if let Some(p) = int("port") {
+            fact("port", format!("{p}, only for the server"));
+        }
+        if let Some(n) = int("restarts") {
+            fact("restarts", n.to_string());
+        }
+        if m.keep_warm {
+            fact(
+                "warm",
+                "yes: it stays loaded, and is evicted last".to_owned(),
+            );
+        }
+        if let Some(v) = &m.verify {
+            fact("verify", v.verdict.clone());
+        }
         let groups: Vec<&str> = self
             .served
             .lock
@@ -1381,4 +1594,4 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

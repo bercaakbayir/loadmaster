@@ -71,4 +71,4 @@ feature, and its row gets a link then. A new decision outside this list starts a
 | [0039](0039-connect.md) | `connect`: connection details for a project (written) |
 | [0040](0040-test.md) | `test`: one command to test a model (written) |
 | [0041](0041-compare.md) | `compare`: models side by side (written) |
-| 0042 | TUI: four screens |
+| [0042](0042-tui-layout.md) | TUI: four screens |

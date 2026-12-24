@@ -9,7 +9,6 @@ use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
 
 use super::dialog::Dialog;
 use super::jobs::{Kind, Outcome};
@@ -97,10 +96,9 @@ impl App {
         }
         keys.extend([
             ("←→", "ctx"),
-            ("o", "CPU offload"),
+            ("O", "CPU offload"),
             ("↑↓", "scroll"),
             ("Esc", "back"),
-            ("?", "keys"),
         ]);
         keys
     }
@@ -112,7 +110,7 @@ impl App {
             KeyCode::Up | KeyCode::Char('k') => s.scroll = s.scroll.saturating_sub(1),
             KeyCode::PageDown => s.scroll += 10,
             KeyCode::PageUp => s.scroll = s.scroll.saturating_sub(10),
-            KeyCode::Char('o') => {
+            KeyCode::Char('O') => {
                 s.offload = !s.offload;
                 self.set_replan();
             }
@@ -151,25 +149,20 @@ impl App {
             Ok(Outcome::Group(if changes.is_empty() {
                 format!("group {group} is up to date")
             } else {
-                format!("wrote group {group}: on Served (2), u starts the server with it")
+                format!("wrote group {group}: on Serve (3), u starts the server with it")
             }))
         });
     }
 
     pub(super) fn set_draw(&mut self, f: &mut Frame, area: Rect) {
-        debug_assert_eq!(self.screen, Screen::Models);
+        debug_assert_eq!(self.screen, Screen::Library);
         let Some(s) = &mut self.set else { return };
-        let width = usize::from(area.width.saturating_sub(2));
         let text = match &s.outcome {
             Ok(SetOutcome::Fits { set }) => explain::set_summary(set, ANSI),
             Ok(SetOutcome::CannotFit { no_fit }) => explain::set_no_fit(no_fit, false, ANSI),
             Err(e) => e.clone(),
         };
-        let mut lines: Vec<Line> = widgets::ansi_text(text.trim_end())
-            .lines
-            .iter()
-            .flat_map(|l| widgets::wrap(l, width, 6))
-            .collect();
+        let mut lines = widgets::ansi_text(text.trim_end()).lines;
         if s.outcome.is_err() {
             lines.push(Line::raw(""));
             lines.push(Line::from(Span::styled(
@@ -177,28 +170,15 @@ impl App {
                 fg(pal::MUTED),
             )));
         }
-        let room = usize::from(area.height.saturating_sub(2));
-        s.scroll = s.scroll.min(lines.len().saturating_sub(room));
-        let more = lines.len().saturating_sub(s.scroll + room);
-        let mut block = widgets::panel(format!("a set of {} models", s.models.len())).title_top(
+        let lines = widgets::wrap_all(&lines, widgets::inside(area), 6);
+        let block = widgets::panel(format!("a set of {} models", s.models.len())).title_top(
             Line::from(vec![
                 Span::styled(" CPU offload ", fg(pal::MUTED)),
                 Span::styled(if s.offload { "allowed " } else { "off " }, bold(pal::TEXT)),
             ])
             .right_aligned(),
         );
-        if more > 0 {
-            block = block.title_bottom(Line::from(Span::styled(
-                format!(" {more} more lines · ↓ "),
-                fg(pal::MUTED),
-            )));
-        }
-        f.render_widget(
-            Paragraph::new(lines)
-                .block(block)
-                .scroll((s.scroll as u16, 0)),
-            area,
-        );
+        widgets::scrolled(f, area, block, &lines, &mut s.scroll);
     }
 }
 
@@ -219,7 +199,7 @@ mod tests {
         assert!(last_said(&a).contains("mark two or more models with Space"));
         mark_both(&mut a);
         a.toast = None;
-        shows(&mut a, &["2 marked", "✚", "P plans the marked models"]);
+        shows(&mut a, &["2 marked", "✚", "plan the marked"]);
         press(&mut a, KeyCode::Right);
         press(&mut a, KeyCode::Char('P'));
         shows(&mut a, &["a set of 2 models", "CPU offload off"]);
@@ -232,7 +212,7 @@ mod tests {
         press(&mut a, KeyCode::Char('w'));
         assert!(last_said(&a).contains("does not fit"));
         // The set changes with the settings.
-        press(&mut a, KeyCode::Char('o'));
+        press(&mut a, KeyCode::Char('O'));
         assert_eq!(with(&a), "fits");
         a.toast = None;
         shows(&mut a, &["CPU offload allowed", "save as a group"]);
@@ -268,7 +248,7 @@ mod tests {
         let lock = Lockfile::load(&dir.path().join("models.lock")).unwrap();
         assert_eq!(lock.groups[0].name, "desk");
         assert_eq!(lock.groups[0].models.len(), 2);
-        press(&mut a, KeyCode::Char('2'));
+        press(&mut a, KeyCode::Char('3'));
         assert_eq!(a.served_names().len(), 2);
     }
 }

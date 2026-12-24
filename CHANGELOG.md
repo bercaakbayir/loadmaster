@@ -121,17 +121,25 @@ load on a GPU yet.
   that a second Ctrl-C stops at once (ADR 0031, `docs/stop.md`).
 
 ### Added (one screen)
-- `loadmaster tui`: one screen to manage local models (ADR 0033). Hardware meters on top;
-  **Models** is a table of every scanned model with its fit, size, context, GPU memory and
-  estimated speed, and a panel that draws the footprint against the budget with the launch
-  command; change the context (`←→`), runtime (`r`) and GPUs (`g`) and everything re-plans.
-  `a` adds a model to `models.lock`, `c` copies its command, Enter prints it and quits.
-  **Served** shows `models.lock` with the supervisor's live state; start `up`, load a model,
-  read its log, stop the server. **Hub** runs the `suggest` search in the background.
-  **Layers** maps every layer to a GPU or the CPU; `+`/`−` and `[`/`]` move layers and MoE
-  experts by hand, and memory, speed and the launch command are re-planned at that split.
-  Served shows each running model's split, its live CPU and memory use, and the buffers
-  llama-server logged per device.
+- `loadmaster tui`: one screen to manage local models (ADR 0033, `docs/tui.md`). Hardware
+  meters on top, six screens below, and every number from the code behind the command of the
+  same name. Downloads, `bench`, hashing and checks run in the background with their progress,
+  can be stopped, and quitting asks first.
+  - **Models**: every scanned model planned at the context (`←→`), runtime (`r`) and GPUs (`g`)
+    of your choice, with its footprint against the budget. Add it to `models.lock`, copy or
+    print its command, measure it with `bench` next to the estimate, or mark several, plan
+    them together and save them as a group.
+  - **Served**: the server, live. Each model's state, tok/s, time to first token, requests in
+    flight and waiting, CPU, GPU and memory against the plan; the memory bar; and the events
+    in the words of `up`. Start it (with a group), load, unload, stop, or stop at once.
+  - **Hub**: the `suggest` search, the quants of a repo or of an `ollama://` name with their
+    fit, and the download, after a question that shows the size and the free disk space.
+  - **Layers**: every layer on a GPU or the CPU; `+`/`−` and `[`/`]` move layers and MoE experts,
+    and memory, speed and the command follow.
+  - **History**: use and fingerprint per model and in total. **Upkeep**: models that changed
+    upstream, and duplicate files to link or delete, only the ones you choose.
+- `GET /loadmaster/events`: what the server does, one JSON object per event, with `?after=N` and
+  `?follow=true`. It never has prompt or response text (ADR 0034).
 - `loadmaster-plan`: `PlanRequest::placement` evaluates a given `-ngl`/`--n-cpu-moe`
   instead of searching for one.
 - `report --from-log` reads `offloaded N/M layers to GPU`.

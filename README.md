@@ -414,10 +414,10 @@ database; `history` shows them, whether `up` runs or not ([docs/history.md](docs
 $ lm history --since 1h
 loadmaster history · 2026-12-22 19:45 to 2026-12-22 20:45 UTC
 
-USAGE                  LOADED  LOADS  EVICTED  REQUESTS  TOKENS IN  TOKENS OUT     LAST ACTIVE
-gemma-3-12b-it-q4_k_m      4m      2        0         8        104         960  2026-12-22 20h
-qwen3-8b-q4_k_m            4m      2        0         8        104        1280  2026-12-22 20h
-total                      9m      4        0        16        208        2240  2026-12-22 20h
+USAGE                  LOADED  LOADS  EVICTED  REQUESTS  PER DAY  TOKENS IN  TOKENS OUT         LAST USED
+gemma-3-12b-it-q4_k_m      4m      2        0         8      8.0        104         960  2026-12-22 20:41
+qwen3-8b-q4_k_m            4m      2        0         8      8.0        104        1280  2026-12-22 20:44
+total                      9m      4        0        16     16.0        208        2240  2026-12-22 20:44
 
 FINGERPRINT                       MEMORY  GPU MEM   PLANNED  OF PLAN      CPU      GPU   LOAD  TOK/S  FIRST TOKEN
 gemma-3-12b-it-q4_k_m  0.0 GiB / 0.0 GiB  unknown   8.6 GiB       0%  0% / 0%  unknown  0.3 s   41.2        36 ms
@@ -502,9 +502,13 @@ same way tomorrow.
 | `loadmaster probe <url> --model <name> [--embeddings] [--json]` | Tool-call and structured-output conformance (or embedding checks); exit 0 pass, 1 partial, 2 fail |
 | `loadmaster report <model> [--ctx N]` | Run once, record real buffers and speed next to the prediction, get a prefilled issue to share |
 | `loadmaster bench <model> [--ctx N,N] [--json]` | Measure load time, time to first token, prompt and generation tok/s at two or more context sizes, next to the `plan` estimate ([docs/bench.md](docs/bench.md)) |
+| `loadmaster connect [--project NAME] [--json]` | What a project needs to use the served models: the base URL, the model names, and ready lines for the environment, curl and Python |
 | `loadmaster test <model> [--only PART,PART] [--last] [--json]` | Start a model once and test its load, speed, tool calls and structured output; keep the result; exit 0 pass, 1 partial, 2 fail ([docs/test.md](docs/test.md)) |
 | `loadmaster compare <model> <model> [more] [--ctx N] [--json]` | Two to six models side by side: size, memory at one context, speed, tool calls and structured output, with the better value marked ([docs/compare.md](docs/compare.md)) |
 | `loadmaster history [name] [--since 24h] [--json]` | What each model served and used over time, with its resource fingerprint against the plan ([docs/history.md](docs/history.md)) |
+| `loadmaster history --by project \| --unused DAYS` | Which project uses which model and how often, and which local models got no request ([docs/history.md](docs/history.md#three-questions)) |
+| `loadmaster disk [--path DIR] [--json]` | The disk space that local models take, per volume, store and model ([docs/lifecycle.md](docs/lifecycle.md)) |
+| `loadmaster rm MODEL... \| --unused DAYS [--dry-run] [--revision REV] [--force] [--yes] [--json]` | Remove models from their stores; files that another model uses stay ([docs/lifecycle.md](docs/lifecycle.md#loadmaster-rm)) |
 | `loadmaster gc [--path DIR] [--link\|--delete] [--keep STORE] [--yes] [--json]` | Find model files that are on disk more than once, and free the space ([docs/lifecycle.md](docs/lifecycle.md)) |
 | `loadmaster outdated [name…] [--json]` | Which models in `models.lock` changed upstream: the file, or its chat template; exit 1 when one did ([docs/lockfile.md](docs/lockfile.md#outdated)) |
 | `loadmaster probe eval <prompts.jsonl> --model a --model b` / `probe compare <run> <run>` | Your prompts, deterministic sampling, SQLite results, significance-tested diffs |

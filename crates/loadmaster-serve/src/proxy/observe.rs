@@ -184,6 +184,7 @@ impl Reader {
 pub(super) struct Watch {
     sup: Arc<Supervisor>,
     model: String,
+    project: String,
     id: u64,
     sent: Instant,
     first: Option<Instant>,
@@ -210,6 +211,7 @@ pub(super) fn start(app: &App, req: &Request) -> Watch {
         id: app.sup.metrics.traffic.begin(&req.model),
         sup: Arc::clone(&app.sup),
         model: req.model.clone(),
+        project: req.project.clone(),
         sent: Instant::now(),
         first: None,
         last: None,
@@ -301,9 +303,15 @@ impl Drop for Watch {
     fn drop(&mut self) {
         let fin = self.finished();
         self.sup.metrics.traffic.finish(&self.model, self.id, &fin);
+        let end = self.how_it_ended();
+        self.sup
+            .metrics
+            .clients
+            .finish(&self.model, &self.project, &fin, end.failed());
         self.sup.emit(|| Event::Finished {
             model: self.model.clone(),
-            end: self.how_it_ended(),
+            project: self.project.clone(),
+            end,
             measured: fin,
             took: self.sent.elapsed(),
         });
@@ -423,6 +431,7 @@ mod tests {
         Request {
             model: "alpha".into(),
             json: serde_json::json!({ "model": "alpha" }),
+            project: "shop".into(),
         }
     }
 

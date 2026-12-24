@@ -165,7 +165,7 @@ fn unreadable(report: &gc::Report) -> Vec<serde_json::Value> {
 }
 
 /// Ask on the terminal. With no terminal there is nobody to ask: the answer is no.
-fn confirm(question: &str) -> anyhow::Result<bool> {
+pub(crate) fn confirm(question: &str) -> anyhow::Result<bool> {
     if !std::io::stdin().is_terminal() {
         return Ok(false);
     }

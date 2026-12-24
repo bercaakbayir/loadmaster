@@ -7,7 +7,8 @@
 //! [`remote_ollama`] does the same for the Ollama registry.
 //! [`pull`] is the one part that writes model files: it downloads into the store the caller
 //! names. [`gc`] finds duplicate files, and changes them only through [`gc::reclaim`].
-//! [`disk`] tells how much space is free where the stores are.
+//! [`disk`] tells how much space is free where the stores are, and [`usage`] how much the
+//! models take. [`remove`] deletes a model, only through [`remove::apply`].
 
 pub mod disk;
 pub mod gc;
@@ -19,7 +20,9 @@ pub mod pull;
 pub mod quants;
 pub mod remote;
 pub mod remote_ollama;
+pub mod remove;
 pub mod upstream;
+pub mod usage;
 
 use std::path::{Path, PathBuf};
 
@@ -131,6 +134,9 @@ pub struct Issue {
 pub struct Scan {
     pub entries: Vec<Entry>,
     pub issues: Vec<Issue>,
+    /// Paths that lead to a file of an entry and are not listed as one: another revision in
+    /// the HF cache, or a symlink in a loose directory.
+    pub aliases: Vec<PathBuf>,
 }
 
 /// Scan every root. Entries are sorted by size (largest first), then name; the same file
@@ -152,8 +158,14 @@ pub fn scan(roots: &Roots) -> Scan {
     }
     let real = |e: &Entry| std::fs::canonicalize(&e.path).unwrap_or_else(|_| e.path.clone());
     let mut seen = std::collections::HashSet::new();
-    out.entries
-        .retain(|e| seen.insert(real(e)) || matches!(e.source, Source::Ollama { .. }));
+    let aliases = &mut out.aliases;
+    out.entries.retain(|e| {
+        let listed = seen.insert(real(e)) || matches!(e.source, Source::Ollama { .. });
+        if !listed {
+            aliases.push(e.path.clone());
+        }
+        listed
+    });
     out.entries.sort_by(|a, b| {
         b.size_bytes
             .cmp(&a.size_bytes)

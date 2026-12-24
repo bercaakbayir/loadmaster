@@ -12,6 +12,7 @@ use loadmaster_serve::events::{
 };
 use loadmaster_serve::memory::{Budget, Memory};
 use loadmaster_serve::supervisor::Error;
+use loadmaster_state::clients::UNKNOWN;
 
 /// The name in a line that is about the server itself.
 const SELF: &str = "loadmaster";
@@ -107,8 +108,14 @@ pub fn start_line(s: &Start) -> String {
 fn try_it(s: &Start) -> Option<String> {
     let chat = s.models.iter().find(|m| !m.embedding);
     let m = chat.or(s.models.first())?;
-    let name = serde_json::Value::from(m.name.as_str());
-    let (path, input) = if m.embedding {
+    Some(curl(&url(&s.listen), &m.name, m.embedding, ""))
+}
+
+/// One `curl` line for a first request to `model`. `header` is a whole extra header, or
+/// empty.
+pub fn curl(base: &str, model: &str, embedding: bool, header: &str) -> String {
+    let name = serde_json::Value::from(model);
+    let (path, input) = if embedding {
         ("embeddings", r#""input":"Hello""#)
     } else {
         (
@@ -117,11 +124,14 @@ fn try_it(s: &Start) -> Option<String> {
         )
     };
     let body = format!("{{\"model\":{name},{input}}}");
-    Some(format!(
-        "curl {}/v1/{path} -H 'Content-Type: application/json' -d '{}'",
-        url(&s.listen),
+    let header = match header {
+        "" => String::new(),
+        h => format!("-H '{h}' "),
+    };
+    format!(
+        "curl {base}/v1/{path} {header}-H 'Content-Type: application/json' -d '{}'",
         body.replace('\'', r"'\''")
-    ))
+    )
 }
 
 /// What `up` prints when it starts to serve.
@@ -194,11 +204,7 @@ pub fn is_problem(e: &Event) -> bool {
         | Event::Refused { .. }
         | Event::TooLong { .. }
         | Event::UnknownModel { .. } => true,
-        Event::Finished { end, .. } => match end {
-            End::Complete(status) => *status >= 400,
-            End::Broken | End::ServerStopped => true,
-            End::ClientLeft => false,
-        },
+        Event::Finished { end, .. } => end.failed(),
         // A terminal that does not come back after Ctrl-C must say why.
         Event::Stopping { in_flight, .. } => *in_flight > 0,
         Event::Cutting { .. } => true,
@@ -276,6 +282,7 @@ fn event_words(e: &Event, st: Style, path: &dyn Fn(&str) -> String) -> (String, 
         }
         Event::Finished {
             model,
+            project,
             end,
             measured,
             took,
@@ -292,6 +299,9 @@ fn event_words(e: &Event, st: Style, path: &dyn Fn(&str) -> String) -> (String, 
                 End::ServerStopped => format!("{} · the server stopped", st.yellow("cut")),
                 End::Broken => format!("{} · the runtime broke off", st.red("request failed")),
             }];
+            if !project.is_empty() && project != UNKNOWN {
+                facts.push(format!("from {project}"));
+            }
             if let Some(n) = measured.gen_tokens {
                 facts.push(plural(n as usize, "token"));
             }
@@ -890,6 +900,7 @@ mod tests {
         let m = || "alpha".to_owned();
         let finished = |end| Event::Finished {
             model: m(),
+            project: "shop".into(),
             end,
             measured: Finished {
                 gen_tokens: Some(128),
@@ -1009,9 +1020,9 @@ mod tests {
         14:03:22  alpha  request waits · the model is busy · 3 ahead
         14:03:22  alpha  request waits · beta must finish 2 requests and unload first
         14:03:22  alpha  request waits · beta must unload first
-        14:03:22  alpha  finished · 128 tokens · 62.1 tok/s · first token 0.21 s · 2.3 s total
-        14:03:22  alpha  request failed · the runtime answered HTTP 500 · 128 tokens · 62.1 tok/s · first token 0.21 s · 2.3 s total
-        14:03:22  alpha  cut · the client left · 128 tokens · 62.1 tok/s · first token 0.21 s · 2.3 s total
+        14:03:22  alpha  finished · from shop · 128 tokens · 62.1 tok/s · first token 0.21 s · 2.3 s total
+        14:03:22  alpha  request failed · the runtime answered HTTP 500 · from shop · 128 tokens · 62.1 tok/s · first token 0.21 s · 2.3 s total
+        14:03:22  alpha  cut · the client left · from shop · 128 tokens · 62.1 tok/s · first token 0.21 s · 2.3 s total
         14:03:22  alpha  request gave up after 30 s in the queue · it is still loading
         14:03:22  alpha  request refused · it needs 3.0 GiB, this machine can free 2.0 GiB
         14:03:22  ?[2Jgpt  request refused · not in models.lock
@@ -1021,7 +1032,7 @@ mod tests {
         14:03:22  alpha  unloading · unused for 5 min 00 s
         14:03:22  alpha  crashed · exited unexpectedly (signal: 9) · restart 1 of 3 in 1 s · log logs/alpha.log
         14:03:22  alpha  failed · gave up after 3 restarts · log logs/alpha.log
-        14:03:22  alpha  cut · the server stopped · 128 tokens · 62.1 tok/s · first token 0.21 s · 2.3 s total
+        14:03:22  alpha  cut · the server stopped · from shop · 128 tokens · 62.1 tok/s · first token 0.21 s · 2.3 s total
         14:03:22  loadmaster  stopping · Ctrl-C
         14:03:22  loadmaster  stopping · Ctrl-C · waits up to 5 s for 1 response · a second Ctrl-C stops at once
         14:03:22  loadmaster  stopping · lm down · 3 waiting requests refused · waits up to 5 s for 2 responses · Ctrl-C stops at once

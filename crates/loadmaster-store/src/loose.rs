@@ -7,7 +7,7 @@ use loadmaster_model::Source;
 
 use crate::{Scan, models_in_dir, sorted_dir};
 
-const MAX_DEPTH: usize = 4;
+pub(crate) const MAX_DEPTH: usize = 4;
 
 pub fn scan(root: &Path, out: &mut Scan) {
     walk(root, root, 0, out);

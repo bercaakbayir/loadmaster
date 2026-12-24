@@ -850,3 +850,163 @@ fn history_survives_a_restart_and_holds_no_text() {
         );
     }
 }
+
+#[test]
+fn requests_are_counted_per_project_and_no_key_is_stored() {
+    let env = paced_env();
+    let http = client();
+    let mut up = env.up();
+    wait_for(&format!("{}/health", env.base));
+    let ask = |headers: &[(&'static str, &str)]| {
+        let mut r = http.post(format!("{}/v1/chat/completions", env.base)).json(
+            &serde_json::json!({ "model": "alpha", "stream": true, "max_tokens": 5,
+                "messages": [{ "role": "user", "content": "zebracorn umbrella" }] }),
+        );
+        for (k, v) in headers {
+            r = r.header(*k, *v);
+        }
+        assert!(r.send().unwrap().bytes().unwrap().ends_with(b"[DONE]\n\n"));
+    };
+    let secret = ("authorization", "Bearer sk-Qx7fVerySecretValue42");
+    ask(&[("x-loadmaster-project", "shop"), secret]);
+    ask(&[("authorization", "Bearer lm-shop")]);
+    ask(&[("user-agent", "curl/8.7.1"), secret]);
+    ask(&[secret, ("x-api-key", "Zk9OtherSecret")]);
+    ask(&[]);
+
+    let project = |v: &serde_json::Value, name: &str| {
+        let all = v[0]["projects"].as_array().unwrap();
+        all.iter().find(|p| p["project"] == name).cloned()
+    };
+    let o = env.cli(&["status", "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    let shop = project(&v, "shop").unwrap();
+    assert_eq!((&shop["requests"], &shop["errors"]), (&2.into(), &0.into()));
+    assert_eq!(shop["gen_tokens"], 10, "{v}");
+    assert_eq!(project(&v, "curl").unwrap()["requests"], 1);
+    assert_eq!(project(&v, "unknown").unwrap()["requests"], 2);
+    let get = |path: &str| {
+        let r = http.get(format!("{}{path}", env.base)).send().unwrap();
+        r.text().unwrap()
+    };
+    let metrics = get("/metrics");
+    assert!(
+        metrics.contains("loadmaster_project_requests_total{model=\"alpha\",project=\"shop\"} 2"),
+        "{metrics}"
+    );
+    let events = get("/loadmaster/events");
+    assert!(events.contains("\"project\":\"shop\""), "{events}");
+    let no_secret = |what: &str, text: &str| {
+        for part in [
+            "Qx7f",
+            "VerySecret",
+            "Zk9O",
+            "OtherSecret",
+            "zebracorn",
+            "tok tok",
+        ] {
+            assert!(!text.contains(part), "{part} in {what}");
+        }
+    };
+    no_secret("events", &events);
+    no_secret("metrics", &metrics);
+
+    // The database is searched while `up` runs, when the WAL still holds the rows.
+    let db_file = env.dir.path().join("state.db");
+    let stored = || {
+        let db = loadmaster_state::Db::open(&db_file).unwrap();
+        loadmaster_state::clients::usage(&db, 0, i64::MAX / 2).unwrap()
+    };
+    let start = Instant::now();
+    while stored().iter().map(|u| u.requests).sum::<u64>() < 5 {
+        assert!(start.elapsed() < Duration::from_secs(30), "{:?}", stored());
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    let search = || {
+        for f in ["state.db", "state.db-wal"] {
+            let bytes = std::fs::read(env.dir.path().join(f)).unwrap_or_default();
+            no_secret(f, &String::from_utf8_lossy(&bytes));
+        }
+    };
+    search();
+    assert!(env.cli(&["down"]).status.success());
+    assert!(up.0.wait().unwrap().success());
+    search();
+    let rows: Vec<_> = stored()
+        .into_iter()
+        .map(|u| (u.project, u.model, u.requests, u.gen_tokens))
+        .collect();
+    let row = |p: &str, n: u64| (p.to_owned(), "alpha".to_owned(), n, 5 * n);
+    assert_eq!(rows, [row("curl", 1), row("shop", 2), row("unknown", 2)]);
+}
+
+#[test]
+fn the_curl_line_of_connect_is_counted_under_its_project() {
+    let env = paced_env();
+    let connect = |args: &[&str]| -> serde_json::Value {
+        let o = env.cli(&[&["connect", "--json"], args].concat());
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        serde_json::from_slice(&o.stdout).unwrap()
+    };
+    // No server: the same details from models.lock, and how to start it.
+    let base = format!("{}/v1", env.base);
+    let v = connect(&["--project", "shop"]);
+    assert_eq!(v["running"], false);
+    assert_eq!(v["base_url"], base);
+    assert_eq!(v["models"][0]["name"], "alpha");
+    assert_eq!(v["models"][0]["kind"], "chat");
+    assert_eq!(v["models"][0]["state"], serde_json::Value::Null);
+    assert!(v["start"].as_str().unwrap().starts_with("loadmaster up"));
+    let o = env.cli(&["connect"]);
+    let text = String::from_utf8_lossy(&o.stdout).into_owned();
+    for want in [
+        base.as_str(),
+        "the server is not running; start it with `loadmaster up --lock",
+        "OPENAI_API_KEY=lm-my-project",
+        "is a placeholder",
+    ] {
+        assert!(text.contains(want), "no `{want}` in:\n{text}");
+    }
+
+    let mut up = env.up();
+    wait_for(&format!("{}/health", env.base));
+    let v = connect(&["--project", "Shop"]);
+    assert_eq!(
+        (&v["running"], &v["start"]),
+        (&true.into(), &serde_json::Value::Null)
+    );
+    assert_eq!(
+        (&v["project"], &v["api_key"]),
+        (&"shop".into(), &"lm-shop".into())
+    );
+    assert!(v["models"][1]["state"].is_string(), "{v}");
+    assert_eq!(v["env"]["OPENAI_BASE_URL"], base);
+    assert_eq!(v["env"]["OPENAI_API_KEY"], "lm-shop");
+    assert!(
+        v["python"]
+            .as_str()
+            .unwrap()
+            .contains("api_key=\"lm-shop\"")
+    );
+
+    // Run the printed line as it is.
+    let curl = v["curl"].as_str().unwrap();
+    let o = Command::new("sh").args(["-c", curl]).output().unwrap();
+    let answer: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert!(answer["choices"][0]["message"].is_object(), "{answer}");
+    let o = env.cli(&["status", "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    let shop = &v[0]["projects"][0];
+    assert_eq!(
+        (&shop["project"], &shop["requests"]),
+        (&"shop".into(), &1.into())
+    );
+
+    // And the same in the history, once `up` has written it.
+    assert!(env.cli(&["down"]).status.success());
+    assert!(up.0.wait().unwrap().success());
+    let o = env.cli(&["history", "--project", "shop", "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["projects"][0]["models"][0]["name"], "alpha", "{v}");
+    assert_eq!(v["projects"][0]["requests"], 1, "{v}");
+}

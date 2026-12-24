@@ -2,15 +2,23 @@
 //! from the state database that `loadmaster up` records into (ADR 0021). It works while
 //! `up` runs and when it does not.
 
+use std::collections::HashMap;
 use std::fmt::Write;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, bail};
 use loadmaster_plan::explain::gib1;
 use loadmaster_probe::time::rfc3339;
+use loadmaster_state::Db;
+use loadmaster_state::clients::{self, ProjectUsage};
 use loadmaster_state::history::{self as store, Event, Stat, Summary, TOTAL};
+use loadmaster_store::gc::Store;
 use serde_json::{Value, json};
+
+use super::gc::size;
+use super::local;
 
 /// The version of the `--json` shape.
 const FORMAT: u32 = 1;
@@ -19,6 +27,9 @@ pub(crate) const DAY: i64 = 24 * HOUR;
 
 /// Show how each model was used over time, and its resource fingerprint: memory, CPU, GPU,
 /// load time and speed, as `loadmaster up` measured them. Per model and in total.
+///
+/// `--by project` shows which project uses which model. `--unused 30` lists the local
+/// models that got no request in 30 days.
 #[derive(clap::Args)]
 pub struct Args {
     /// Show one model, by its name in models.lock: also its use by hour or day and its
@@ -31,6 +42,24 @@ pub struct Args {
     /// The end of the range, in the same forms (default: now).
     #[arg(long, value_name = "WHEN")]
     until: Option<String>,
+    /// What a row is: a model, or a project and a model. A project is the label that a
+    /// client sends (`X-Loadmaster-Project`, or an API key `lm-<project>`).
+    #[arg(long, value_enum, default_value = "model")]
+    by: By,
+    /// Show one project: the models it uses. Implies `--by project`.
+    #[arg(long, value_name = "NAME")]
+    project: Option<String>,
+    /// List the local models with no request in the last DAYS days, with their size.
+    #[arg(
+        long,
+        value_name = "DAYS",
+        value_parser = clap::value_parser!(u32).range(1..),
+        conflicts_with_all = ["model", "since", "until", "by", "project", "samples"]
+    )]
+    unused: Option<u32>,
+    /// With --unused: extra directories to scan, as for `scan`.
+    #[arg(long, requires = "unused")]
+    path: Vec<PathBuf>,
     /// Print the history as JSON.
     #[arg(long)]
     json: bool,
@@ -38,7 +67,276 @@ pub struct Args {
     #[arg(long, requires = "json", requires = "model")]
     samples: bool,
     #[command(flatten)]
+    lock: crate::LockArgs,
+    #[command(flatten)]
     state: super::StateArgs,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum By {
+    Model,
+    Project,
+}
+
+/// How often and when last, beside the sums of a range.
+struct Frequency {
+    /// The days of the range that the history covers, at least one, so that a short range
+    /// does not promise requests that nobody sent.
+    days: f64,
+    /// The last request of each model, in the range or not.
+    last: HashMap<String, i64>,
+}
+
+impl Frequency {
+    fn new(since: i64, until: i64, known_since: Option<i64>, last: HashMap<String, i64>) -> Self {
+        let start = since.max(known_since.unwrap_or(since)).min(until);
+        Frequency {
+            days: ((until - start) as f64 / DAY as f64).max(1.0),
+            last,
+        }
+    }
+
+    fn per_day(&self, requests: u64) -> f64 {
+        requests as f64 / self.days
+    }
+
+    fn last_used(&self, s: &Summary) -> Option<i64> {
+        if s.model == TOTAL {
+            self.last.values().copied().max()
+        } else {
+            self.last.get(&s.model).copied()
+        }
+    }
+}
+
+fn last_text(at: Option<i64>) -> String {
+    at.map_or("never".into(), minute)
+}
+
+fn time_json(at: Option<i64>) -> Value {
+    json!(at.map(|t| rfc3339(t as u64)))
+}
+
+/// One project with the models it used, or a model with its numbers.
+fn project_json(u: &ProjectUsage, f: &Frequency) -> Value {
+    json!({
+        "requests": u.requests,
+        "requests_per_day": round1(f.per_day(u.requests)),
+        "errors": u.errors,
+        "prompt_tokens": u.prompt_tokens,
+        "gen_tokens": u.gen_tokens,
+        "gen_seconds": round1(u.gen_seconds),
+        "last_used": time_json(Some(u.last_at)),
+    })
+}
+
+fn projects_json(rows: &[ProjectUsage], f: &Frequency) -> Vec<Value> {
+    rows.chunk_by(|a, b| a.project == b.project)
+        .map(|of| {
+            let mut sum = ProjectUsage::default();
+            for u in of {
+                sum.requests += u.requests;
+                sum.errors += u.errors;
+                sum.prompt_tokens += u.prompt_tokens;
+                sum.gen_tokens += u.gen_tokens;
+                sum.gen_seconds += u.gen_seconds;
+                sum.last_at = sum.last_at.max(u.last_at);
+            }
+            let mut v = project_json(&sum, f);
+            v["project"] = json!(of[0].project);
+            v["models"] = of
+                .iter()
+                .map(|u| {
+                    let mut v = project_json(u, f);
+                    v["name"] = json!(u.model);
+                    v
+                })
+                .collect();
+            v
+        })
+        .collect()
+}
+
+fn render_projects(
+    rows: &[ProjectUsage],
+    f: &Frequency,
+    since: i64,
+    until: i64,
+    style: crate::ui::Style,
+) -> String {
+    let mut o = title(since, until);
+    let cells: Vec<Vec<String>> = rows
+        .iter()
+        .map(|u| {
+            vec![
+                u.project.clone(),
+                u.model.clone(),
+                u.requests.to_string(),
+                format!("{:.1}", f.per_day(u.requests)),
+                u.errors.to_string(),
+                u.prompt_tokens.to_string(),
+                u.gen_tokens.to_string(),
+                minute(u.last_at),
+            ]
+        })
+        .collect();
+    table(
+        &mut o,
+        style,
+        &[
+            "PROJECT",
+            "MODEL",
+            "REQUESTS",
+            "PER DAY",
+            "ERRORS",
+            "TOKENS IN",
+            "TOKENS OUT",
+            "LAST USED",
+        ],
+        &cells,
+    );
+    let _ = writeln!(
+        o,
+        "{}",
+        style.dim(
+            "a client names its project with the header X-Loadmaster-Project or the API key lm-<project>; without one, its program name counts"
+        )
+    );
+    o
+}
+
+/// `history --by project`.
+fn by_project(a: &Args, db: Option<&Db>, since: i64, until: i64) -> anyhow::Result<ExitCode> {
+    let mut rows = db.map_or(Ok(Vec::new()), |db| clients::usage(db, since, until))?;
+    let mut keep = |what: &str, want: Option<&str>, of: fn(&ProjectUsage) -> &str| {
+        let Some(want) = want else { return Ok(()) };
+        if !rows.is_empty() && !rows.iter().any(|u| of(u) == want) {
+            let mut known: Vec<&str> = rows.iter().map(of).collect();
+            known.sort_unstable();
+            known.dedup();
+            bail!(
+                "no requests of {what} `{want}` in this range; there are some for: {}",
+                known.join(", ")
+            );
+        }
+        rows.retain(|u| of(u) == want);
+        Ok(())
+    };
+    // Labels are stored in their clean form, so `Shop` finds `shop`.
+    let project = a.project.as_deref().map(|p| {
+        clients::label(p).with_context(|| format!("--project `{p}`: it has no letter and no digit"))
+    });
+    keep("project", project.transpose()?.as_deref(), |u| &u.project)?;
+    keep("model", a.model.as_deref(), |u| &u.model)?;
+    let known_since = db.map_or(Ok(None), store::known_since)?;
+    let f = Frequency::new(since, until, known_since, HashMap::new());
+    if a.json {
+        let v = json!({
+            "history": FORMAT,
+            "by": "project",
+            "since": rfc3339(since as u64),
+            "until": rfc3339(until as u64),
+            "days": round1(f.days),
+            "projects": projects_json(&rows, &f),
+        });
+        println!("{}", serde_json::to_string_pretty(&v)?);
+    } else if rows.is_empty() {
+        println!(
+            "no requests from {} to {} UTC; `loadmaster up` counts them per project while it runs",
+            minute(since),
+            minute(until)
+        );
+    } else {
+        let style = crate::ui::style();
+        crate::ui::print(&render_projects(&rows, &f, since, until, style));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `history --unused DAYS`.
+fn unused(a: &Args, days: u32, db: Option<&Db>, now: i64) -> anyhow::Result<ExitCode> {
+    let roots = super::roots(a.path.clone());
+    let scan = loadmaster_store::scan(&roots);
+    let lock = local::lockfile(&a.lock.lock)?;
+    let known = local::known(&scan, lock.as_ref(), &local::last_used(db)?);
+    let since = db.map_or(Ok(None), store::known_since)?;
+    let u = local::unused(&roots, &scan, &known, since, days, now);
+    let rows: Vec<_> = u
+        .models
+        .iter()
+        .map(|&(i, bytes)| (&scan.entries[i], &known[i], bytes))
+        .collect();
+    if a.json {
+        let models: Vec<Value> = rows
+            .iter()
+            .map(|(e, k, bytes)| {
+                json!({
+                    "name": e.name,
+                    "store": Store::of(&e.source),
+                    "path": e.path,
+                    "bytes": bytes,
+                    "last_used": time_json(k.last_used),
+                    "lock": k.lock,
+                })
+            })
+            .collect();
+        let v = json!({
+            "history": FORMAT,
+            "unused_days": days,
+            "models": models,
+            "total_bytes": u.total_bytes,
+            "warning": u.warning,
+            "note": local::NOT_SEEN,
+        });
+        println!("{}", serde_json::to_string_pretty(&v)?);
+        return Ok(ExitCode::SUCCESS);
+    }
+    let style = crate::ui::style();
+    let mut o = String::new();
+    if rows.is_empty() {
+        let _ = writeln!(o, "each local model got a request in the last {days} days");
+    } else {
+        let _ = writeln!(o, "local models with no request in the last {days} days\n");
+        let cells: Vec<Vec<String>> = rows
+            .iter()
+            .map(|(e, k, bytes)| {
+                vec![
+                    e.name.clone(),
+                    Store::of(&e.source).name().into(),
+                    size(*bytes),
+                    k.last_used
+                        .map_or("never through loadmaster".into(), minute),
+                    if k.lock.is_empty() {
+                        "-".into()
+                    } else {
+                        k.lock.join(", ")
+                    },
+                ]
+            })
+            .collect();
+        let head = ["UNUSED", "STORE", "SIZE", "LAST USED", "IN LOCK AS"];
+        table(&mut o, style, &head, &cells);
+        let _ = writeln!(
+            o,
+            "\n{} of files that no other model uses; `loadmaster rm --unused {days}` removes them",
+            size(u.total_bytes)
+        );
+    }
+    if let Some(w) = &u.warning {
+        let _ = writeln!(o, "{} {w}", style.yellow("warning:"));
+    }
+    let _ = writeln!(o, "{}", style.dim(local::NOT_SEEN));
+    crate::ui::print(&o);
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The first line of a text output, and the empty line after it.
+fn title(since: i64, until: i64) -> String {
+    format!(
+        "loadmaster history · {} to {} UTC\n\n",
+        minute(since),
+        minute(until)
+    )
 }
 
 /// Unix seconds of a UTC date (H. Hinnant, "chrono-Compatible Low-Level Date Algorithms").
@@ -146,8 +444,10 @@ fn fingerprint_json(s: &Summary) -> Value {
     })
 }
 
-fn summary_json(s: &Summary) -> Value {
+fn summary_json(s: &Summary, f: &Frequency) -> Value {
     let mut usage = usage_json(s);
+    usage["requests_per_day"] = json!(round1(f.per_day(s.requests)));
+    usage["last_used"] = time_json(f.last_used(s));
     usage["loads"] = json!(s.loads);
     usage["unloads"] = json!(s.unloads);
     usage["evictions"] = json!(s.evictions);
@@ -171,7 +471,12 @@ pub(crate) fn duration(seconds: f64) -> String {
 }
 
 /// A table: the first column on the left, the others on the right.
-fn table(out: &mut String, style: crate::ui::Style, head: &[&str], rows: &[Vec<String>]) {
+pub(crate) fn table(
+    out: &mut String,
+    style: crate::ui::Style,
+    head: &[&str],
+    rows: &[Vec<String>],
+) {
     let width = |i: usize| {
         rows.iter()
             .map(|r| r[i].chars().count())
@@ -208,18 +513,13 @@ pub(crate) fn first_token(s: &Summary) -> String {
 
 fn render(
     all: &[&Summary],
+    frequency: &Frequency,
     detail: Option<(&[Summary], i64, &[Event])>,
     since: i64,
     until: i64,
     style: crate::ui::Style,
 ) -> String {
-    let mut o = String::new();
-    let _ = writeln!(
-        o,
-        "loadmaster history · {} to {} UTC\n",
-        minute(since),
-        minute(until)
-    );
+    let mut o = title(since, until);
     let rows: Vec<Vec<String>> = all
         .iter()
         .map(|s| {
@@ -229,9 +529,10 @@ fn render(
                 s.loads.to_string(),
                 s.evictions.to_string(),
                 s.requests.to_string(),
+                format!("{:.1}", frequency.per_day(s.requests)),
                 s.prompt_tokens.to_string(),
                 s.gen_tokens.to_string(),
-                rfc3339(s.last_hour as u64)[..13].replace('T', " ") + "h",
+                last_text(frequency.last_used(s)),
             ]
         })
         .collect();
@@ -244,9 +545,10 @@ fn render(
             "LOADS",
             "EVICTED",
             "REQUESTS",
+            "PER DAY",
             "TOKENS IN",
             "TOKENS OUT",
-            "LAST ACTIVE",
+            "LAST USED",
         ],
         &rows,
     );
@@ -398,6 +700,9 @@ pub fn run(a: Args) -> anyhow::Result<ExitCode> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
+    if let Some(days) = a.unused {
+        return unused(&a, days, a.state.open_existing()?.as_ref(), now);
+    }
     let when = |flag: &str, text: &str| {
         parse_when(text, now).with_context(|| {
             format!("--{flag} `{text}`: give a time ago (90m, 24h, 7d, 4w) or a UTC date (2026-12-01, 2026-12-01T14:00)")
@@ -410,6 +715,9 @@ pub fn run(a: Args) -> anyhow::Result<ExitCode> {
     }
     let path = a.state.path()?;
     let db = a.state.open_existing()?;
+    if a.by == By::Project || a.project.is_some() {
+        return by_project(&a, db.as_ref(), since, until);
+    }
     let all = match &db {
         Some(db) => store::summaries(db, since, until)?,
         None => Vec::new(),
@@ -428,6 +736,9 @@ pub fn run(a: Args) -> anyhow::Result<ExitCode> {
             found
         }
     };
+    let known_since = db.as_ref().map_or(Ok(None), store::known_since)?;
+    let last = local::last_used(db.as_ref())?;
+    let frequency = Frequency::new(since, until, known_since, last);
     let step = step(since, until);
     let detail = match (&db, one) {
         (Some(db), Some(s)) => Some((
@@ -442,7 +753,7 @@ pub fn run(a: Args) -> anyhow::Result<ExitCode> {
             .filter(|s| s.model != TOTAL)
             .filter(|s| one.is_none_or(|o| o.model == s.model))
             .map(|s| {
-                let mut v = summary_json(s);
+                let mut v = summary_json(s, &frequency);
                 v["name"] = json!(s.model);
                 v
             })
@@ -457,7 +768,7 @@ pub fn run(a: Args) -> anyhow::Result<ExitCode> {
             v["total"] = all
                 .iter()
                 .find(|s| s.model == TOTAL)
-                .map_or(Value::Null, summary_json);
+                .map_or(Value::Null, |s| summary_json(s, &frequency));
         }
         if let (Some((periods, events)), Some(db), Some(s)) = (&detail, &db, one) {
             let m = &mut v["models"][0];
@@ -519,13 +830,19 @@ pub fn run(a: Args) -> anyhow::Result<ExitCode> {
     let detail = detail
         .as_ref()
         .map(|(periods, events)| (periods.as_slice(), step, events.as_slice()));
-    crate::ui::print(&render(&shown, detail, since, until, crate::ui::style()));
+    crate::ui::print(&render(
+        &shown,
+        &frequency,
+        detail,
+        since,
+        until,
+        crate::ui::style(),
+    ));
     Ok(ExitCode::SUCCESS)
 }
 
 #[cfg(test)]
 mod tests {
-    use loadmaster_state::Db;
     use loadmaster_state::history::{Batch, EventKind, Sample, Usage, record};
 
     use super::*;
@@ -614,13 +931,18 @@ mod tests {
             color: false,
             wrap: false,
         };
-        insta::assert_snapshot!("all_models", render(&shown, None, T0, T0 + 2 * HOUR, plain));
+        let f = Frequency::new(T0, T0 + 2 * HOUR, Some(T0), store::last_used(&db).unwrap());
+        insta::assert_snapshot!(
+            "all_models",
+            render(&shown, &f, None, T0, T0 + 2 * HOUR, plain)
+        );
         let periods = store::periods(&db, "alpha", T0, T0 + 2 * HOUR, HOUR).unwrap();
         let events = store::events(&db, "alpha", T0, T0 + 2 * HOUR).unwrap();
         insta::assert_snapshot!(
             "one_model",
             render(
                 &[&all[1]],
+                &f,
                 Some((&periods, HOUR, &events)),
                 T0,
                 T0 + 2 * HOUR,

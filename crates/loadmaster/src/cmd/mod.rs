@@ -8,6 +8,7 @@ pub mod gc;
 pub mod gpu;
 pub mod history;
 pub mod import;
+pub(crate) mod local;
 pub mod lock;
 pub mod outdated;
 pub mod plan;
@@ -28,12 +29,6 @@ use std::path::Path;
 
 use anyhow::Context;
 use loadmaster_hw::{HwProvider, HwSnapshot, SystemHw};
-
-/// The error of a command that is registered but has no code yet. `main` prints it and
-/// exits with 3.
-pub fn not_built(what: &str) -> anyhow::Error {
-    anyhow::anyhow!("`loadmaster {what}` is not built yet; it is planned for loadmaster 0.5.0")
-}
 
 /// Where the state database is. A command that stores or reads measured numbers flattens
 /// this into its own arguments (`#[command(flatten)] state: crate::cmd::StateArgs`).

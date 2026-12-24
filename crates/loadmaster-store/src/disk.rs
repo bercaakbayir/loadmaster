@@ -43,6 +43,50 @@ pub fn free_space(_path: &Path) -> Option<u64> {
     None
 }
 
+/// One volume (a mounted disk) that holds model stores.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Volume {
+    /// The topmost directory of the volume above the store, for example `/`.
+    pub mount: PathBuf,
+    /// `None` when the system does not say.
+    pub total_bytes: Option<u64>,
+    /// What can still be written.
+    pub free_bytes: Option<u64>,
+}
+
+/// The volume that holds `path`, which need not exist yet. Two paths on one volume give the
+/// same `mount`, so it also tells volumes apart.
+#[cfg(unix)]
+pub fn volume(path: &Path) -> Option<Volume> {
+    use std::os::unix::fs::MetadataExt;
+    let there = path.ancestors().find(|p| p.exists())?;
+    let there = std::fs::canonicalize(there).ok()?;
+    let dev = |p: &Path| p.metadata().ok().map(|m| m.dev());
+    let id = dev(&there)?;
+    let mount = there
+        .ancestors()
+        .take_while(|p| dev(p) == Some(id))
+        .last()?;
+    let v = rustix::fs::statvfs(&there).ok()?;
+    Some(Volume {
+        mount: mount.to_owned(),
+        total_bytes: Some(v.f_blocks * v.f_frsize),
+        free_bytes: Some(v.f_bavail * v.f_frsize),
+    })
+}
+
+/// Without a system call for the sizes, only the drive is known.
+#[cfg(not(unix))]
+pub fn volume(path: &Path) -> Option<Volume> {
+    let there = path.ancestors().find(|p| p.exists())?;
+    let there = std::fs::canonicalize(there).ok()?;
+    Some(Volume {
+        mount: there.ancestors().last()?.to_owned(),
+        total_bytes: None,
+        free_bytes: None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

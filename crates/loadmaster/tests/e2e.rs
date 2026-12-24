@@ -496,6 +496,7 @@ const HISTORY_MEASURED: &[&str] = &[
     "until",
     "first_hour",
     "last_hour",
+    "last_used",
     "loaded_seconds",
     "load_seconds",
     "ttft_ms",

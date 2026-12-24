@@ -83,6 +83,28 @@ not read them, and gave Gemma 4 too large a KV cache.
   `gemma4`, because llama.cpp has none.
 
 Gemma 3n also shares KV layers, but llama.cpp has the number in its code, not in the header.
-Its architecture stays unknown here. So do Gemma 4 safetensors models (`gemma4_text`, for vLLM).
+Its architecture stays unknown here.
 
 These KV sizes come from the source code. No measured buffer of a Gemma 4 model backs them yet.
+
+### Safetensors models and vLLM
+
+`gemma4_text` and `gemma4_unified_text` map to `gemma4`. In config.json, `head_dim` and
+`num_key_value_heads` are for sliding layers. Global layers use `global_head_dim` and
+`num_global_key_value_heads`, or the values of the first global layer in `per_layer_config`, as
+in llama.cpp's converter (conversion/gemma.py at 38eff130). `num_kv_shared_layers` is the number
+of shared layers.
+
+vLLM, sources at commit 97a48ea2, follows the same KV rule:
+
+- `Gemma4Attention` (vllm/model_executor/models/gemma4.py) gives a shared layer the last earlier
+  layer of the same type as its `kv_sharing_target_layer_name`.
+- `vllm/v1/worker/gpu/attn_utils.py` skips every layer with such a target when it collects the
+  layers that need a cache. So shared layers take no KV bytes.
+- vLLM keeps the per-layer embedding table on the GPU, with all other weights.
+- With tensor parallelism, vLLM copies KV heads to more GPUs when a layer has fewer heads than
+  there are GPUs. loadmaster uses the smallest head count of all layers for this factor. That is
+  an upper bound on the sliding layers.
+
+vLLM also makes all layers use blocks of the same byte size. The rounding is a few tokens per
+sequence, and loadmaster does not count it. No vLLM run of a Gemma 4 model was measured.

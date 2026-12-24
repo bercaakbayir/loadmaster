@@ -293,6 +293,9 @@ pub struct ModelInfo {
     pub n_head: u32,
     /// Largest KV head count over layers.
     pub n_head_kv: u32,
+    /// Smallest KV head count over layers (Gemma 4 has fewer on global layers).
+    #[serde(skip)]
+    pub n_head_kv_min: u32,
     pub head_dim: u32,
     pub n_ctx_train: u32,
     /// Dense FFN width (`feed_forward_length`, largest over layers); 0 when not stated.
@@ -549,6 +552,7 @@ fn build(path: &Path, parts: &[Gguf]) -> Result<ModelInfo, Error> {
     let n_head_kv_per_layer =
         per_layer(g, &key("attention.head_count_kv"), n_layer).unwrap_or(n_head_per_layer);
     let n_head_kv = n_head_kv_per_layer.iter().copied().max().unwrap_or(0);
+    let n_head_kv_min = n_head_kv_per_layer.iter().copied().min().unwrap_or(0);
     let default_head_dim = n_embd.checked_div(n_head).unwrap_or(0);
     let key_len = g
         .get_u32(&key("attention.key_length"))
@@ -673,32 +677,13 @@ fn build(path: &Path, parts: &[Gguf]) -> Result<ModelInfo, Error> {
             }
         })
         .collect();
-    // The last `shared_kv_layers` layers read the cache of the last layer of their own kind
-    // that has one: the last two such layers are a sliding one and a global one
-    // (src/models/gemma4.cpp at 38eff130).
-    let shared = g.get_u32(&key("attention.shared_kv_layers")).unwrap_or(0);
-    if shared > 0 {
-        let own = n_layer
-            .checked_sub(shared)
-            .filter(|&n| n >= 2)
-            .ok_or_else(|| Error::Inconsistent {
-                path: path.to_path_buf(),
-                reason: format!(
-                    "{} is {shared} of {n_layer} layers; at least 2 layers need their own KV cache",
-                    key("attention.shared_kv_layers")
-                ),
-            })? as usize;
-        for il in own..layers.len() {
-            let from = &layers[own - if layers[il].swa { 2 } else { 1 }];
-            let (k_dim, v_dim) = (from.k_dim, from.v_dim);
-            layers[il] = Layer {
-                k_dim,
-                v_dim,
-                kv_shared: true,
-                ..layers[il].clone()
-            };
+    let shared_key = key("attention.shared_kv_layers");
+    share_kv(&mut layers, g.get_u32(&shared_key).unwrap_or(0)).map_err(|why| {
+        Error::Inconsistent {
+            path: path.to_path_buf(),
+            reason: format!("{shared_key}: {why}"),
         }
-    }
+    })?;
 
     let mut n_params = 0u64;
     let mut n_params_expert = 0u64;
@@ -799,6 +784,7 @@ fn build(path: &Path, parts: &[Gguf]) -> Result<ModelInfo, Error> {
         n_vocab,
         n_head,
         n_head_kv,
+        n_head_kv_min,
         head_dim: key_len,
         n_ctx_train,
         n_ff: per_layer(g, &key("feed_forward_length"), n_layer)
@@ -826,6 +812,31 @@ fn build(path: &Path, parts: &[Gguf]) -> Result<ModelInfo, Error> {
         complete: parts.iter().all(|p| !p.is_truncated()),
         kind,
     })
+}
+
+/// Mark the last `shared` layers as readers of the KV cache of the last layer of their own
+/// kind (sliding or global) that has one. llama.cpp (src/models/gemma4.cpp at 38eff130) and
+/// vLLM (vllm/model_executor/models/gemma4.py at 97a48ea2) pick the same layer.
+pub(crate) fn share_kv(layers: &mut [Layer], shared: u32) -> Result<(), String> {
+    if shared == 0 {
+        return Ok(());
+    }
+    let n = layers.len();
+    let own = n.saturating_sub(shared as usize);
+    if own < 2 {
+        return Err(format!(
+            "{shared} of {n} layers; at least 2 layers need their own KV cache"
+        ));
+    }
+    let (own, readers) = layers.split_at_mut(own);
+    for l in readers {
+        let from = own
+            .iter()
+            .rfind(|o| o.swa == l.swa)
+            .ok_or("no earlier layer of the same kind has a KV cache")?;
+        (l.k_dim, l.v_dim, l.kv_shared) = (from.k_dim, from.v_dim, true);
+    }
+    Ok(())
 }
 
 /// A GGUF per-layer flag stored as a bool or an integer.

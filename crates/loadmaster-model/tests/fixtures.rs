@@ -218,6 +218,66 @@ macro_rules! hf_test {
 hf_test!(hf_llama_3_1_8b_bf16_sharded, "Meta-Llama-3.1-8B-Instruct");
 hf_test!(hf_qwen3_8b_awq, "Qwen3-8B-AWQ");
 hf_test!(hf_gemma3_12b_multimodal, "gemma-3-12b-it");
+hf_test!(hf_gemma4_e2b, "gemma-4-E2B-it");
+
+/// The same model as GGUF and as safetensors has the same KV on every layer.
+#[test]
+fn gemma4_safetensors_match_the_gguf() {
+    let st = ModelInfo::open(hf("gemma-4-E2B-it")).unwrap();
+    let gg = ModelInfo::from_gguf(fixture("gemma-4-e2b/gemma-4-E2B-it-Q8_0.gguf")).unwrap();
+    let kv = |m: &ModelInfo| -> Vec<_> {
+        let layers = m.layers.iter();
+        layers
+            .map(|l| (l.k_dim, l.v_dim, l.swa, l.kv_shared))
+            .collect()
+    };
+    assert!(st.arch_known);
+    assert_eq!(st.arch, "gemma4");
+    assert_eq!(kv(&st), kv(&gg));
+    assert_eq!(st.lookup_bytes, 262_144 * 8960 * 2);
+    // The rope factors are only in the GGUF; the layer scalars only in the safetensors.
+    assert!(st.params_total().abs_diff(gg.params_total()) < 1000);
+}
+
+/// The other names of the Gemma 4 config: `gemma4_unified_text`, fewer KV heads on global
+/// layers, experts, and the values of global layers inside `per_layer_config`.
+#[test]
+fn gemma4_config_variants() {
+    let open = |extra: serde_json::Value| {
+        let mut text = serde_json::json!({
+            "model_type": "gemma4_unified_text", "hidden_size": 256, "num_hidden_layers": 2,
+            "num_attention_heads": 16, "num_key_value_heads": 8, "head_dim": 256,
+            "num_kv_shared_layers": 0, "num_experts": 128, "top_k_experts": 8,
+            "layer_types": ["sliding_attention", "full_attention"], "sliding_window": 1024,
+            "max_position_embeddings": 4096, "vocab_size": 1000
+        });
+        let extra = extra.as_object().unwrap().clone();
+        text.as_object_mut().unwrap().extend(extra);
+        ModelInfo::from_hf_parts(loadmaster_model::safetensors::HfParts {
+            path: "m".into(),
+            name: None,
+            config: serde_json::json!({ "model_type": "gemma4_unified", "text_config": text }),
+            config_path: "m/config.json".into(),
+            headers: vec![],
+            chat_template: None,
+            pooling: None,
+        })
+    };
+    let flat = serde_json::json!({ "global_head_dim": 512, "num_global_key_value_heads": 2 });
+    let nested = serde_json::json!({
+        "per_layer_config": { "1": { "head_dim": 512, "num_key_value_heads": 2 } }
+    });
+    for extra in [flat, nested] {
+        let m = open(extra).unwrap();
+        let k: Vec<u32> = m.layers.iter().map(|l| l.k_dim).collect();
+        assert_eq!(k, [8 * 256, 2 * 512]);
+        assert_eq!((m.arch.as_str(), m.arch_known), ("gemma4", true));
+        assert_eq!((m.n_head_kv, m.n_head_kv_min), (8, 2));
+        assert_eq!(m.n_expert_used, Some(8));
+    }
+    let err = open(serde_json::json!({ "num_kv_shared_layers": 1 })).unwrap_err();
+    assert!(err.to_string().contains("num_kv_shared_layers"), "{err}");
+}
 
 #[test]
 fn hf_config_json_path_works_too() {

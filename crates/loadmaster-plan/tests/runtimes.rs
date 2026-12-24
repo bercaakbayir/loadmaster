@@ -56,6 +56,34 @@ fn vllm_gemma3_bf16_4090_cannot_fit() {
 }
 
 #[test]
+fn vllm_gemma4_shares_kv() {
+    let m = hf_model(HF_GEMMA4_E2B);
+    let out = render(m, FakeHw::rtx_4090(), Runtime::Vllm, Some(32768));
+    assert!(!out.contains("unknown"), "{out}");
+    insta::assert_snapshot!(out);
+}
+
+/// Two GPUs, one KV head on the global layers: each GPU holds a copy of their KV.
+#[test]
+fn vllm_replicates_the_fewest_kv_heads() {
+    let max_ctx = |min: u32| {
+        let mut m = hf_model(HF_LLAMA_8B);
+        m.n_ctx_train = 1 << 24;
+        m.n_head_kv_min = min;
+        let hw = FakeHw::rtx_4090();
+        let gpu = hw.0.best_gpu().unwrap().clone();
+        let req = PlanRequest {
+            runtime: Runtime::Vllm,
+            extra_gpus: vec![gpu.clone()],
+            ..Default::default()
+        };
+        plan(&m, &hw.0, &gpu, &req).unwrap().ctx
+    };
+    let (split, copied) = (max_ctx(8), max_ctx(1));
+    assert!(split.abs_diff(2 * copied) <= 16, "{split} {copied}");
+}
+
+#[test]
 fn vllm_llama_bf16_3060_cannot_fit() {
     let out = render(
         hf_model(HF_LLAMA_8B),

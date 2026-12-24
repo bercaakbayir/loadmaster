@@ -54,6 +54,7 @@ pub fn all_models() -> &'static [ModelInfo] {
 
 pub const HF_LLAMA_8B: &str = "Meta-Llama-3.1-8B-Instruct";
 pub const HF_QWEN3_AWQ: &str = "Qwen3-8B-AWQ";
+pub const HF_GEMMA4_E2B: &str = "gemma-4-E2B-it";
 pub const HF_GEMMA3_12B: &str = "gemma-3-12b-it";
 pub const HF_QWEN3_EXL3: &str = "Qwen3-8B-exl3-4.0bpw";
 

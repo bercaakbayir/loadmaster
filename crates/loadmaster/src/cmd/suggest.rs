@@ -14,7 +14,9 @@ use loadmaster_store::remote::{Error as HubError, Hub, HubModel, Search, Spec};
 use serde::Serialize;
 
 use super::measured::{Known, speed_cell};
-use super::plan::{best_fit, plan_repo_quants, repo_quants};
+use super::plan::{
+    EXPERTS_NOTE, RepoRow, SAME_SCORE, best_fit, fit_label, plan_repo_quants, repo_quants,
+};
 use super::score_table::{self, Column};
 use crate::{SuggestArgs, SuggestKind, SuggestSort};
 
@@ -95,6 +97,12 @@ pub(crate) struct Suggestion {
     /// Where the speed comes from, when it is more than an estimate.
     #[serde(skip_serializing_if = "Source::is_estimated")]
     pub(crate) speed_source: Source,
+    /// Parameters that one token uses, for a mixture-of-experts model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) params_active: Option<u64>,
+    /// Layers whose expert weights stay in RAM while every layer runs on the GPU.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) n_cpu_moe: Option<u32>,
     /// The command that plans it exactly.
     pub(crate) plan: String,
     /// Position in the Hub's order (0 = most trending or downloaded).
@@ -121,7 +129,8 @@ struct Skipped {
 
 /// What happened to one repo.
 enum Outcome {
-    Planned(Box<Suggestion>),
+    /// The repo's best quant, and for some mixture-of-experts models a second one.
+    Planned(Vec<Suggestion>),
     TooLarge,
     Gated,
     WrongKind,
@@ -271,8 +280,8 @@ pub(crate) fn find(a: &SuggestArgs) -> anyhow::Result<Found> {
         });
         for o in outcomes {
             match o {
-                Outcome::Planned(s) if s.fit == "no" && !a.all => skipped.too_large += 1,
-                Outcome::Planned(s) => results.push(*s),
+                Outcome::Planned(s) if s[0].fit == "no" && !a.all => skipped.too_large += 1,
+                Outcome::Planned(s) => results.extend(s),
                 Outcome::TooLarge => skipped.too_large += 1,
                 Outcome::Gated => skipped.gated += 1,
                 Outcome::WrongKind => skipped.wrong_kind += 1,
@@ -491,27 +500,33 @@ impl Job<'_> {
             return Ok(Outcome::WrongKind);
         }
         let i = best_fit(&rp.rows, self.goal).unwrap_or(0);
-        let row = &rp.rows[i];
-        let score = row.score(self.goal);
-        Ok(Outcome::Planned(Box::new(Suggestion {
-            repo: m.id.clone(),
-            params: m.params,
-            kind,
-            quant: row.quant.clone(),
-            file: Some(row.file.clone()),
-            size_bytes: row.size_bytes,
-            fit: row.fit,
-            ctx: row.ctx,
-            gpu_bytes: row.gpu_bytes,
-            short_by: row.short_by,
-            exact: row.exact,
-            tok_s_x10: row.tok_s_x10,
-            speed_source: row.speed_source,
-            plan: format!("loadmaster plan hf://{}/{}", m.id, row.file),
-            rank,
-            fields: score.as_ref().into(),
-            score,
-        })))
+        let suggestion = |row: &RepoRow| {
+            let score = row.score(self.goal);
+            Suggestion {
+                repo: m.id.clone(),
+                params: Some(rp.model.n_params),
+                kind,
+                quant: row.quant.clone(),
+                file: Some(row.file.clone()),
+                size_bytes: row.size_bytes,
+                fit: row.fit,
+                ctx: row.ctx,
+                gpu_bytes: row.gpu_bytes,
+                short_by: row.short_by,
+                exact: row.exact,
+                tok_s_x10: row.tok_s_x10,
+                speed_source: row.speed_source,
+                params_active: row.params_active,
+                n_cpu_moe: row.n_cpu_moe,
+                plan: format!("loadmaster plan hf://{}/{}", m.id, row.file),
+                rank,
+                fields: score.as_ref().into(),
+                score,
+            }
+        };
+        let mut out = vec![suggestion(&rp.rows[i])];
+        out.extend(experts_row(&rp.rows, i, self.goal).map(|i| suggestion(&rp.rows[i])));
+        Ok(Outcome::Planned(out))
     }
 
     fn safetensors(&self, m: &HubModel, rank: usize) -> anyhow::Result<Outcome> {
@@ -536,6 +551,8 @@ impl Job<'_> {
             file: None,
             size_bytes: model.weight_bytes,
             fit,
+            params_active: model.params_active(),
+            n_cpu_moe: None,
             ctx,
             gpu_bytes,
             short_by,
@@ -547,7 +564,7 @@ impl Job<'_> {
             fields: score.as_ref().into(),
             score,
         };
-        Ok(Outcome::Planned(Box::new(
+        Ok(Outcome::Planned(vec![
             match loadmaster_plan::plan(&model, self.snap, self.gpu, self.req) {
                 Ok(p) => {
                     let score = Inputs::new(&model, &p).score(self.goal);
@@ -558,8 +575,20 @@ impl Job<'_> {
                 }
                 Err(e) => return Err(e.into()),
             },
-        )))
+        ]))
     }
+}
+
+/// A mixture-of-experts model that is only whole on the GPU as a poor quant: the quant with
+/// experts on the CPU that is clearly better, as a row of its own.
+fn experts_row(rows: &[RepoRow], best: usize, goal: Goal) -> Option<usize> {
+    let capability = |r: &RepoRow| r.score(goal).map(|s| s.parts.capability);
+    let than = capability(&rows[best]).filter(|_| rows[best].fit == "gpu")? + SAME_SCORE;
+    let with_experts: Vec<usize> = (0..rows.len())
+        .filter(|&i| rows[i].n_cpu_moe.is_some() && capability(&rows[i]) > Some(than))
+        .collect();
+    let of: Vec<RepoRow> = with_experts.iter().map(|&i| rows[i].clone()).collect();
+    best_fit(&of, goal).map(|i| with_experts[i])
 }
 
 /// `30.5B`, `596M`.
@@ -620,7 +649,7 @@ fn render(
             let est = if r.exact { "" } else { "~" };
             match r.short_by {
                 Some(s) => format!("✗ {} short", explain::gib1(s)),
-                None => format!("{est}{}", r.fit),
+                None => format!("{est}{}", fit_label(r.fit, r.n_cpu_moe)),
             }
         };
         let tok_s = |r: &Suggestion| speed_cell(r.tok_s_x10, r.speed_source);
@@ -640,7 +669,13 @@ fn render(
             col("SCORE", true, &|r| {
                 score_table::score_cell(r.score.as_ref())
             }),
-            col("PARAMS", true, &|r| params_text(r.params)),
+            col("PARAMS", true, &|r| {
+                let total = params_text(r.params);
+                match r.params_active {
+                    Some(a) => format!("{total}, {} active", params_text(Some(a))),
+                    None => total,
+                }
+            }),
             col("QUANT", false, &|r| r.quant.clone()),
             col("SIZE", true, &|r| explain::gib1(r.size_bytes)),
             col("FIT", false, &fit_cell),
@@ -672,8 +707,14 @@ fn render(
         if let Some(note) = hidden {
             out.push_str(&format!("\n{}\n", style.dim(&note)));
         }
-        if !speed_notes.is_empty() {
+        let experts = results.iter().any(|r| r.n_cpu_moe.is_some());
+        if experts || !speed_notes.is_empty() {
             out.push('\n');
+        }
+        if experts {
+            out.push_str(&style.dim(EXPERTS_NOTE));
+        }
+        if !speed_notes.is_empty() {
             for note in speed_notes.lines() {
                 out.push_str(&style.dim(note));
                 out.push('\n');
@@ -815,6 +856,7 @@ mod tests {
                 ctx: 32_768,
                 embedding: false,
                 params,
+                params_active: None,
                 bits_x100: 489,
             }
             .score(goal)
@@ -835,6 +877,8 @@ mod tests {
             gpu_bytes: 0,
             short_by: (tok_s == 0).then_some(9 << 30),
             exact: true,
+            params_active: None,
+            n_cpu_moe: None,
             tok_s_x10: (tok_s > 0).then_some((tok_s * 10, tok_s * 10)),
             speed_source: Source::Estimated,
             plan: format!("loadmaster plan hf://{repo}"),

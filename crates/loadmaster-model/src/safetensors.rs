@@ -542,7 +542,7 @@ impl ModelInfo {
             })
             .collect();
         let (mut n_params, mut weight_bytes, mut embd_bytes, mut output_bytes) = (0, 0, 0, 0);
-        let (mut vision_bytes, mut other_bytes) = (0u64, 0u64);
+        let (mut vision_bytes, mut other_bytes, mut n_params_expert) = (0u64, 0u64, 0u64);
         let mut has_lm_head = false;
         let mut by_dtype: Vec<(String, u64)> = Vec::new();
         let quant = quant(&cfg, "?");
@@ -553,7 +553,7 @@ impl ModelInfo {
             _ => None,
         };
         for t in headers.iter().flat_map(|h| &h.tensors) {
-            n_params += match packed {
+            let elements = match packed {
                 Some(per) if t.name.ends_with(".qweight") => t.n_elements * u64::from(per),
                 Some(_)
                     if [".qzeros", ".scales", ".g_idx"]
@@ -564,12 +564,14 @@ impl ModelInfo {
                 }
                 _ => t.n_elements,
             };
+            n_params += elements;
             weight_bytes += t.n_bytes;
             match classify(&t.name) {
                 Part::Layer(il) if il < layers.len() => {
                     layers[il].bytes += t.n_bytes;
                     if t.name.contains(".experts.") {
                         layers[il].expert_bytes += t.n_bytes;
+                        n_params_expert += elements;
                     }
                     match by_dtype.iter_mut().find(|(d, _)| *d == t.dtype) {
                         Some((_, b)) => *b += t.n_bytes,
@@ -645,6 +647,7 @@ impl ModelInfo {
             arch,
             arch_known: spec.is_some(),
             n_params,
+            n_params_expert,
             n_layer,
             n_embd,
             n_vocab,

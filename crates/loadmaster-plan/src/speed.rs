@@ -46,6 +46,25 @@ pub const CUDA: Band = Band {
     per_layer_us: (40.0, 110.0),
 };
 
+/// A layer of a mixture-of-experts model takes this much longer than a dense one, on top of the
+/// bytes: it routes each token and runs its experts as small multiplications. Fitted to
+/// published gpt-oss 20B and Gemma 4 26B A4B results on CUDA and Metal (`validation/observed.toml`,
+/// ADR 0036).
+const MOE_PER_LAYER: (f64, f64) = (1.2, 1.5);
+
+impl Band {
+    /// The same backend for a mixture-of-experts model.
+    pub fn moe(self) -> Band {
+        Band {
+            per_layer_us: (
+                self.per_layer_us.0 * MOE_PER_LAYER.0,
+                self.per_layer_us.1 * MOE_PER_LAYER.1,
+            ),
+            ..self
+        }
+    }
+}
+
 /// Host RAM bandwidth for CPU-offloaded weights next to a dedicated GPU: dual-channel
 /// DDR4-3200 (51 GB/s) to DDR5-6000 (96 GB/s), as a range, since it cannot be detected.
 const HOST_DEDICATED_GBS: (f64, f64) = (40.0, 90.0);
@@ -428,6 +447,11 @@ pub fn backend(gpu: &Gpu) -> Band {
     }
 }
 
+fn backend_for(model: &ModelInfo, gpu: &Gpu) -> Band {
+    let band = backend(gpu);
+    if model.is_moe() { band.moe() } else { band }
+}
+
 /// Host bandwidth range in bytes/s for CPU-side reads, and how it was chosen.
 fn host_bandwidth(gpu: &Gpu, bw: u64) -> ((f64, f64), String) {
     match gpu.memory {
@@ -475,7 +499,7 @@ pub fn tok_s_x10(
 /// planned context; `None` when the GPU's bandwidth is unknown.
 pub fn estimate(model: &ModelInfo, p: Placement, cfg: &Config, gpu: &Gpu) -> Option<Speed> {
     let bw = gpu.bandwidth_bytes_s?;
-    let band = backend(gpu);
+    let band = backend_for(model, gpu);
     let (host_bw, host_text) = host_bandwidth(gpu, bw);
     let (wg, wc) = weight_reads(model, p);
     let fills: Vec<u32> = if cfg.ctx > 4096 {
@@ -522,7 +546,7 @@ pub fn estimate_split(
         .iter()
         .map(|g| g.bandwidth_bytes_s)
         .collect::<Option<_>>()?;
-    let band = backend(&gpus[0]);
+    let band = backend_for(model, &gpus[0]);
     let (host_bw, host_text) = host_bandwidth(&gpus[0], bws[0]);
     let n = model.n_layer;
     let active = match (model.n_expert, model.n_expert_used) {

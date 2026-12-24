@@ -17,7 +17,9 @@ struct File {
 struct Model {
     name: String,
     sha256: String,
+    #[serde(default)]
     paths: Vec<String>,
+    #[serde(default)]
     run: Vec<Run>,
     #[serde(default)]
     incident: Vec<Incident>,

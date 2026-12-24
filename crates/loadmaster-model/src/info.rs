@@ -277,6 +277,8 @@ pub struct ModelInfo {
     /// False when `arch` is not in the architecture table and defaults were assumed.
     pub arch_known: bool,
     pub n_params: u64,
+    /// Of `n_params`, those in routed experts (mixture-of-experts models).
+    pub n_params_expert: u64,
     pub n_layer: u32,
     pub n_embd: u32,
     pub n_vocab: u32,
@@ -317,6 +319,16 @@ pub struct ModelInfo {
 impl ModelInfo {
     pub fn params_b(&self) -> f64 {
         self.n_params as f64 / 1e9
+    }
+
+    /// Parameters used for one token of a mixture-of-experts model: everything outside the
+    /// routed experts, plus the experts in use (`expert_used_count` of `expert_count`).
+    /// The token embeddings count, although a token reads one row of them.
+    /// `None` for a dense model, and when the header does not say how many are in use.
+    pub fn params_active(&self) -> Option<u64> {
+        let (n, used) = (self.n_expert.filter(|n| *n > 1)?, self.n_expert_used?);
+        let experts = u128::from(self.n_params_expert) * u128::from(used.min(n)) / u128::from(n);
+        Some(self.n_params - self.n_params_expert + experts as u64)
     }
 
     /// FFN activation width per token: the dense width, or the routed experts in use plus
@@ -632,6 +644,7 @@ fn build(path: &Path, parts: &[Gguf]) -> Result<ModelInfo, Error> {
         .collect();
 
     let mut n_params = 0u64;
+    let mut n_params_expert = 0u64;
     let mut weight_bytes = 0u64;
     let mut embd_bytes = 0u64;
     let mut token_embd_bytes = None;
@@ -654,6 +667,7 @@ fn build(path: &Path, parts: &[Gguf]) -> Result<ModelInfo, Error> {
             layers[il].bytes += t.n_bytes;
             if t.name.contains("_exps") {
                 layers[il].expert_bytes += t.n_bytes;
+                n_params_expert += t.n_elements();
             }
             if t.dims.len() >= 2 {
                 match by_type.iter_mut().find(|(ty, _)| *ty == t.ty) {
@@ -716,6 +730,7 @@ fn build(path: &Path, parts: &[Gguf]) -> Result<ModelInfo, Error> {
         arch: arch.clone(),
         arch_known: spec.is_some(),
         n_params,
+        n_params_expert,
         n_layer,
         n_embd,
         n_vocab,

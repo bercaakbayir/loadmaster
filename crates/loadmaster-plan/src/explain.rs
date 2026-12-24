@@ -67,14 +67,25 @@ fn plan_gpus(p: &Plan) -> Vec<&Gpu> {
     }
 }
 
-/// `Llama 3.3 70B Instruct  ·  Q4_K_M  ·  80 layers · MoE  ·  ctx 32768`.
+/// `30.5B parameters, 3.3B active` for a mixture-of-experts model, `None` for another.
+pub fn params(total: Option<u64>, active: Option<u64>) -> Option<String> {
+    let b = |n: u64| format!("{:.1}B", n as f64 / 1e9);
+    Some(format!("{} parameters, {} active", b(total?), b(active?)))
+}
+
+/// `Llama 3.3 70B Instruct  ·  Q4_K_M  ·  80 layers  ·  ctx 32768`; `· MoE, 30.5B parameters,
+/// 3.3B active` after the layers of a mixture-of-experts model.
 fn header(m: &crate::ModelSummary, ctx: u32, style: Style) -> String {
     format!(
         "{}  ·  {}  ·  {} layers{}  ·  ctx {ctx}",
         style.bold(m.name.as_deref().unwrap_or(&m.path)),
         m.quant,
         m.n_layer,
-        if m.moe { " · MoE" } else { "" }
+        match (m.moe, params(m.params, m.params_active)) {
+            (true, Some(p)) => format!(" · MoE, {p}"),
+            (true, None) => " · MoE".to_owned(),
+            (false, _) => String::new(),
+        }
     )
 }
 
@@ -387,12 +398,13 @@ fn tokens_k(fill: u32) -> String {
     }
 }
 
-fn speed_section(out: &mut String, s: &crate::speed::Speed) {
+fn speed_section(out: &mut String, s: &crate::speed::Speed, moe: bool) {
     use crate::speed::{CUDA, METAL, METAL_M5};
     let band = [METAL, METAL_M5]
         .into_iter()
         .find(|b| b.name == s.backend)
         .unwrap_or(CUDA);
+    let band = if moe { band.moe() } else { band };
     writeln!(out).unwrap();
     if let Some(m) = &s.measured {
         writeln!(out, "SPEED    generation, measured on this machine").unwrap();
@@ -651,7 +663,7 @@ pub fn explain(p: &Plan, style: Style) -> String {
         writeln!(out, "  {} {w}", style.yellow("!")).unwrap();
     }
     if let Some(s) = &p.speed {
-        speed_section(&mut out, s);
+        speed_section(&mut out, s, p.model.moe);
     }
     writeln!(out).unwrap();
     writeln!(out, "COMMAND").unwrap();

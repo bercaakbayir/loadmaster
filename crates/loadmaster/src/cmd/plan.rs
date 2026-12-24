@@ -101,9 +101,27 @@ pub(crate) struct RepoRow {
     /// `gpu` or `host`: the budget that is exceeded when it does not fit.
     #[serde(skip)]
     pub(crate) limit: Option<&'static str>,
+    /// Parameters that one token uses, for a mixture-of-experts model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) params_active: Option<u64>,
+    /// Layers whose expert weights stay in RAM while every layer runs on the GPU
+    /// (llama.cpp `--n-cpu-moe`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) n_cpu_moe: Option<u32>,
     /// What its score is made from (ADR 0035), when it fits.
     #[serde(skip)]
     pub(crate) rated: Option<Inputs>,
+}
+
+/// The FIT cell of a plan that has experts on the CPU.
+pub(crate) const EXPERTS_ON_CPU: &str = "experts on CPU";
+
+/// Under a table that has [`EXPERTS_ON_CPU`] in it.
+pub(crate) const EXPERTS_NOTE: &str = "experts on CPU = every layer runs on the GPU, and expert weights stay in RAM (--n-cpu-moe); each token reads only a few of them\n";
+
+/// `gpu`, `offload`, `no`, or that the experts are on the CPU.
+pub(crate) fn fit_label(fit: &'static str, n_cpu_moe: Option<u32>) -> &'static str {
+    n_cpu_moe.map_or(fit, |_| EXPERTS_ON_CPU)
 }
 
 impl RepoRow {
@@ -163,6 +181,8 @@ pub(crate) fn plan_row(
     req: &PlanRequest,
 ) -> anyhow::Result<(RepoRow, Option<Vec<loadmaster_plan::Warning>>)> {
     let row = |fit, ctx, kv, gpu_bytes, short_by, speed: Option<&Speed>, limit, rated| RepoRow {
+        params_active: m.params_active(),
+        n_cpu_moe: None,
         quant: quant.to_owned(),
         file: file.to_owned(),
         size_bytes,
@@ -180,20 +200,25 @@ pub(crate) fn plan_row(
     };
     Ok(match loadmaster_plan::plan(m, snap, gpu, req) {
         Ok(p) => (
-            row(
-                if p.placement.is_full(m.n_layer) {
-                    "gpu"
-                } else {
-                    "offload"
-                },
-                p.ctx,
-                Some(p.kv.flag()),
-                p.footprint.gpu_bytes,
-                None,
-                p.speed.as_ref(),
-                None,
-                Some(Inputs::new(m, &p)),
-            ),
+            RepoRow {
+                n_cpu_moe: (p.placement.n_cpu_moe > 0
+                    && p.placement.gpu_layer_count(m.n_layer) == m.n_layer)
+                    .then_some(p.placement.n_cpu_moe),
+                ..row(
+                    if p.placement.is_full(m.n_layer) {
+                        "gpu"
+                    } else {
+                        "offload"
+                    },
+                    p.ctx,
+                    Some(p.kv.flag()),
+                    p.footprint.gpu_bytes,
+                    None,
+                    p.speed.as_ref(),
+                    None,
+                    Some(Inputs::new(m, &p)),
+                )
+            },
             Some(p.warnings),
         ),
         Err(Error::CannotFit(n)) => (
@@ -334,7 +359,7 @@ fn repo_table(
             let est = if r.exact { "" } else { "~" };
             match r.short_by {
                 Some(s) => format!("✗ {est}{} short", explain::gib1(s)),
-                None => format!("{est}{}", r.fit),
+                None => format!("{est}{}", fit_label(r.fit, r.n_cpu_moe)),
             }
         };
         let ctx_cell = |r: &RepoRow| {
@@ -375,7 +400,13 @@ fn repo_table(
         };
         out.push_str(&format!(
             "{}  ·  {} quants  ·  {hw}, {} usable\n\n",
-            style.bold(model.name.as_deref().unwrap_or(&spec.repo)),
+            style.bold(&match explain::params(
+                model.params_active().map(|_| model.n_params),
+                model.params_active()
+            ) {
+                Some(p) => format!("{}  ·  {p}", model.name.as_deref().unwrap_or(&spec.repo)),
+                None => model.name.clone().unwrap_or_else(|| spec.repo.clone()),
+            }),
             rows.len(),
             explain::gib1(usable)
         ));
@@ -406,6 +437,9 @@ fn repo_table(
                 "~ = planned from the {} header, scaled to that file's size\n",
                 base.label
             )));
+        }
+        if rows.iter().any(|r| r.n_cpu_moe.is_some()) {
+            out.push_str(&style.dim(EXPERTS_NOTE));
         }
         for note in known.notes(rows.iter().map(|r| r.speed_source)).lines() {
             out.push_str(&style.dim(note));
@@ -463,6 +497,8 @@ mod tests {
             short_tok_s_x10: tok_s,
             speed_source: Source::Estimated,
             limit: None,
+            params_active: None,
+            n_cpu_moe: None,
             rated: (fit != "no").then(|| Inputs {
                 full_gpu: fit == "gpu",
                 gpu_share_pct: if fit == "gpu" { 100 } else { 60 },
@@ -475,6 +511,7 @@ mod tests {
                 ctx: 8192,
                 embedding: false,
                 params: 70_000_000_000,
+                params_active: None,
                 bits_x100,
             }),
         }

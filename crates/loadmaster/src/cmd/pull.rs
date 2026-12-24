@@ -16,7 +16,7 @@ use loadmaster_store::remote::{self, Hub, Search, Spec};
 use serde::Serialize;
 
 use super::measured::{Known, SpeedArgs, speed_cell};
-use super::plan::{RepoRow, best_fit, plan_repo_quants};
+use super::plan::{EXPERTS_NOTE, RepoRow, best_fit, fit_label, plan_repo_quants};
 use super::score_table::{self, Column};
 
 #[path = "pull_ollama.rs"]
@@ -121,6 +121,12 @@ pub(crate) struct QuantRow {
     /// Where the speed comes from, when it is more than an estimate.
     #[serde(skip_serializing_if = "Source::is_estimated")]
     pub(crate) speed_source: Source,
+    /// Parameters that one token uses, for a mixture-of-experts model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) params_active: Option<u64>,
+    /// Layers whose expert weights stay in RAM while every layer runs on the GPU.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) n_cpu_moe: Option<u32>,
     pub(crate) recommended: bool,
     pub(crate) on_disk: bool,
     /// Ollama: every tag that names this model (`file` is the first).
@@ -157,7 +163,7 @@ impl QuantRow {
         let est = if self.exact { "" } else { "~" };
         match &self.reason {
             Some(why) => format!("✗ {est}{why}"),
-            None => format!("✓ {est}{}", self.fit),
+            None => format!("✓ {est}{}", fit_label(self.fit, self.n_cpu_moe)),
         }
     }
 
@@ -401,7 +407,7 @@ fn list(
             }
         };
         if i == 0 {
-            title = plan.model.name.clone();
+            title = Some(title_of(&plan.model, &spec.repo));
             if plan.rows.iter().any(|r| !r.exact) {
                 estimated_from = Some(plan.base.label.clone());
             }
@@ -421,6 +427,8 @@ fn list(
                     exact: r.exact,
                     tok_s_x10: r.tok_s_x10,
                     speed_source: r.speed_source,
+                    params_active: r.params_active,
+                    n_cpu_moe: r.n_cpu_moe,
                     recommended: false,
                     on_disk: on_disk(cache, repo, &r.file),
                     tags: Vec::new(),
@@ -470,6 +478,16 @@ fn list(
         estimated_from,
         skipped,
     })
+}
+
+/// The model's name; for a mixture-of-experts model also its parameters.
+fn title_of(m: &loadmaster_model::ModelInfo, repo: &str) -> String {
+    let name = m.name.as_deref().unwrap_or(repo);
+    let active = m.params_active();
+    match explain::params(active.map(|_| m.n_params), active) {
+        Some(p) => format!("{name}  ·  {p}"),
+        None => name.to_owned(),
+    }
 }
 
 /// Why a quant does not fit, from the budget its closest configuration exceeds.
@@ -564,6 +582,9 @@ fn table(l: &Listing, width: Option<usize>) -> String {
         out.push_str(&style.dim(&format!(
             "~ = planned from the {base} header, scaled to that file's size\n"
         )));
+    }
+    if l.rows.iter().any(|r| r.n_cpu_moe.is_some()) {
+        out.push_str(&style.dim(EXPERTS_NOTE));
     }
     for note in l.speed_notes.lines() {
         out.push_str(&style.dim(note));

@@ -146,6 +146,11 @@ pub struct ModelSummary {
     pub weight_bytes: u64,
     pub mmproj: Option<String>,
     pub moe: bool,
+    /// Mixture-of-experts models: all parameters, and those that one token uses.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub params: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub params_active: Option<u64>,
     pub chat_template_blake3: Option<String>,
     /// `org/name` when the model came from the Hugging Face cache or Hub (vLLM serves by
     /// repo id).
@@ -519,6 +524,8 @@ fn summary(model: &ModelInfo) -> ModelSummary {
         weight_bytes: model.weight_bytes,
         mmproj: model.mmproj.as_ref().map(|m| m.path.display().to_string()),
         moe: model.is_moe(),
+        params: model.params_active().map(|_| model.n_params),
+        params_active: model.params_active(),
         chat_template_blake3: model.chat_template.as_ref().map(|t| t.blake3.clone()),
         hf_repo: match &model.source {
             Source::HfCache { repo, .. } | Source::HfRemote { repo, .. } => Some(repo.clone()),

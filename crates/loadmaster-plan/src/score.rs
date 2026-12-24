@@ -113,6 +113,9 @@ pub struct Inputs {
     pub embedding: bool,
     /// Total parameters, counted from the tensors in the header.
     pub params: u64,
+    /// Those that one token uses, for a mixture-of-experts model. The speed comes from these.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub params_active: Option<u64>,
     /// Bits per weight x100, from the tensor bytes in the header.
     pub bits_x100: u32,
 }
@@ -282,6 +285,7 @@ impl Inputs {
             ctx: plan.ctx,
             embedding: model.is_embedding(),
             params: model.n_params,
+            params_active: model.params_active(),
             bits_x100: (u128::from(model.weight_bytes) * 800 / u128::from(model.n_params).max(1))
                 .min(u128::from(u32::MAX)) as u32,
         }
@@ -356,6 +360,15 @@ impl Parts {
     }
 }
 
+/// `30.532B`.
+fn billions(n: u64) -> String {
+    format!(
+        "{}.{:03}B",
+        n / 1_000_000_000,
+        n % 1_000_000_000 / 1_000_000
+    )
+}
+
 impl Score {
     /// Every input and how it became a part, one line per part, then the sum.
     pub fn explain(&self) -> Vec<String> {
@@ -397,6 +410,10 @@ impl Score {
             ),
             _ => "not known, so the other parts share its weight".to_owned(),
         };
+        let speed = match i.params_active {
+            Some(a) => format!("{speed}; each token uses {} of the parameters", billions(a)),
+            None => speed,
+        };
         let (lo, hi) = i.context_scale();
         let mut sum = vec![format!("{}% x {} fit", w.fit, p.fit)];
         let mut of = 100;
@@ -417,10 +434,14 @@ impl Score {
                 p.context, i.ctx
             ),
             format!(
-                "capability  {:>3}  {}.{:03}B parameters at {} bits per weight, {:.2} doublings lost to the quant (estimate, not a benchmark)",
+                "capability  {:>3}  {} {}parameters at {} bits per weight, {:.2} doublings lost to the quant (estimate, not a benchmark)",
                 p.capability,
-                i.params / 1_000_000_000,
-                i.params % 1_000_000_000 / 1_000_000,
+                billions(i.params),
+                if i.params_active.is_some() {
+                    "total "
+                } else {
+                    ""
+                },
                 x100(i.bits_x100),
                 quant_loss(i.bits_x100) / 100.0
             ),
@@ -456,6 +477,7 @@ mod tests {
             ctx: 32_768,
             embedding: false,
             params: 8_000_000_000,
+            params_active: None,
             bits_x100: 1600,
         }
     }

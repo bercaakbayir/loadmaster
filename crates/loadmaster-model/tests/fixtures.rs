@@ -306,3 +306,21 @@ fn t5_config_is_unsupported() {
         "{err}"
     );
 }
+
+/// The parameters in use come from the header's expert counts. `gpt-oss-20b` has no `A3B`
+/// style tag in its name.
+#[test]
+fn active_parameters_come_from_the_header() {
+    let open = |rel: &str| ModelInfo::open(fixture(rel)).unwrap();
+    let m = open("gpt-oss-20b/gpt-oss-20b-mxfp4.gguf");
+    assert_eq!((m.n_expert, m.n_expert_used), (Some(32), Some(4)));
+    let active = m.params_active().unwrap();
+    // OpenAI's model card says 21B parameters, 3.6B active. It leaves out the token embeddings
+    // (0.58B). They count here, as in Qwen's 3.3B for Qwen3 30B A3B.
+    assert_eq!((m.n_params / 10_000_000, active / 10_000_000), (2091, 418));
+    assert_eq!(
+        active,
+        m.n_params - m.n_params_expert + m.n_params_expert / 8
+    );
+    assert_eq!(open("qwen3-8b/Qwen3-8B-Q4_K_M.gguf").params_active(), None);
+}

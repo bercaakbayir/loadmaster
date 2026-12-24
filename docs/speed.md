@@ -89,7 +89,8 @@ limited by memory bandwidth:
 time per token = GPU bytes / (bandwidth x efficiency) + CPU bytes / host bandwidth + layers x fixed cost
 ```
 
-- MoE models read only the experts a token uses (`n_expert_used / n_expert`).
+- MoE models read only the experts a token uses (`n_expert_used / n_expert`). Their fixed cost
+  per layer is 1.2 to 1.5 times that of a dense model.
 - Layers or experts offloaded to the CPU are read at host RAM speed: 40-90 GB/s assumed next
   to a dedicated GPU, a third to two thirds of the unified bandwidth on a Mac.
 - Several GPUs (`--pretend "2x rtx 3090"`) process each token in turn, so their times add.

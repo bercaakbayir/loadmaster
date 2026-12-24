@@ -206,6 +206,19 @@ fn hub() -> Hub {
             ),
         ],
     );
+    // A mixture-of-experts model whose name has no `A3B` style tag.
+    let oss = gguf("gpt-oss-20b/gpt-oss-20b-mxfp4.gguf");
+    let small = File {
+        bytes: Vec::new(),
+        size: oss.size / 2,
+    };
+    repos.insert(
+        "openai/gpt-oss-20b-GGUF".into(),
+        vec![
+            ("gpt-oss-20b-Q4_K_M.gguf".into(), oss),
+            ("gpt-oss-20b-Q2_K.gguf".into(), small),
+        ],
+    );
     // Image generation: a diffusion GGUF repo and a diffusers repo.
     let mut w = GgufWriter::new();
     w.kv("general.architecture", Value::String("flux".into()));
@@ -265,6 +278,9 @@ fn hub() -> Hub {
         serde_json::json!({"id": "ggml-org/ultravox-8b-GGUF", "tags": ["gguf", "audio-text-to-text"],
             "baseModels": {"relation": "quantized", "models": [{"id": "fx/ultravox-8b"}]},
             "gguf": {"total": 8_030_261_248u64, "architecture": "llama"}}),
+        // Found only by its name, see `search`.
+        serde_json::json!({"id": "openai/gpt-oss-20b-GGUF", "tags": ["gguf", "text-generation"],
+            "gguf": {"total": 20_914_757_184u64, "architecture": "gpt-oss"}}),
         serde_json::json!({"id": "Qwen/huge-GGUF", "tags": ["gguf"], "gguf": {"total": 1_000_000_000_000u64}}),
         serde_json::json!({"id": "fx/private", "tags": ["gguf"], "gated": "manual"}),
         serde_json::json!({"id": "Qwen/Qwen3-8B-AWQ", "tags": ["safetensors", "text-generation"],
@@ -304,10 +320,11 @@ fn search(hub: &Hub, query: &str) -> (&'static str, Vec<u8>) {
                 .iter()
                 .map(|t| t.as_str().unwrap())
                 .collect();
+            let id = m["id"].as_str().unwrap().to_lowercase();
             filters.iter().all(|f| tags.contains(&f.as_str()))
                 && text
                     .as_deref()
-                    .is_none_or(|t| m["id"].as_str().unwrap().to_lowercase().contains(t))
+                    .map_or(!id.contains("gpt-oss"), |t| id.contains(t))
         })
         .collect();
     ("200 OK", serde_json::to_vec(&hits).unwrap())
@@ -646,7 +663,7 @@ fn suggest_ranks_what_fits_and_explains_what_it_skipped() {
     // By score: gemma 12B, qwen3 8B, then the 8.0B audio model (the duplicate and the
     // 500 GB repo gone).
     assert!(
-        rows[0].starts_with("google/gemma-3-12b-GGUF") && rows[0].contains("12.2B"),
+        rows[0].starts_with("google/gemma-3-12b-GGUF") && rows[0].contains("11.8B"),
         "{out}"
     );
     assert!(
@@ -979,4 +996,45 @@ fn suggest_and_the_quant_table_show_the_measured_speed() {
         "hf://fx/gemma-3-12b-GGUF/gemma-3-12b-it-Q4_K_M.gguf",
     ]);
     assert!(out.contains("83 tok/s (measured"), "{out}");
+}
+
+/// A mixture-of-experts model shows its active parameters. On a GPU that holds it only as a
+/// poor quant, the better quant with its experts on the CPU is a row of its own.
+#[test]
+fn a_mixture_of_experts_model_shows_what_it_uses() {
+    let url = serve();
+    let home = tempfile::tempdir().unwrap();
+    let ask = |args: &[&str]| {
+        let args = [args, &["--ctx", "8192", "--pretend", "rtx 3060"]].concat();
+        let o = run(&url, home.path(), None, &args);
+        let (out, err) = text(&o);
+        assert_eq!(o.status.code(), Some(0), "{out}{err}");
+        out
+    };
+    let out = ask(&["suggest", "gpt-oss"]);
+    let rows = table_rows(&out);
+    assert_eq!(rows.len(), 2, "{out}");
+    for (quant, fit) in [("Q2_K", "~gpu "), ("Q4_K_M", "experts on CPU")] {
+        let row = rows.iter().find(|r| r.contains(quant)).expect(quant);
+        assert!(
+            row.contains(fit) && row.contains("20.9B, 4.2B active") && row.contains('~'),
+            "{out}"
+        );
+    }
+    assert!(
+        out.contains("experts on CPU = every layer runs on the GPU"),
+        "{out}"
+    );
+    let v: serde_json::Value =
+        serde_json::from_str(&ask(&["suggest", "gpt-oss", "--json"])).unwrap();
+    for r in v["results"].as_array().unwrap() {
+        assert_eq!(r["params_active"], r["score_inputs"]["params_active"]);
+        assert!(r["params_active"].as_u64().unwrap() < 5_000_000_000);
+        assert_eq!(r["n_cpu_moe"].is_u64(), r["quant"] == "Q4_K_M");
+    }
+    let out = ask(&["plan", "hf://openai/gpt-oss-20b-GGUF"]);
+    assert!(
+        out.contains("20.9B parameters, 4.2B active") && out.contains("experts on CPU"),
+        "{out}"
+    );
 }

@@ -243,6 +243,8 @@ pub(super) fn list(registry: &Registry, spec: &Spec, hw: &Hardware) -> anyhow::R
                 exact,
                 tok_s_x10: row.tok_s_x10,
                 speed_source: row.speed_source,
+                params_active: row.params_active,
+                n_cpu_moe: row.n_cpu_moe,
                 recommended: false,
                 on_disk,
                 tags: m.tags.clone(),

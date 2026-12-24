@@ -148,3 +148,25 @@ fn measurements_are_passed_in_and_the_plan_stays_deterministic() {
     offloaded.measured[0].planned_gpu_bytes = 1 << 30;
     assert_eq!(run(&offloaded).0.speed_source, Source::Calibrated);
 }
+
+/// Published llama-bench tg128 results of gpt-oss 20B (mxfp4), whose active experts are few
+/// bytes, so the time per layer dominates:
+/// https://github.com/ggml-org/llama.cpp/discussions/15396
+#[test]
+fn mixture_of_experts_estimates_hold_published_results() {
+    let m = model(GPT_OSS_20B);
+    for (hw, seen) in [
+        ("rtx 3090", 1618),
+        ("rtx 4090", 2252),
+        ("m2 ultra 192gb", 1161),
+        ("m3 ultra 512gb", 1155),
+        ("m4 max 36gb", 924),
+        ("m1 max 64gb", 752),
+        ("m1 pro 32gb", 457),
+    ] {
+        let snap = loadmaster_hw::pretend(hw).unwrap();
+        let p = plan(&m, &snap, &snap.gpus[0], &at(1024)).unwrap();
+        let (lo, hi) = p.speed.unwrap().at[0].tok_s_x10;
+        assert!(lo <= seen && seen <= hi, "{hw}: {seen} outside {lo}-{hi}");
+    }
+}

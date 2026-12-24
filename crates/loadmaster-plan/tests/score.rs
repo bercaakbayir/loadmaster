@@ -51,13 +51,44 @@ proptest! {
     #[test]
     fn any_inputs_stay_in_range(
         full_gpu: bool, gpu_share_pct: u32, needed_bytes: u64, budget_bytes: u64, fills_budget: bool,
-        tok_s_x10: Option<(u32, u32)>, ctx: u32, embedding: bool, params: u64, bits_x100: u32, goal in 0usize..3,
+        tok_s_x10: Option<(u32, u32)>, ctx: u32, embedding: bool, params: u64, params_active: Option<u64>, bits_x100: u32, goal in 0usize..3,
     ) {
-        let i = Inputs { full_gpu, gpu_share_pct, needed_bytes, budget_bytes, fills_budget, tok_s_x10, speed_at: Some(4096), speed_source: Default::default(), ctx, embedding, params, bits_x100 };
+        let i = Inputs { full_gpu, gpu_share_pct, needed_bytes, budget_bytes, fills_budget, tok_s_x10, speed_at: Some(4096), speed_source: Default::default(), ctx, embedding, params, params_active, bits_x100 };
         let s = i.score(GOALS[goal]);
         prop_assert!(s.total <= 100);
         prop_assert!(s.parts.fit <= 100 && s.parts.context <= 100 && s.parts.capability <= 100);
         prop_assert!(s.explain().len() == 5);
         prop_assert_eq!(&s, &i.score(GOALS[goal]));
     }
+}
+
+/// A mixture-of-experts model: the speed part comes from the parameters that one token uses,
+/// the capability part from all of them. A dense model of the same size reads them all.
+#[test]
+fn experts_count_for_capability_and_not_for_speed() {
+    let mut hw = FakeHw::rtx_4090().0;
+    hw.gpus[0].bandwidth_bytes_s = Some(1_008_000_000_000);
+    let req = PlanRequest {
+        ctx: Some(8192),
+        ..Default::default()
+    };
+    let moe = common::model(common::QWEN3_30B_A3B);
+    let mut dense = moe.clone();
+    dense.n_expert = None;
+    dense.n_expert_used = None;
+    for l in &mut dense.layers {
+        l.expert_bytes = 0;
+    }
+    let rate = |m| Inputs::new(m, &plan(m, &hw, &hw.gpus[0], &req).unwrap()).score(Goal::Balanced);
+    let (moe, dense) = (rate(&moe), rate(&dense));
+    assert_eq!(moe.parts.capability, dense.parts.capability);
+    assert!(moe.parts.speed > dense.parts.speed);
+    insta::assert_snapshot!(
+        "experts_count_for_capability_and_not_for_speed",
+        format!(
+            "mixture of experts\n{}\n\nthe same size, dense\n{}",
+            moe.explain().join("\n"),
+            dense.explain().join("\n")
+        )
+    );
 }

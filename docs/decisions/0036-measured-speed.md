@@ -71,6 +71,17 @@ The base M5 fits the older range. The points are in `validation/speed.toml`. The
 case is in `validation/observed.toml`: the estimate is 147 to 181 tok/s. `cargo xtask validate`
 now fails when a measured speed is outside its band.
 
+### Mixture-of-experts models
+
+ADR 0009 fitted dense models only. For gpt-oss 20B (llama-bench tg128,
+<https://github.com/ggml-org/llama.cpp/discussions/15396>) and Gemma 4 26B A4B
+(<https://insiderllm.com/guides/wicked-fast-gemma-4-26b-a4b-vs-qwen-3-6-27b-rtx-3090/>), the
+estimates were too high on every device but the RTX 4090. The bytes per token are right. The
+time per layer is not: routing and many small multiplications cost more. The cost per layer of
+these models is now 1.2 to 1.5 times the dense cost. The published results on RTX 3090, RTX
+4090, M1 Pro, M1 Max, M4 Max, M2 Ultra and M3 Ultra are inside their bands. No published
+result covers a mixture-of-experts model on an M5 chip, so the factor there is an assumption.
+
 ## Limits
 
 - One factor corrects all models. It does not separate efficiency from the cost per layer.

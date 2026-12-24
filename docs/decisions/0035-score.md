@@ -106,3 +106,22 @@ a hand-kept table is out of date the day a model is published (ADR 0014).
   can now score higher than a large slow one.
 - `plan hf://org/repo` marks its best fit by the same rule, so it can name a smaller quant than
   before when the largest one uses almost all of the memory.
+
+## Mixture-of-experts models
+
+These models have two parameter counts. The capability part uses the total, because all the
+experts hold what the model learned. The speed part uses the estimated speed, which reads only
+the active parameters:
+
+```
+active = parameters outside the routed experts
+       + parameters in routed experts x expert_used_count / expert_count
+```
+
+All of these come from the header, never from a name such as `A3B`. The token embeddings count
+as active, as in Qwen's own 3.3B for Qwen3 30B A3B. OpenAI leaves them out: it says 3.6B for
+gpt-oss 20B, and loadmaster says 4.2B.
+
+`suggest` shows one quant per repo. It adds a second row for a mixture-of-experts model when the
+best quant that is whole on the GPU has a capability part more than 2 points lower than a quant
+with its experts on the CPU.

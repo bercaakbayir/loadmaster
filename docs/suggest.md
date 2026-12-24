@@ -114,6 +114,26 @@ The formula and the source of each constant are in [ADR 0035](decisions/0035-sco
 - **Rate limits:** anonymous users get 500 Hub API requests per 5 minutes; a run uses about
   40-50. On HTTP 429 `suggest` stops and says so; `HF_TOKEN` raises the limit.
 
+## Mixture-of-experts models
+
+These models use only a few of their experts for each token, so they are faster than their size
+says. The PARAMS column shows both numbers, total and active:
+
+```console
+MODEL                    SCORE              PARAMS  QUANT       SIZE  FIT              CTX     TOK/S  FIT/SPEED/CTX/CAP
+openai/gpt-oss-20b-GGUF     58  20.9B, 4.2B active  Q4_K_M  11.3 GiB  experts on CPU  8192   ~77-111       35/100/40/52
+openai/gpt-oss-20b-GGUF     54  20.9B, 4.2B active  Q2_K     5.6 GiB  ~gpu            8192  ~120-189      100/100/40/27
+```
+
+- The active parameters come from the header (`expert_used_count` of `expert_count`), not from
+  the name. `--json` has them as `params_active`.
+- The speed part of the score comes from the active parameters, and the capability part from all
+  of them.
+- **experts on CPU** means that every layer runs on the GPU and expert weights stay in RAM
+  (llama.cpp `--n-cpu-moe`). This costs less speed than moving whole layers. When the GPU holds
+  only a poor quant of the model, the better quant with its experts on the CPU has its own row.
+  `--json` has the number of layers as `n_cpu_moe`.
+
 ## Limits
 
 - **PARAMS is the Hub's count.** For packed formats (NVFP4, some AWQ) it counts packed

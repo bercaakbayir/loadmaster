@@ -109,6 +109,15 @@ pub fn open_model(arg: &str) -> anyhow::Result<loadmaster_model::ModelInfo> {
     }
 }
 
+/// The name that measured numbers of a model are stored under: its file, absolute, so that
+/// they are found from any directory.
+pub fn model_key(path: &Path) -> String {
+    std::path::absolute(path)
+        .unwrap_or_else(|_| path.to_owned())
+        .display()
+        .to_string()
+}
+
 /// What `plan` was pointed at.
 pub enum Target {
     Model(Box<loadmaster_model::ModelInfo>),

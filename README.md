@@ -503,6 +503,8 @@ same way tomorrow.
 | `loadmaster report <model> [--ctx N]` | Run once, record real buffers and speed next to the prediction, get a prefilled issue to share |
 | `loadmaster bench <model> [--ctx N,N] [--json]` | Measure load time, time to first token, prompt and generation tok/s at two or more context sizes, next to the `plan` estimate ([docs/bench.md](docs/bench.md)) |
 | `loadmaster connect [--project NAME] [--json]` | What a project needs to use the served models: the base URL, the model names, and ready lines for the environment, curl and Python |
+| `loadmaster test <model> [--only PART,PART] [--last] [--json]` | Start a model once and test its load, speed, tool calls and structured output; keep the result; exit 0 pass, 1 partial, 2 fail ([docs/test.md](docs/test.md)) |
+| `loadmaster compare <model> <model> [more] [--ctx N] [--json]` | Two to six models side by side: size, memory at one context, speed, tool calls and structured output, with the better value marked ([docs/compare.md](docs/compare.md)) |
 | `loadmaster history [name] [--since 24h] [--json]` | What each model served and used over time, with its resource fingerprint against the plan ([docs/history.md](docs/history.md)) |
 | `loadmaster history --by project \| --unused DAYS` | Which project uses which model and how often, and which local models got no request ([docs/history.md](docs/history.md#three-questions)) |
 | `loadmaster disk [--path DIR] [--json]` | The disk space that local models take, per volume, store and model ([docs/lifecycle.md](docs/lifecycle.md)) |
@@ -620,6 +622,8 @@ cargo xtask fetch-headers && cargo xtask validate
 [models that stay loaded together](docs/co-residency.md) ·
 [how `lm up` stops](docs/stop.md) ·
 [measured speed: bench](docs/bench.md) ·
+[one test for everything: test](docs/test.md) ·
+[models side by side: compare](docs/compare.md) ·
 [usage history](docs/history.md) ·
 [speed estimates](docs/speed.md) ·
 [several GPUs](docs/multi-gpu.md) ·

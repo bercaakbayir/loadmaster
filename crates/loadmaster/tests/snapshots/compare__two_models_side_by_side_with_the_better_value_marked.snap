@@ -1,0 +1,24 @@
+---
+source: crates/loadmaster/tests/compare.rs
+expression: out
+---
+loadmaster compare · RTX 4090 · ctx 32768
+                   Qwen3 8B           Meta Llama 3.1 8B Instruct
+parameters         8.2 B              8.0 B
+active per token   8.2 B              8.0 B
+quant              Q4_K_M (5.2 bits)  Q4_K_M (5.2 bits)
+trained context    40960              131072
+file size          4.9 GiB            4.8 GiB ✓
+memory             10.5 GiB           9.9 GiB ✓
+  on the GPU       10.1 GiB           9.6 GiB
+fit                GPU                GPU
+speed              118 tok/s          ~109-150 tok/s (estimate)
+first token        35 ms              not tested
+load time          2.5 s              not tested
+tool calls         partial 6/7        not tested
+structured output  pass 3/3           not tested
+requests, 30 days  -                  -
+✓ = the better value
+speed has no mark, because not every model has a measured one; the chart axis uses the estimates
+to measure what is not tested:
+  lm test fixtures/gguf/llama-3.1-8b/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf

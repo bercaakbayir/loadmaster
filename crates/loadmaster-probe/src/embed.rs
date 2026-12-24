@@ -53,6 +53,54 @@ fn result(id: &str, description: &str, core: bool, runs: Vec<Outcome>) -> Fixtur
     }
 }
 
+/// Texts in one timed request of [`speed`].
+const BATCH: usize = 16;
+
+/// How fast an embedding model is: the median over the timed requests.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Speed {
+    /// One request with one text, from sending it to its vector.
+    pub latency_ms: f64,
+    /// Texts per second in requests of [`BATCH`] texts of about 60 tokens.
+    pub texts_s: f64,
+    /// Tokens per second in the same requests, when the backend counts them.
+    pub tok_s: Option<f64>,
+}
+
+/// Time `/v1/embeddings`: one warm-up request, then one text and one batch, `repeat` times.
+/// An error is a failure class of [`probe`].
+pub async fn speed(c: &Client, model: &str, repeat: u32) -> Result<Speed, String> {
+    let batch: Vec<String> = (0..BATCH)
+        .map(|i| format!("{i}. {}", [TEXT; 4].join(" ")))
+        .collect();
+    let send = async |input: Value, n: usize| -> Result<(f64, Option<f64>), String> {
+        let start = std::time::Instant::now();
+        let (status, body) = c
+            .post("/v1/embeddings", json!({ "model": model, "input": input }))
+            .await;
+        let seconds = start.elapsed().as_secs_f64().max(1e-6);
+        if vectors(status, &body)?.len() != n {
+            return Err("embed_batch_shape".into());
+        }
+        let tokens = body["usage"]["prompt_tokens"].as_f64().filter(|t| *t > 0.0);
+        Ok((seconds, tokens.map(|t| t / seconds)))
+    };
+    send(json!(TEXT), 1).await?;
+    let (mut one, mut many, mut tokens) = (Vec::new(), Vec::new(), Vec::new());
+    for _ in 0..repeat.max(1) {
+        one.push(send(json!(TEXT), 1).await?.0 * 1000.0);
+        let (seconds, tok_s) = send(json!(batch), BATCH).await?;
+        many.push(BATCH as f64 / seconds);
+        tokens.extend(tok_s);
+    }
+    let of = |v| crate::bench::median(v).map(|x| (x * 10.0).round() / 10.0);
+    Ok(Speed {
+        latency_ms: of(one).unwrap_or(0.0),
+        texts_s: of(many).unwrap_or(0.0),
+        tok_s: of(tokens),
+    })
+}
+
 pub async fn probe(c: &Client, model: &str, repeat: u32) -> Report {
     let detected = crate::detect::detect(c).await;
     let mut shape = Vec::new();

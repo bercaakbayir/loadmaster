@@ -30,6 +30,7 @@ exact plan: loadmaster plan hf://unsloth/gemma-4-26B-A4B-it-GGUF/gemma-4-26B-A4B
 | The best models for this machine | `lm suggest` |
 | A family or size | `lm suggest qwen`, `lm suggest 3b`, `lm suggest "gemma 12b"` |
 | Fast models, or the strongest | `lm suggest --for speed`, `lm suggest --for capability` |
+| Something lighter or stronger than a model you run | `lm suggest --instead-of llama3.2:1b` |
 | Why a model has its score | `lm suggest --explain` |
 | Vision, speech-input or embedding models | `lm suggest --kind vision`, `--kind audio`, `--kind embed` |
 | vLLM instead of llama.cpp | `lm suggest --runtime vllm` |
@@ -79,6 +80,41 @@ for SPEED, and the other parts share that weight. A model that does not fit has 
 does not fit.
 
 The formula and the source of each constant are in [ADR 0035](decisions/0035-score.md).
+
+## A lighter or stronger model
+
+`--instead-of <model>` compares the candidates with one model. The model is a name from
+`lm scan`, a `.gguf` file, or an `hf://` reference. For an `hf://org/repo` with no file,
+loadmaster uses the recommended quant.
+
+```console
+$ lm suggest --instead-of hf://unsloth/Qwen3.8-27B-GGUF --pretend "rtx 4090"
+Instead of hf://unsloth/Qwen3.8-27B-GGUF  ·  RTX 4090 (pretend), 23.5 GiB usable  ·  ctx 32768
+Qwen3.8-27B UD-Q5_K_S: 27.3B parameters, 22.3 GiB of memory, ~35-44 tok/s, capability 56
+
+Lighter or faster: less memory or more tok/s, at most one class (8 points) less capable
+MODEL                                        PARAMS  QUANT        MEMORY   DIFF     TOK/S  DIFF  CAP  DIFF  FIT
+unsloth/gemma-4-26B-A4B-it-GGUF  25.2B, 3.8B active  UD-Q5_K_S  22.4 GiB   +0.1   ~98-156   +87   55    -1  ~gpu
+openbmb/MiniCPM5-15B-A2.5B-GGUF  15.0B, 2.8B active  Q8_0       16.7 GiB   -5.6  ~118-200  +119   49    -7  ~gpu
+
+Stronger: more capable in the same memory
+no stronger model among these repos; a search term or --candidates 100 looks further
+```
+
+(The output is shortened.) Each DIFF column is the candidate minus the given model.
+
+- **Lighter or faster**: the model needs at least 5% less memory, or its estimated speed is at
+  least 10% higher. Its capability is at most 8 points lower, about one size class. A model that
+  is only faster can need more memory: look at the MEMORY difference.
+- **Stronger**: the capability is at least 3 points higher, and the memory is at most 5% more.
+- All models are planned at the same context: `--ctx`, or the context that the given model gets,
+  up to 32,768 tokens.
+- Other quants of the given model are not in the list. `lm plan` compares those.
+
+Capability is an estimate from the parameter count and the quant. It is not a test of answers.
+Before you change models, pull the new one, run `lm test` on it, and run `lm compare` on the two.
+`--json` has the given model as `instead_of`, the groups as `lighter` and `stronger`, and a
+`difference` for each row.
 
 ## How it works
 

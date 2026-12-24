@@ -71,6 +71,7 @@ impl App {
             json: false,
             speed: Default::default(),
             fits_disk: false,
+            instead_of: None,
             hw: self.hw.clone(),
         };
         let id = self.id();

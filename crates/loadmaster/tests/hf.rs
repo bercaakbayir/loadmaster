@@ -1080,3 +1080,75 @@ fn suggest_respects_the_free_disk_space() {
         assert_eq!(r["fits_disk"], r["repo"] == "ggml-org/qwen3-8b-GGUF");
     }
 }
+
+/// `--instead-of`: lighter and stronger models, each with its difference to the given one.
+#[test]
+fn suggest_instead_of_compares_with_the_given_model() {
+    let url = serve();
+    let home = tempfile::tempdir().unwrap();
+    // An `hf://` repo gives its recommended quant: Qwen3 8B Q8_0. Gemma 12B at Q4 is more
+    // capable in the same memory; the 8B audio model at Q4 needs less.
+    let given = ["--instead-of", "hf://fx/qwen3-8b-GGUF"];
+    let (code, out, err) = suggest(&url, home.path(), &given);
+    assert_eq!(code, Some(0), "{out}{err}");
+    let at = |what: &str| out.find(what).unwrap_or_else(|| panic!("no {what}: {out}"));
+    assert!(out.starts_with("Instead of hf://fx/qwen3-8b-GGUF"), "{out}");
+    let order = [
+        at("Q8_0: 8.2B parameters"),
+        at("Lighter or faster:"),
+        at("ggml-org/ultravox-8b-GGUF"),
+        at("Stronger:"),
+        at("google/gemma-3-12b-GGUF"),
+    ];
+    assert!(order.is_sorted(), "{out}");
+    assert!(out.contains("Capability is an estimate"), "{out}");
+    assert!(
+        out.contains(
+            "loadmaster compare hf://fx/qwen3-8b-GGUF/Qwen3-8B-Q8_0.gguf ggml-org/ultravox-8b-GGUF/"
+        ),
+        "{out}"
+    );
+    // The given model itself, from another publisher, is not an answer.
+    assert!(!out.contains("ggml-org/qwen3-8b"), "{out}");
+
+    let (code, out, err) = suggest(&url, home.path(), &[&given[..], &["--json"]].concat());
+    assert_eq!(code, Some(0), "{out}{err}");
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let of = &v["instead_of"];
+    assert_eq!((&of["quant"], &of["ctx"]), (&"Q8_0".into(), &8192.into()));
+    for (group, repo) in [
+        ("lighter", "ggml-org/ultravox-8b-GGUF"),
+        ("stronger", "google/gemma-3-12b-GGUF"),
+    ] {
+        let rows = v[group].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "{out}");
+        assert_eq!(rows[0]["repo"], repo);
+        for n in ["memory_bytes", "capability"] {
+            let diff = rows[0][n].as_i64().unwrap() - of[n].as_i64().unwrap();
+            assert_eq!(rows[0]["difference"][n], diff, "{group} {n}");
+        }
+        // Lighter needs less memory; stronger may need up to 5% more, which is the same memory.
+        let memory = rows[0]["difference"]["memory_bytes"].as_i64().unwrap();
+        let most = of["memory_bytes"].as_i64().unwrap() * 5 / 100;
+        assert!(memory <= if group == "lighter" { 0 } else { most }, "{out}");
+        assert!(rows[0]["difference"]["tok_s_x10"].is_i64());
+    }
+    assert_eq!(v["capability_is_estimate"], true);
+
+    // A local file works the same.
+    let local = workspace().join("fixtures/gguf/gemma-3-12b/gemma-3-12b-it-Q4_K_M.gguf");
+    let given = ["--instead-of", local.to_str().unwrap()];
+    let (code, out, err) = suggest(&url, home.path(), &given);
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert!(
+        out.contains("ggml-org/qwen3-8b-GGUF") && out.contains("no stronger model"),
+        "{out}"
+    );
+
+    // What does not fit cannot be compared.
+    let args = [&["suggest", "--ctx", "100000000"], &given[..]].concat();
+    let o = run(&url, home.path(), None, &args);
+    let (_, err) = text(&o);
+    assert_eq!(o.status.code(), Some(3), "{err}");
+    assert!(err.contains("nothing to compare with"), "{err}");
+}

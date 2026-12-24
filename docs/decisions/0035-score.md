@@ -129,3 +129,21 @@ in such a table.
 `suggest` shows one quant per repo. It adds a second row for a mixture-of-experts model when the
 best quant that is whole on the GPU has a capability part more than 2 points lower than a quant
 with its experts on the CPU.
+
+## A lighter or stronger model
+
+`suggest --instead-of <model>` uses the capability part to compare models, not the total score:
+the total mixes in fit and speed, which have their own columns.
+
+| Group | Rule |
+|---|---|
+| Stronger | capability more than 2 points higher, memory at most 5% more |
+| Lighter or faster | memory more than 5% less, or speed more than 10% higher; capability at most 8 points lower |
+
+A model that matches both rules is in "stronger". The limits are choices of loadmaster, not
+measurements:
+
+- 8 points are about one size class (a doubling is 100/12 points).
+- 2 points are the limit under which this ADR already treats two scores as the same.
+- 5% of memory and 10% of speed keep out differences that a user would not notice. The speed
+  bands are wider than 10%, so a small speed difference is only a hint.

@@ -419,6 +419,10 @@ struct SuggestArgs {
     /// Hide models that are larger than the free disk space.
     #[arg(long)]
     fits_disk: bool,
+    /// Compare with a model you run (a name from `loadmaster scan`, a file, or `hf://...`):
+    /// list lighter models, and stronger ones that need the same memory.
+    #[arg(long, value_name = "MODEL")]
+    instead_of: Option<String>,
     /// Include repos by anyone, not just known quantizers (ggml-org, unsloth, bartowski,
     /// lmstudio-community) and the model's own maker.
     #[arg(long)]

@@ -108,6 +108,9 @@ pub(crate) struct RepoRow {
     /// (llama.cpp `--n-cpu-moe`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) n_cpu_moe: Option<u32>,
+    /// GPU memory and RAM that the plan takes.
+    #[serde(skip)]
+    pub(crate) memory_bytes: u64,
     /// What a download brings: every part, and the projector.
     #[serde(skip)]
     pub(crate) files: Vec<loadmaster_store::remote::RemoteFile>,
@@ -187,6 +190,7 @@ pub(crate) fn plan_row(
         params_active: m.params_active(),
         n_cpu_moe: None,
         files: Vec::new(),
+        memory_bytes: 0,
         quant: quant.to_owned(),
         file: file.to_owned(),
         size_bytes,
@@ -205,6 +209,7 @@ pub(crate) fn plan_row(
     Ok(match loadmaster_plan::plan(m, snap, gpu, req) {
         Ok(p) => (
             RepoRow {
+                memory_bytes: p.footprint.gpu_bytes + p.footprint.host_bytes,
                 n_cpu_moe: (p.placement.n_cpu_moe > 0
                     && p.placement.gpu_layer_count(m.n_layer) == m.n_layer)
                     .then_some(p.placement.n_cpu_moe),
@@ -512,6 +517,7 @@ mod tests {
             params_active: None,
             n_cpu_moe: None,
             files: Vec::new(),
+            memory_bytes: 0,
             rated: (fit != "no").then(|| Inputs {
                 full_gpu: fit == "gpu",
                 gpu_share_pct: if fit == "gpu" { 100 } else { 60 },

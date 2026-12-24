@@ -3,10 +3,13 @@
 //! Hub's listing narrows the field, file sizes rule out what can never fit, and each
 //! remaining repo is planned from its header exactly as `plan hf://org/repo` does.
 
+mod instead_of;
+
 use std::cmp::Reverse;
 use std::process::ExitCode;
 
 use loadmaster_hw::{Gpu, HwSnapshot, MemoryKind};
+use loadmaster_plan::alternatives::Instead;
 use loadmaster_plan::score::{self, Fields, Goal, Inputs, Score};
 use loadmaster_plan::speed::Source;
 use loadmaster_plan::{Error as PlanError, PlanRequest, explain};
@@ -19,6 +22,8 @@ use super::plan::{
     EXPERTS_NOTE, RepoRow, SAME_SCORE, best_fit, fit_label, plan_repo_quants, repo_quants,
 };
 use super::score_table::{self, Column};
+use instead_of::{Change, Given};
+
 use crate::{SuggestArgs, SuggestKind, SuggestSort};
 
 /// Known publishers, the only hand-kept data in `suggest` (it changes rarely; add an
@@ -107,6 +112,9 @@ pub(crate) struct Suggestion {
     /// Whether the download fits on the disk.
     #[serde(flatten)]
     pub(crate) disk: DiskFit,
+    /// With `--instead-of`: how it differs from the given model.
+    #[serde(flatten)]
+    pub(crate) change: Option<Change>,
     /// The command that plans it exactly.
     pub(crate) plan: String,
     /// Position in the Hub's order (0 = most trending or downloaded).
@@ -116,6 +124,34 @@ pub(crate) struct Suggestion {
     pub(crate) fields: Fields,
     #[serde(skip)]
     pub(crate) score: Option<Score>,
+}
+
+impl Suggestion {
+    /// The repo, cut to [`MAX_NAME`].
+    fn short_name(&self) -> String {
+        if self.repo.chars().count() > MAX_NAME {
+            let keep: String = self.repo.chars().take(MAX_NAME - 1).collect();
+            format!("{keep}…")
+        } else {
+            self.repo.clone()
+        }
+    }
+
+    fn params_cell(&self) -> String {
+        let total = params_text(self.params);
+        match self.params_active {
+            Some(a) => format!("{total}, {} active", params_text(Some(a))),
+            None => total,
+        }
+    }
+
+    fn fit_cell(&self) -> String {
+        let est = if self.exact { "" } else { "~" };
+        self.disk.cell(
+            format!("{est}{}", fit_label(self.fit, self.n_cpu_moe)),
+            self.short_by.map(|s| format!("{} short", explain::gib1(s))),
+        )
+    }
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -131,6 +167,8 @@ struct Skipped {
     failed: usize,
     /// Too small to score as high as the rows already found, so never planned.
     not_needed: usize,
+    /// With `--instead-of`: neither lighter nor stronger, or the same model.
+    no_better: usize,
 }
 
 /// What happened to one repo.
@@ -140,6 +178,7 @@ enum Outcome {
     TooLarge,
     Gated,
     WrongKind,
+    NoBetter,
     Failed,
     RateLimited,
 }
@@ -157,11 +196,16 @@ pub(crate) struct Found {
     speed_notes: String,
     /// The free space where downloads go.
     disk: Option<String>,
+    /// The model of `--instead-of`.
+    given: Option<Given>,
 }
 
 pub fn run(a: SuggestArgs) -> anyhow::Result<ExitCode> {
     let f = find(&a)?;
     let any_fit = f.results.iter().any(|r| r.fit != "no");
+    if let Some(given) = &f.given {
+        return show_instead(&a, &f, given);
+    }
     if a.json {
         println!(
             "{}",
@@ -220,7 +264,7 @@ pub(crate) fn find(a: &SuggestArgs) -> anyhow::Result<Found> {
         MemoryKind::Dedicated if gguf => usable + snap.host.available_bytes,
         MemoryKind::Dedicated => usable,
     };
-    let req = PlanRequest {
+    let mut req = PlanRequest {
         ctx: a.ctx,
         runtime,
         extra_gpus: extra_gpus.clone(),
@@ -228,13 +272,29 @@ pub(crate) fn find(a: &SuggestArgs) -> anyhow::Result<Found> {
     };
 
     let known = Known::load(&a.speed, &gpus);
+    let given = match &a.instead_of {
+        Some(name) => {
+            if !gguf {
+                anyhow::bail!("--instead-of compares GGUF models (llama.cpp) only");
+            }
+            let g = Given::open(name, a.offline, &snap, &gpu, &req, &known)?;
+            // The same context for every model, so that their memory compares.
+            req.ctx = Some(g.ctx);
+            Some(g)
+        }
+        None => None,
+    };
+    let kind = match &given {
+        Some(g) if g.embedding => SuggestKind::Embed,
+        _ => a.kind,
+    };
     let hub = super::hub(a.offline);
     let disk = Disk::at(
         super::roots(Vec::new())
             .hf_hub
             .expect("the default roots name a hub cache"),
     );
-    let found = search(&hub, a, gguf)?;
+    let found = search(&hub, a, kind, gguf)?;
     let mut skipped = Skipped::default();
     let (candidates, searched) = select(
         found,
@@ -250,7 +310,14 @@ pub(crate) fn find(a: &SuggestArgs) -> anyhow::Result<Found> {
     // download ends first.
     let goal = Goal::from(a.goal);
     let ceiling = |m: &HubModel| m.params.map_or(100, |p| score::ceiling(p, goal));
-    let mut order: Vec<usize> = (0..candidates.len()).collect();
+    let mut order: Vec<usize> = (0..candidates.len())
+        .filter(|&i| {
+            // Too small for the group of lighter models, whatever the quant.
+            let best = |p| score::capability(p, 1600);
+            let least = given.as_ref().map_or(0, Given::least_capability);
+            candidates[i].params.is_none_or(|p| best(p) >= least)
+        })
+        .collect();
     order.sort_by_key(|&i| (Reverse(candidates[i].params.unwrap_or(u64::MAX)), i));
     let job = Job {
         hub: &hub,
@@ -259,8 +326,9 @@ pub(crate) fn find(a: &SuggestArgs) -> anyhow::Result<Found> {
         req: &req,
         reach,
         usable,
-        kind: a.kind,
+        kind,
         goal,
+        given: given.as_ref(),
         known: &known,
         disk: &disk,
     };
@@ -275,7 +343,8 @@ pub(crate) fn find(a: &SuggestArgs) -> anyhow::Result<Found> {
             .collect();
         totals.sort_unstable_by_key(|&t| Reverse(t));
         let last = a.limit.checked_sub(1).and_then(|i| totals.get(i));
-        if rate_limited || last.is_some_and(|&t| ceiling(&candidates[batch[0]]) < t) {
+        let enough = given.is_none() && last.is_some_and(|&t| ceiling(&candidates[batch[0]]) < t);
+        if rate_limited || enough {
             break;
         }
         planned += batch.len();
@@ -311,6 +380,7 @@ pub(crate) fn find(a: &SuggestArgs) -> anyhow::Result<Found> {
                 Outcome::TooLarge => skipped.too_large += 1,
                 Outcome::Gated => skipped.gated += 1,
                 Outcome::WrongKind => skipped.wrong_kind += 1,
+                Outcome::NoBetter => skipped.no_better += 1,
                 Outcome::Failed => skipped.failed += 1,
                 Outcome::RateLimited => rate_limited = true,
             }
@@ -318,9 +388,21 @@ pub(crate) fn find(a: &SuggestArgs) -> anyhow::Result<Found> {
     }
     skipped.not_needed = candidates.len() - planned;
     rank(&mut results);
-    results.truncate(a.limit);
+    if given.is_some() {
+        // The strongest first in the second group, and `--limit` rows in each.
+        let stronger = |r: &Suggestion| r.change.is_some_and(|c| c.why == Instead::Stronger);
+        let (mut b, mut l): (Vec<_>, Vec<_>) = results.into_iter().partition(stronger);
+        b.sort_by_key(|r| (r.disk.too_large(), Reverse(r.change.map(|c| c.capability))));
+        l.truncate(a.limit);
+        b.truncate(a.limit);
+        results = l;
+        results.append(&mut b);
+    } else {
+        results.truncate(a.limit);
+    }
     Ok(Found {
         disk: disk.line(),
+        given,
         speed_notes: known.notes(results.iter().map(|r| r.speed_source)),
         runtime,
         hw,
@@ -334,9 +416,14 @@ pub(crate) fn find(a: &SuggestArgs) -> anyhow::Result<Found> {
 
 /// The Hub searches for these arguments, merged. `chat` adds no pipeline filter for GGUF
 /// (many GGUF repos state none; the header decides), `text-generation` for safetensors.
-fn search(hub: &Hub, a: &SuggestArgs, gguf: bool) -> anyhow::Result<Vec<HubModel>> {
+fn search(
+    hub: &Hub,
+    a: &SuggestArgs,
+    kind: SuggestKind,
+    gguf: bool,
+) -> anyhow::Result<Vec<HubModel>> {
     let format = if gguf { "gguf" } else { "safetensors" };
-    let pipelines: Vec<Option<&str>> = match a.kind {
+    let pipelines: Vec<Option<&str>> = match kind {
         SuggestKind::Chat if gguf => vec![None],
         SuggestKind::Chat => vec![Some("text-generation")],
         SuggestKind::Vision => vec![Some("image-text-to-text")],
@@ -477,6 +564,7 @@ struct Job<'a> {
     usable: u64,
     kind: SuggestKind,
     goal: Goal,
+    given: Option<&'a Given>,
     known: &'a Known,
     disk: &'a Disk,
 }
@@ -540,8 +628,7 @@ impl Job<'_> {
         {
             rp.rows.retain(|r| !disk(r).too_large());
         }
-        let i = best_fit(&rp.rows, self.goal).unwrap_or(0);
-        let suggestion = |row: &RepoRow| {
+        let suggestion = |row: &RepoRow, change: Option<Change>| {
             let score = row.score(self.goal);
             Suggestion {
                 repo: m.id.clone(),
@@ -560,14 +647,31 @@ impl Job<'_> {
                 params_active: row.params_active,
                 n_cpu_moe: row.n_cpu_moe,
                 disk: disk(row),
+                change,
                 plan: format!("loadmaster plan hf://{}/{}", m.id, row.file),
                 rank,
                 fields: score.as_ref().into(),
                 score,
             }
         };
-        let mut out = vec![suggestion(&rp.rows[i])];
-        out.extend(experts_row(&rp.rows, i, self.goal).map(|i| suggestion(&rp.rows[i])));
+        if let Some(given) = self.given {
+            if given.same_model(&rp.model) {
+                return Ok(Outcome::NoBetter);
+            }
+            let out: Vec<Suggestion> = given
+                .choose(&rp.rows, self.goal)
+                .into_iter()
+                .map(|(i, change)| suggestion(&rp.rows[i], Some(change)))
+                .collect();
+            return Ok(if out.is_empty() {
+                Outcome::NoBetter
+            } else {
+                Outcome::Planned(out)
+            });
+        }
+        let i = best_fit(&rp.rows, self.goal).unwrap_or(0);
+        let mut out = vec![suggestion(&rp.rows[i], None)];
+        out.extend(experts_row(&rp.rows, i, self.goal).map(|i| suggestion(&rp.rows[i], None)));
         Ok(Outcome::Planned(out))
     }
 
@@ -607,6 +711,7 @@ impl Job<'_> {
             params_active: model.params_active(),
             n_cpu_moe: None,
             disk,
+            change: None,
             ctx,
             gpu_bytes,
             short_by,
@@ -652,6 +757,123 @@ fn params_text(p: Option<u64>) -> String {
         Some(p) => format!("{}M", p / 1_000_000),
         None => "-".into(),
     }
+}
+
+/// How many repos were looked at, and why some are not in the list.
+fn searched_line(searched: usize, skipped: &Skipped, rate_limited: bool) -> String {
+    let style = crate::ui::style();
+    let mut out = String::new();
+    let mut counts = vec![format!("searched {searched} repos")];
+    for (n, what) in [
+        (skipped.too_large, "too large"),
+        (skipped.disk, "larger than the free disk space"),
+        (skipped.duplicates, "duplicates"),
+        (
+            skipped.other_publishers,
+            "by other publishers (--any-publisher)",
+        ),
+        (skipped.wrong_kind, "other kinds"),
+        (skipped.failed, "unreadable"),
+        (skipped.not_needed, "too small to score higher"),
+        (skipped.no_better, "neither lighter nor stronger"),
+    ] {
+        if n > 0 {
+            counts.push(format!("{n} {what}"));
+        }
+    }
+    if skipped.gated > 0 {
+        counts.push(format!("{} gated (set HF_TOKEN)", skipped.gated));
+    }
+    out.push_str(&style.dim(&counts.join(" · ")));
+    out.push('\n');
+    if rate_limited {
+        out.push_str(&format!(
+            "{} stopped early: Hugging Face rate limit; set HF_TOKEN for a higher limit, or retry in a few minutes\n",
+            style.yellow("!")
+        ));
+    }
+    out
+}
+
+/// The answer to `--instead-of`: the given model, then a group of lighter models and a group
+/// of stronger ones.
+fn show_instead(a: &SuggestArgs, f: &Found, given: &Given) -> anyhow::Result<ExitCode> {
+    let of = |why: Instead| -> Vec<&Suggestion> {
+        let same = |r: &&Suggestion| r.change.is_some_and(|c| c.why == why);
+        f.results.iter().filter(same).collect()
+    };
+    let (lighter, stronger) = (of(Instead::Lighter), of(Instead::Stronger));
+    let best = lighter.first().or(stronger.first()).copied();
+    let next = instead_of::next_step(given, best);
+    let code = ExitCode::from(if f.results.is_empty() { 1 } else { 0 });
+    if a.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "hardware": f.hw,
+                "runtime": f.runtime.name(),
+                "ctx": given.ctx,
+                "query": a.query,
+                "for": Goal::from(a.goal),
+                "searched": f.searched,
+                "rate_limited": f.rate_limited,
+                "instead_of": given,
+                "lighter": lighter,
+                "stronger": stronger,
+                "capability_is_estimate": true,
+                "skipped": f.skipped,
+            }))?
+        );
+        return Ok(code);
+    }
+    let style = crate::ui::style();
+    let mut out = format!(
+        "{}  ·  {}, {} usable  ·  ctx {}\n{}\n",
+        style.bold(&format!("Instead of {}", given.name)),
+        f.hw,
+        explain::gib1(f.usable),
+        given.ctx,
+        given.line()
+    );
+    if let Some(d) = &f.disk {
+        out.push_str(&format!("{d}\n"));
+    }
+    for (rows, title, none) in [
+        (
+            &lighter,
+            "Lighter or faster: less memory or more tok/s, at most one class (8 points) less capable",
+            "no lighter or faster model",
+        ),
+        (
+            &stronger,
+            "Stronger: more capable in the same memory",
+            "no stronger model",
+        ),
+    ] {
+        out.push_str(&format!("\n{}\n", style.bold(title)));
+        if rows.is_empty() {
+            out.push_str(&format!(
+                "{none} among these repos; a search term or --candidates 100 looks further\n"
+            ));
+            continue;
+        }
+        for line in instead_of::table(rows, &Suggestion::fit_cell) {
+            out.push_str(&line);
+            out.push('\n');
+        }
+    }
+    out.push_str("\nDIFF = this model minus the given one: GiB, tok/s, points\n");
+    if f.results.iter().any(|r| r.n_cpu_moe.is_some()) {
+        out.push_str(&style.dim(EXPERTS_NOTE));
+    }
+    for note in f.speed_notes.lines() {
+        out.push_str(&format!("{}\n", style.dim(note)));
+    }
+    out.push_str(&next);
+    out.push('\n');
+    out.push_str(&searched_line(f.searched, &f.skipped, f.rate_limited));
+    crate::ui::print(&out);
+    Ok(code)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -701,40 +923,19 @@ fn render(
             "nothing that runs here among {searched} repos; try a search term, --sort downloads, a smaller --ctx, or --all\n"
         ));
     } else {
-        let fit_cell = |r: &Suggestion| {
-            let est = if r.exact { "" } else { "~" };
-            r.disk.cell(
-                format!("{est}{}", fit_label(r.fit, r.n_cpu_moe)),
-                r.short_by.map(|s| format!("{} short", explain::gib1(s))),
-            )
-        };
         let tok_s = |r: &Suggestion| speed_cell(r.tok_s_x10, r.speed_source);
-        let name = |r: &Suggestion| {
-            if r.repo.chars().count() > MAX_NAME {
-                let keep: String = r.repo.chars().take(MAX_NAME - 1).collect();
-                format!("{keep}…")
-            } else {
-                r.repo.clone()
-            }
-        };
         let col = |head: &str, right: bool, cell: &dyn Fn(&Suggestion) -> String| {
             Column::new(head, right, results.iter().map(cell).collect())
         };
         let mut cols = vec![
-            col("MODEL", false, &name),
+            col("MODEL", false, &Suggestion::short_name),
             col("SCORE", true, &|r| {
                 score_table::score_cell(r.score.as_ref())
             }),
-            col("PARAMS", true, &|r| {
-                let total = params_text(r.params);
-                match r.params_active {
-                    Some(a) => format!("{total}, {} active", params_text(Some(a))),
-                    None => total,
-                }
-            }),
+            col("PARAMS", true, &Suggestion::params_cell),
             col("QUANT", false, &|r| r.quant.clone()),
             col("SIZE", true, &|r| explain::gib1(r.size_bytes)),
-            col("FIT", false, &fit_cell),
+            col("FIT", false, &Suggestion::fit_cell),
             col("CTX", true, &|r| {
                 if r.fit == "no" {
                     "-".to_owned()
@@ -785,34 +986,7 @@ fn render(
         }
     }
     out.push('\n');
-    let mut counts = vec![format!("searched {searched} repos")];
-    for (n, what) in [
-        (skipped.too_large, "too large"),
-        (skipped.disk, "larger than the free disk space"),
-        (skipped.duplicates, "duplicates"),
-        (
-            skipped.other_publishers,
-            "by other publishers (--any-publisher)",
-        ),
-        (skipped.wrong_kind, "other kinds"),
-        (skipped.failed, "unreadable"),
-        (skipped.not_needed, "too small to score higher"),
-    ] {
-        if n > 0 {
-            counts.push(format!("{n} {what}"));
-        }
-    }
-    if skipped.gated > 0 {
-        counts.push(format!("{} gated (set HF_TOKEN)", skipped.gated));
-    }
-    out.push_str(&style.dim(&counts.join(" · ")));
-    out.push('\n');
-    if rate_limited {
-        out.push_str(&format!(
-            "{} stopped early: Hugging Face rate limit; set HF_TOKEN for a higher limit, or retry in a few minutes\n",
-            style.yellow("!")
-        ));
-    }
+    out.push_str(&searched_line(searched, skipped, rate_limited));
     let fitting = results.iter().filter(|r| r.fit != "no").count();
     if fitting > 0 && fitting < a.limit && !rate_limited {
         out.push_str(&style.dim(&format!(
@@ -938,6 +1112,7 @@ mod tests {
             params_active: None,
             n_cpu_moe: None,
             disk: DiskFit::default(),
+            change: None,
             tok_s_x10: (tok_s > 0).then_some((tok_s * 10, tok_s * 10)),
             speed_source: Source::Estimated,
             plan: format!("loadmaster plan hf://{repo}"),

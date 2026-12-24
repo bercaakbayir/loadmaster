@@ -68,7 +68,7 @@ feature, and its row gets a link then. A new decision outside this list starts a
 | 0036 | Speed from measurements and calibration |
 | [0037](0037-project-labels.md) | Requests per project (written) |
 | [0038](0038-disk-and-removal.md) | Disk report and removal (written) |
-| 0039 | `connect`: connection details for a project |
+| [0039](0039-connect.md) | `connect`: connection details for a project (written) |
 | 0040 | `test`: one command to test a model |
 | 0041 | `compare`: models side by side |
 | 0042 | TUI: four screens |

@@ -108,8 +108,14 @@ pub fn start_line(s: &Start) -> String {
 fn try_it(s: &Start) -> Option<String> {
     let chat = s.models.iter().find(|m| !m.embedding);
     let m = chat.or(s.models.first())?;
-    let name = serde_json::Value::from(m.name.as_str());
-    let (path, input) = if m.embedding {
+    Some(curl(&url(&s.listen), &m.name, m.embedding, ""))
+}
+
+/// One `curl` line for a first request to `model`. `header` is a whole extra header, or
+/// empty.
+pub fn curl(base: &str, model: &str, embedding: bool, header: &str) -> String {
+    let name = serde_json::Value::from(model);
+    let (path, input) = if embedding {
         ("embeddings", r#""input":"Hello""#)
     } else {
         (
@@ -118,11 +124,14 @@ fn try_it(s: &Start) -> Option<String> {
         )
     };
     let body = format!("{{\"model\":{name},{input}}}");
-    Some(format!(
-        "curl {}/v1/{path} -H 'Content-Type: application/json' -d '{}'",
-        url(&s.listen),
+    let header = match header {
+        "" => String::new(),
+        h => format!("-H '{h}' "),
+    };
+    format!(
+        "curl {base}/v1/{path} {header}-H 'Content-Type: application/json' -d '{}'",
         body.replace('\'', r"'\''")
-    ))
+    )
 }
 
 /// What `up` prints when it starts to serve.

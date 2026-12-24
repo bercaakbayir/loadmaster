@@ -11,7 +11,7 @@
 #   docker run --rm -v loadmaster-state:/var/lib/loadmaster loadmaster:cuda history
 ARG BASE=server-cuda
 
-FROM rust:1.85-bookworm AS build
+FROM rust:1.89-bookworm AS build
 WORKDIR /src
 COPY . .
 RUN cargo build --release --locked -p loadmaster

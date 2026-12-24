@@ -61,7 +61,7 @@ impl RecurrentPattern {
     pub fn is_recurrent(self, il: u32) -> bool {
         match self {
             RecurrentPattern::None => false,
-            RecurrentPattern::FullAttentionEvery(n) => n > 0 && (il + 1) % n != 0,
+            RecurrentPattern::FullAttentionEvery(n) => n > 0 && !(il + 1).is_multiple_of(n),
         }
     }
 }

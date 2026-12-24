@@ -382,10 +382,10 @@ fn decide(f: &Fake, req: &Value) -> Reply {
     // A tool result: answer with it, unless told to misbehave.
     if last["role"] == "tool" {
         let result = last["content"].as_str().unwrap_or("").to_owned();
-        if bad.contains(&Misbehavior::LoopsOnTool) {
-            if let Some(tool) = req["tools"].get(0) {
-                return Reply::Calls(vec![call_for(tool, bad)]);
-            }
+        if bad.contains(&Misbehavior::LoopsOnTool)
+            && let Some(tool) = req["tools"].get(0)
+        {
+            return Reply::Calls(vec![call_for(tool, bad)]);
         }
         let content = if bad.contains(&Misbehavior::IgnoresResult) {
             "I could not find that information.".to_owned()

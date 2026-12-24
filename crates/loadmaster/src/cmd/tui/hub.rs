@@ -61,12 +61,17 @@ impl App {
             ctx: self.settings.ctx(),
             gpu: self.settings.gpu().to_owned(),
             sort: crate::SuggestSort::Trending,
+            goal: crate::For::Balanced,
+            explain: false,
             limit: 25,
             candidates: 40,
             all: true,
             any_publisher: false,
             offline: false,
             json: false,
+            speed: Default::default(),
+            fits_disk: false,
+            instead_of: None,
             hw: self.hw.clone(),
         };
         let id = self.id();
@@ -212,7 +217,7 @@ impl App {
                 }
                 None => {
                     lines.push(Line::from(Span::styled(
-                        "  Find models on the Hub that run on this machine, best fit first.",
+                        "  Find models on the Hub that run on this machine, best score first.",
                         bold(pal::TEXT),
                     )));
                     lines.push(Line::from(Span::styled(

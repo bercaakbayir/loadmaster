@@ -112,6 +112,7 @@ macro_rules! fixture_test {
                 info.weight_bytes,
                 info.layers.iter().map(|l| l.bytes).sum::<u64>()
                     + info.embd_bytes
+                    + info.lookup_bytes
                     + info.other_bytes
                     + if info.output_tied {
                         info.output_bytes - info.embd_bytes
@@ -136,6 +137,7 @@ fixture_test!(
     "deepseek-v2-lite/DeepSeek-V2-Lite-Chat-Q4_K_M.gguf"
 );
 fixture_test!(gpt_oss_20b, "gpt-oss-20b/gpt-oss-20b-mxfp4.gguf");
+fixture_test!(gemma_4_e2b, "gemma-4-e2b/gemma-4-E2B-it-Q8_0.gguf");
 fixture_test!(
     ultravox_llama_3_1_8b,
     "ultravox-llama-3.1-8b/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf"
@@ -216,6 +218,66 @@ macro_rules! hf_test {
 hf_test!(hf_llama_3_1_8b_bf16_sharded, "Meta-Llama-3.1-8B-Instruct");
 hf_test!(hf_qwen3_8b_awq, "Qwen3-8B-AWQ");
 hf_test!(hf_gemma3_12b_multimodal, "gemma-3-12b-it");
+hf_test!(hf_gemma4_e2b, "gemma-4-E2B-it");
+
+/// The same model as GGUF and as safetensors has the same KV on every layer.
+#[test]
+fn gemma4_safetensors_match_the_gguf() {
+    let st = ModelInfo::open(hf("gemma-4-E2B-it")).unwrap();
+    let gg = ModelInfo::from_gguf(fixture("gemma-4-e2b/gemma-4-E2B-it-Q8_0.gguf")).unwrap();
+    let kv = |m: &ModelInfo| -> Vec<_> {
+        let layers = m.layers.iter();
+        layers
+            .map(|l| (l.k_dim, l.v_dim, l.swa, l.kv_shared))
+            .collect()
+    };
+    assert!(st.arch_known);
+    assert_eq!(st.arch, "gemma4");
+    assert_eq!(kv(&st), kv(&gg));
+    assert_eq!(st.lookup_bytes, 262_144 * 8960 * 2);
+    // The rope factors are only in the GGUF; the layer scalars only in the safetensors.
+    assert!(st.params_total().abs_diff(gg.params_total()) < 1000);
+}
+
+/// The other names of the Gemma 4 config: `gemma4_unified_text`, fewer KV heads on global
+/// layers, experts, and the values of global layers inside `per_layer_config`.
+#[test]
+fn gemma4_config_variants() {
+    let open = |extra: serde_json::Value| {
+        let mut text = serde_json::json!({
+            "model_type": "gemma4_unified_text", "hidden_size": 256, "num_hidden_layers": 2,
+            "num_attention_heads": 16, "num_key_value_heads": 8, "head_dim": 256,
+            "num_kv_shared_layers": 0, "num_experts": 128, "top_k_experts": 8,
+            "layer_types": ["sliding_attention", "full_attention"], "sliding_window": 1024,
+            "max_position_embeddings": 4096, "vocab_size": 1000
+        });
+        let extra = extra.as_object().unwrap().clone();
+        text.as_object_mut().unwrap().extend(extra);
+        ModelInfo::from_hf_parts(loadmaster_model::safetensors::HfParts {
+            path: "m".into(),
+            name: None,
+            config: serde_json::json!({ "model_type": "gemma4_unified", "text_config": text }),
+            config_path: "m/config.json".into(),
+            headers: vec![],
+            chat_template: None,
+            pooling: None,
+        })
+    };
+    let flat = serde_json::json!({ "global_head_dim": 512, "num_global_key_value_heads": 2 });
+    let nested = serde_json::json!({
+        "per_layer_config": { "1": { "head_dim": 512, "num_key_value_heads": 2 } }
+    });
+    for extra in [flat, nested] {
+        let m = open(extra).unwrap();
+        let k: Vec<u32> = m.layers.iter().map(|l| l.k_dim).collect();
+        assert_eq!(k, [8 * 256, 2 * 512]);
+        assert_eq!((m.arch.as_str(), m.arch_known), ("gemma4", true));
+        assert_eq!((m.n_head_kv, m.n_head_kv_min), (8, 2));
+        assert_eq!(m.n_expert_used, Some(8));
+    }
+    let err = open(serde_json::json!({ "num_kv_shared_layers": 1 })).unwrap_err();
+    assert!(err.to_string().contains("num_kv_shared_layers"), "{err}");
+}
 
 #[test]
 fn hf_config_json_path_works_too() {
@@ -305,4 +367,92 @@ fn t5_config_is_unsupported() {
             .contains("encoder-decoder model (t5): not supported"),
         "{err}"
     );
+}
+
+/// The parameters in use come from the header's expert counts. `gpt-oss-20b` has no `A3B`
+/// style tag in its name.
+#[test]
+fn active_parameters_come_from_the_header() {
+    let open = |rel: &str| ModelInfo::open(fixture(rel)).unwrap();
+    let m = open("gpt-oss-20b/gpt-oss-20b-mxfp4.gguf");
+    assert_eq!((m.n_expert, m.n_expert_used), (Some(32), Some(4)));
+    let active = m.params_active().unwrap();
+    // OpenAI's model card says 21B parameters, 3.6B active. It leaves out the token embeddings
+    // (0.58B). They count here, as in Qwen's 3.3B for Qwen3 30B A3B.
+    assert_eq!((m.n_params / 10_000_000, active / 10_000_000), (2091, 418));
+    assert_eq!(
+        active,
+        m.n_params - m.n_params_expert + m.n_params_expert / 8
+    );
+    assert_eq!(open("qwen3-8b/Qwen3-8B-Q4_K_M.gguf").params_active(), None);
+}
+
+/// A per-layer embedding table is a lookup, not a part of the model's size.
+#[test]
+fn per_layer_embedding_tables_are_not_counted_in_the_size() {
+    let mut w = GgufWriter::new();
+    w.kv("general.architecture", Value::String("llama".into()));
+    w.kv("llama.block_count", Value::U32(1));
+    w.kv("llama.context_length", Value::U32(4096));
+    w.kv("llama.embedding_length", Value::U32(256));
+    w.kv("llama.attention.head_count", Value::U32(4));
+    w.kv("llama.expert_count", Value::U32(8));
+    w.kv("llama.expert_used_count", Value::U32(2));
+    w.tensor("token_embd.weight", &[256, 1000], GgmlType::F16);
+    w.tensor("per_layer_token_embd.weight", &[256, 5000], GgmlType::F16);
+    w.tensor("blk.0.ffn_up_exps.weight", &[256, 256, 8], GgmlType::F16);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("m.gguf");
+    std::fs::write(&path, w.finish_with_data()).unwrap();
+    let m = ModelInfo::open(&path).unwrap();
+    assert_eq!(m.n_params, 256 * (1000 + 5000 + 2048));
+    assert_eq!(m.params_total(), 256 * (1000 + 2048));
+    assert_eq!(m.params_active(), Some(256 * (1000 + 512)));
+}
+
+/// Gemma 4 E2B: smaller heads on sliding layers, and 20 of 35 layers that read the KV cache
+/// of layer 13 (sliding) or 14 (global).
+#[test]
+fn gemma4_shares_the_kv_of_its_last_layers() {
+    let m = ModelInfo::from_gguf(fixture("gemma-4-e2b/gemma-4-E2B-it-Q8_0.gguf")).unwrap();
+    assert!(m.arch_known);
+    assert_eq!(m.swa_window, Some(512));
+    for (il, l) in m.layers.iter().enumerate() {
+        let swa = (il + 1) % 5 != 0;
+        let dim = if swa { 256 } else { 512 };
+        let got = (l.swa, l.kv_shared, l.k_dim, l.v_dim);
+        assert_eq!(got, (swa, il >= 15, dim, dim), "layer {il}");
+    }
+    // 8960 x 262144 at Q8_0 (34 bytes per 32), beside the token embeddings, not in "other".
+    assert_eq!(m.lookup_bytes, 8960 * 262_144 / 32 * 34);
+    assert!(m.other_bytes < 32 << 20, "{}", m.other_bytes);
+}
+
+#[test]
+fn shared_kv_needs_two_layers_with_a_cache() {
+    let open = |shared: u32| {
+        let mut w = GgufWriter::new();
+        w.kv("general.architecture", Value::String("gemma4".into()));
+        for (k, v) in [
+            ("block_count", 4),
+            ("context_length", 4096),
+            ("embedding_length", 256),
+            ("attention.head_count", 4),
+            ("attention.shared_kv_layers", shared),
+        ] {
+            w.kv(&format!("gemma4.{k}"), Value::U32(v));
+        }
+        w.tensor("token_embd.weight", &[256, 1000], GgmlType::F16);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("m.gguf");
+        std::fs::write(&path, w.finish_with_data()).unwrap();
+        ModelInfo::open(&path)
+    };
+    let shared = |m: ModelInfo| m.layers.iter().filter(|l| l.kv_shared).count();
+    assert_eq!(shared(open(0).unwrap()), 0);
+    assert_eq!(shared(open(2).unwrap()), 2);
+    for bad in [3, 4, 9] {
+        let err = open(bad).unwrap_err();
+        assert!(matches!(err, Error::Inconsistent { .. }), "{err}");
+    }
 }

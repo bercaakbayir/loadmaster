@@ -73,6 +73,7 @@ pub fn requantized(model: &ModelInfo, to: &str, ratio: f64) -> ModelInfo {
         l.expert_bytes = scale(l.expert_bytes);
     }
     m.embd_bytes = scale(m.embd_bytes);
+    m.lookup_bytes = scale(m.lookup_bytes);
     m.output_bytes = scale(m.output_bytes);
     m.other_bytes = scale(m.other_bytes);
     m.weight_bytes = scale(m.weight_bytes);
@@ -305,5 +306,125 @@ mod tests {
     #[test]
     fn ladder_is_sorted() {
         assert!(GGUF_LADDER.windows(2).all(|w| w[0].1 < w[1].1));
+    }
+}
+
+/// What a planned model costs and what it is worth, to compare it with another model at the
+/// same context.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Weighed {
+    /// GPU memory and RAM together.
+    pub memory_bytes: u64,
+    /// Generation speed (tok/s x10, low and high).
+    pub tok_s_x10: Option<(u32, u32)>,
+    /// The capability part of its score (ADR 0035): an estimate from size and quant.
+    pub capability: u32,
+}
+
+/// Why a model can stand in for another one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Instead {
+    /// It needs less memory or runs faster, and is at most one class less capable.
+    Lighter,
+    /// It is more capable in the same memory.
+    Stronger,
+}
+
+/// Another model minus the given one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Difference {
+    pub memory_bytes: i64,
+    /// Between the middles of the two speeds.
+    pub tok_s_x10: Option<i64>,
+    pub capability: i64,
+}
+
+/// One class of capability, in points: half or twice the parameters (100 points are 12
+/// doublings).
+pub const CLASS: u32 = 8;
+/// Smaller differences than these say nothing, because both sides are estimates: percent of
+/// memory, percent of speed, points of capability.
+const SAME_MEMORY_PCT: u64 = 5;
+const SAME_SPEED_PCT: u64 = 10;
+const SAME_CAPABILITY: u32 = 2;
+
+impl Weighed {
+    fn mid(&self) -> Option<u64> {
+        self.tok_s_x10
+            .map(|(lo, hi)| (u64::from(lo) + u64::from(hi)) / 2)
+    }
+
+    pub fn minus(&self, given: &Weighed) -> Difference {
+        Difference {
+            memory_bytes: self.memory_bytes as i64 - given.memory_bytes as i64,
+            tok_s_x10: self
+                .mid()
+                .zip(given.mid())
+                .map(|(a, b)| a as i64 - b as i64),
+            capability: i64::from(self.capability) - i64::from(given.capability),
+        }
+    }
+
+    /// Whether this model can stand in for `given`, and why.
+    pub fn instead_of(&self, given: &Weighed) -> Option<Instead> {
+        let pct = |n: u64, p: u64| u128::from(n) * u128::from(p);
+        if self.capability > given.capability + SAME_CAPABILITY
+            && pct(self.memory_bytes, 100) <= pct(given.memory_bytes, 100 + SAME_MEMORY_PCT)
+        {
+            return Some(Instead::Stronger);
+        }
+        let less_memory =
+            pct(self.memory_bytes, 100) < pct(given.memory_bytes, 100 - SAME_MEMORY_PCT);
+        let faster = self
+            .mid()
+            .zip(given.mid())
+            .is_some_and(|(a, b)| pct(a, 100) > pct(b, 100 + SAME_SPEED_PCT));
+        (self.capability + CLASS >= given.capability && (less_memory || faster))
+            .then_some(Instead::Lighter)
+    }
+}
+
+#[cfg(test)]
+mod instead_tests {
+    use super::*;
+
+    const GIB: u64 = 1 << 30;
+
+    fn model(gib: u64, tok_s: u32, capability: u32) -> Weighed {
+        Weighed {
+            memory_bytes: gib * GIB,
+            tok_s_x10: Some((tok_s * 9, tok_s * 11)),
+            capability,
+        }
+    }
+
+    #[test]
+    fn a_model_stands_in_when_it_is_lighter_or_stronger() {
+        let given = model(20, 40, 56);
+        let of = |m: Weighed| m.instead_of(&given);
+        assert_eq!(of(model(10, 40, 48)), Some(Instead::Lighter));
+        assert_eq!(of(model(24, 120, 55)), Some(Instead::Lighter), "faster");
+        assert_eq!(of(model(20, 40, 59)), Some(Instead::Stronger));
+        assert_eq!(of(model(10, 80, 60)), Some(Instead::Stronger), "both");
+        assert_eq!(of(model(10, 80, 47)), None, "over a class less capable");
+        assert_eq!(of(model(24, 40, 70)), None, "more memory");
+        assert_eq!(of(given), None);
+        // The noise of two estimates is not a reason.
+        assert_eq!(of(model(20, 43, 58)), None);
+        // Without a speed, only memory tells.
+        let unknown = Weighed {
+            tok_s_x10: None,
+            ..model(10, 1, 56)
+        };
+        assert_eq!(of(unknown), Some(Instead::Lighter));
+        assert_eq!(
+            unknown.minus(&given),
+            Difference {
+                memory_bytes: -10 * GIB as i64,
+                tok_s_x10: None,
+                capability: 0
+            }
+        );
     }
 }

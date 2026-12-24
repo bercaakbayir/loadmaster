@@ -102,6 +102,10 @@ pub struct PlanRequest {
     /// footprint and speed of a split chosen by hand. The KV type is the best that fits at
     /// it, unless `kv` forces one.
     pub placement: Option<Placement>,
+    /// What this machine measured with this file, read by the caller (llama.cpp only).
+    pub measured: Vec<speed::Measured>,
+    /// The correction of this machine's estimates, read by the caller (llama.cpp only).
+    pub calibration: Option<speed::Calibration>,
 }
 
 impl Default for PlanRequest {
@@ -116,6 +120,8 @@ impl Default for PlanRequest {
             extra_gpus: Vec::new(),
             parallel: Parallel::Unset,
             placement: None,
+            measured: Vec::new(),
+            calibration: None,
         }
     }
 }
@@ -140,6 +146,11 @@ pub struct ModelSummary {
     pub weight_bytes: u64,
     pub mmproj: Option<String>,
     pub moe: bool,
+    /// Mixture-of-experts models: all parameters, and those that one token uses.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub params: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub params_active: Option<u64>,
     pub chat_template_blake3: Option<String>,
     /// `org/name` when the model came from the Hugging Face cache or Hub (vLLM serves by
     /// repo id).
@@ -254,6 +265,9 @@ pub struct Plan {
     /// Generation speed from memory bandwidth (llama.cpp only, when bandwidth is known).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speed: Option<speed::Speed>,
+    /// Where the speed comes from, when it is more than an estimate.
+    #[serde(skip_serializing_if = "speed::Source::is_estimated")]
+    pub speed_source: speed::Source,
     /// Parallel slots, when the plan was asked for them (`--parallel`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub slots: Option<Slots>,
@@ -510,6 +524,8 @@ fn summary(model: &ModelInfo) -> ModelSummary {
         weight_bytes: model.weight_bytes,
         mmproj: model.mmproj.as_ref().map(|m| m.path.display().to_string()),
         moe: model.is_moe(),
+        params: model.params_active().map(|_| model.params_total()),
+        params_active: model.params_active(),
         chat_template_blake3: model.chat_template.as_ref().map(|t| t.blake3.clone()),
         hf_repo: match &model.source {
             Source::HfCache { repo, .. } | Source::HfRemote { repo, .. } => Some(repo.clone()),
@@ -915,6 +931,12 @@ fn search_plan(
         }
         _ => None,
     };
+    let speed = if req.runtime == Runtime::LlamaCpp && !model.is_embedding() {
+        let full = c.placement.is_full(n_layer);
+        speed::with_measurements(speed, model, gpu, req, ctx, full)
+    } else {
+        speed
+    };
     let mut plan = Plan {
         model: summary(model),
         gpu: gpu.clone(),
@@ -939,6 +961,7 @@ fn search_plan(
         mmproj_on_cpu: model.mmproj.is_some() && !req.mmproj_offload,
         devices: device_names(hw, &s.gpus),
         gpus: split_gpus,
+        speed_source: speed.as_ref().map(speed::Speed::source).unwrap_or_default(),
         speed,
         slots,
     };

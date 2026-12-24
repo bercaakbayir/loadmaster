@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::arch::{self, KvLayout, RecurrentPattern, SsmDims, SwaPattern};
+use crate::info::share_kv;
 use crate::{
     ChatTemplate, Error, Format, Layer, Mmproj, ModelInfo, ModelKind, Pooling, Quant, Source,
 };
@@ -233,6 +234,7 @@ fn gguf_arch(model_type: &str) -> &str {
         "qwen3_moe" => "qwen3moe",
         "qwen2_moe" => "qwen2moe",
         "gemma3" | "gemma3_text" => "gemma3",
+        "gemma4" | "gemma4_text" | "gemma4_unified" | "gemma4_unified_text" => "gemma4",
         "gpt_oss" => "gpt-oss",
         "deepseek_v2" | "deepseek_v3" | "kimi_k2" => "deepseek2",
         // Encoders, as llama.cpp's converter names them.
@@ -275,6 +277,8 @@ impl Cfg<'_> {
 enum Part {
     Layer(usize),
     Embedding,
+    /// Per-layer embedding table (Gemma 3n, Gemma 4 E2B and E4B).
+    Lookup,
     Output,
     Vision,
     Other,
@@ -299,7 +303,12 @@ fn classify(name: &str) -> Part {
             return Part::Layer(il);
         }
     }
-    if name.contains("embed_tokens") || name.contains("wte.") || name.contains("word_embeddings") {
+    if name.contains("embed_tokens_per_layer") {
+        Part::Lookup
+    } else if name.contains("embed_tokens")
+        || name.contains("wte.")
+        || name.contains("word_embeddings")
+    {
         Part::Embedding
     } else if name.starts_with("lm_head")
         || name.ends_with("model.norm.weight")
@@ -453,6 +462,24 @@ impl ModelInfo {
         let head_dim = cfg
             .u32("head_dim")
             .unwrap_or_else(|| n_embd.checked_div(n_head).unwrap_or(0));
+        // Gemma 4: `head_dim` and `num_key_value_heads` are for sliding layers. Global layers
+        // have their own, at the top or in `per_layer_config` (llama.cpp conversion/gemma.py
+        // `Gemma4Model` at 38eff130).
+        let global = |key: &str, layer_key: &str| {
+            cfg.u32(key).or_else(|| {
+                let layers = cfg.get("per_layer_config")?;
+                let types = cfg.get("layer_types")?.as_array()?;
+                types
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, t)| t.as_str() == Some("full_attention"))
+                    .find_map(|(il, _)| layers.get(il.to_string())?.get(layer_key)?.as_u64())
+                    .and_then(|v| u32::try_from(v).ok())
+            })
+        };
+        let head_dim_global = global("global_head_dim", "head_dim").unwrap_or(head_dim);
+        let n_head_kv_global =
+            global("num_global_key_value_heads", "num_key_value_heads").unwrap_or(n_head_kv);
         let n_ctx_train = cfg
             .u32("max_position_embeddings")
             .ok_or_else(|| missing("max_position_embeddings"))?;
@@ -525,7 +552,11 @@ impl ModelInfo {
                 let (k_dim, v_dim) = match mla {
                     _ if recurrent_layers[il] => (0, 0),
                     Some((rank, rope)) => (rank + rope, rank),
-                    None => (n_head_kv * head_dim, n_head_kv * head_dim),
+                    None if swa_layers[il] => (n_head_kv * head_dim, n_head_kv * head_dim),
+                    None => {
+                        let dim = n_head_kv_global * head_dim_global;
+                        (dim, dim)
+                    }
                 };
                 Layer {
                     bytes: 0,
@@ -533,6 +564,7 @@ impl ModelInfo {
                     k_dim,
                     v_dim,
                     swa: swa_layers[il] && !recurrent_layers[il],
+                    kv_shared: false,
                     recurrent_bytes: if recurrent_layers[il] {
                         recurrent_bytes
                     } else {
@@ -541,8 +573,16 @@ impl ModelInfo {
                 }
             })
             .collect();
+        let shared_key = "num_kv_shared_layers";
+        // Gemma 3n has the same key, but is not in the architecture table.
+        let shared = spec.and(cfg.u32(shared_key)).unwrap_or(0);
+        share_kv(&mut layers, shared).map_err(|why| Error::Inconsistent {
+            path: config_path.clone(),
+            reason: format!("{shared_key}: {why}"),
+        })?;
+        let (mut lookup_bytes, mut n_params_lookup) = (0u64, 0u64);
         let (mut n_params, mut weight_bytes, mut embd_bytes, mut output_bytes) = (0, 0, 0, 0);
-        let (mut vision_bytes, mut other_bytes) = (0u64, 0u64);
+        let (mut vision_bytes, mut other_bytes, mut n_params_expert) = (0u64, 0u64, 0u64);
         let mut has_lm_head = false;
         let mut by_dtype: Vec<(String, u64)> = Vec::new();
         let quant = quant(&cfg, "?");
@@ -553,7 +593,7 @@ impl ModelInfo {
             _ => None,
         };
         for t in headers.iter().flat_map(|h| &h.tensors) {
-            n_params += match packed {
+            let elements = match packed {
                 Some(per) if t.name.ends_with(".qweight") => t.n_elements * u64::from(per),
                 Some(_)
                     if [".qzeros", ".scales", ".g_idx"]
@@ -564,12 +604,14 @@ impl ModelInfo {
                 }
                 _ => t.n_elements,
             };
+            n_params += elements;
             weight_bytes += t.n_bytes;
             match classify(&t.name) {
                 Part::Layer(il) if il < layers.len() => {
                     layers[il].bytes += t.n_bytes;
                     if t.name.contains(".experts.") {
                         layers[il].expert_bytes += t.n_bytes;
+                        n_params_expert += elements;
                     }
                     match by_dtype.iter_mut().find(|(d, _)| *d == t.dtype) {
                         Some((_, b)) => *b += t.n_bytes,
@@ -577,6 +619,10 @@ impl ModelInfo {
                     }
                 }
                 Part::Embedding => embd_bytes += t.n_bytes,
+                Part::Lookup => {
+                    lookup_bytes += t.n_bytes;
+                    n_params_lookup += elements;
+                }
                 Part::Output => {
                     has_lm_head |= t.name.starts_with("lm_head");
                     output_bytes += t.n_bytes;
@@ -645,16 +691,19 @@ impl ModelInfo {
             arch,
             arch_known: spec.is_some(),
             n_params,
+            n_params_expert,
+            n_params_lookup,
             n_layer,
             n_embd,
             n_vocab,
             n_head,
             n_head_kv,
-            head_dim,
+            n_head_kv_min: n_head_kv.min(n_head_kv_global),
+            head_dim: head_dim_global,
             n_ctx_train,
             n_ff,
             n_expert,
-            n_expert_used: n_expert.and(cfg.u32("num_experts_per_tok")),
+            n_expert_used: n_expert.and(cfg.first_u32(&["num_experts_per_tok", "top_k_experts"])),
             n_ff_exp: n_expert.and(cfg.first_u32(&["moe_intermediate_size", "intermediate_size"])),
             n_expert_shared: n_expert
                 .and(cfg.first_u32(&["n_shared_experts", "num_shared_experts"])),
@@ -667,6 +716,7 @@ impl ModelInfo {
             weight_bytes,
             layers,
             embd_bytes,
+            lookup_bytes,
             output_bytes,
             output_tied,
             other_bytes,

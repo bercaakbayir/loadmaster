@@ -121,7 +121,7 @@ pub fn run(args: PlanArgs) -> anyhow::Result<ExitCode> {
 
 fn open(arg: &str, offline: bool) -> anyhow::Result<ModelInfo> {
     match super::open_target(arg, offline, true).with_context(|| arg.to_owned())? {
-        super::Target::Model(m) => Ok(*m),
+        super::Target::Model(m, _) => Ok(*m),
         super::Target::Repo { .. } => {
             bail!("{arg} is a repo with several quants; name one file: {arg}/FILE.gguf")
         }

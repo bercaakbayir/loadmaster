@@ -7,13 +7,18 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use loadmaster_plan::score::{Fields, Goal, Score};
+use loadmaster_plan::speed::Source;
 use loadmaster_plan::{PlanRequest, explain};
 use loadmaster_store::pull::{self, hf};
 use loadmaster_store::quants::{find_quant, repo_quants};
 use loadmaster_store::remote::{self, Hub, Search, Spec};
 use serde::Serialize;
 
-use super::plan::{RepoRow, best_fit, plan_repo_quants};
+use super::disk_fit::{Disk, DiskFit, missing_hf};
+use super::measured::{Known, SpeedArgs, speed_cell};
+use super::plan::{EXPERTS_NOTE, RepoRow, best_fit, fit_label, plan_repo_quants};
+use super::score_table::{self, Column};
 
 #[path = "pull_ollama.rs"]
 mod ollama;
@@ -52,8 +57,19 @@ pub struct Args {
     /// Context length to check the fit at. Default: the largest that fits.
     #[arg(long)]
     ctx: Option<u32>,
+    /// What the score favours: the weights of its parts.
+    #[arg(long = "for", value_enum, default_value_t = crate::For::Balanced)]
+    goal: crate::For,
+    /// Download even when the free disk space is too small for it.
+    #[arg(long)]
+    force: bool,
+    /// Show every input of each score under the list.
+    #[arg(long)]
+    explain: bool,
     #[arg(long)]
     json: bool,
+    #[command(flatten)]
+    speed: SpeedArgs,
     #[command(flatten)]
     hw: crate::HwArgs,
 }
@@ -74,7 +90,11 @@ impl Args {
             yes: false,
             gpu,
             ctx,
+            goal: crate::For::Balanced,
+            force: false,
+            explain: false,
             json: false,
+            speed: SpeedArgs::default(),
             hw,
         }
     }
@@ -103,11 +123,26 @@ pub(crate) struct QuantRow {
     /// Estimated generation tok/s x10, low and high.
     #[serde(skip_serializing_if = "Option::is_none")]
     tok_s_x10: Option<(u32, u32)>,
+    /// Where the speed comes from, when it is more than an estimate.
+    #[serde(skip_serializing_if = "Source::is_estimated")]
+    pub(crate) speed_source: Source,
+    /// Parameters that one token uses, for a mixture-of-experts model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) params_active: Option<u64>,
+    /// Layers whose expert weights stay in RAM while every layer runs on the GPU.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) n_cpu_moe: Option<u32>,
     pub(crate) recommended: bool,
     pub(crate) on_disk: bool,
+    #[serde(flatten)]
+    pub(crate) disk: DiskFit,
     /// Ollama: every tag that names this model (`file` is the first).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) tags: Vec<String>,
+    #[serde(flatten)]
+    fields: Fields,
+    #[serde(skip)]
+    pub(crate) score: Option<Score>,
 }
 
 pub(crate) struct Listing {
@@ -118,9 +153,13 @@ pub(crate) struct Listing {
     pub(crate) column: &'static str,
     pub(crate) names: Vec<String>,
     pub(crate) hw: String,
+    /// The free space where downloads go.
+    disk: Option<String>,
     pub(crate) rows: Vec<QuantRow>,
     /// Printed under the table, each on a `!` line.
     pub(crate) warnings: Vec<String>,
+    /// What the marks of the TOK/S column mean.
+    speed_notes: String,
     /// The quant whose header the estimates come from.
     pub(crate) estimated_from: Option<String>,
     /// Repos that could not be listed, with the reason.
@@ -131,24 +170,21 @@ impl QuantRow {
     /// Does it fit, or why not; `~` when that is an estimate.
     pub(crate) fn fit_text(&self) -> String {
         let est = if self.exact { "" } else { "~" };
-        match &self.reason {
-            Some(why) => format!("✗ {est}{why}"),
-            None => format!("✓ {est}{}", self.fit),
-        }
+        self.disk.cell(
+            format!("✓ {est}{}", fit_label(self.fit, self.n_cpu_moe)),
+            self.reason.as_ref().map(|why| format!("{est}{why}")),
+        )
     }
 
     pub(crate) fn speed_text(&self) -> String {
-        match self.tok_s_x10 {
-            Some(t) => format!(
-                "~{}",
-                loadmaster_plan::speed::band_text(t).trim_end_matches(" tok/s")
-            ),
-            None => "-".to_owned(),
-        }
+        speed_cell(self.tok_s_x10, self.speed_source)
     }
 }
 
 struct Hardware {
+    /// What this machine measured.
+    known: Known,
+    goal: Goal,
     snap: loadmaster_hw::HwSnapshot,
     gpu: loadmaster_hw::Gpu,
     req: PlanRequest,
@@ -164,12 +200,17 @@ fn hardware(args: &Args) -> anyhow::Result<Hardware> {
         explain::hw_label(&std::iter::once(&gpu).chain(&extra_gpus).collect::<Vec<_>>()),
         explain::gib1(usable)
     );
+    let extra = extra_gpus.clone();
     let req = PlanRequest {
         ctx: args.ctx,
         extra_gpus,
         ..PlanRequest::default()
     };
+    let gpus: Vec<&_> = std::iter::once(&gpu).chain(&extra).collect();
+    let known = Known::load(&args.speed, &gpus);
     Ok(Hardware {
+        known,
+        goal: args.goal.into(),
         snap,
         gpu,
         req,
@@ -245,6 +286,7 @@ fn run_hf(args: &Args, hub: &Hub, spec: &Spec) -> anyhow::Result<ExitCode> {
                 serde_json::to_string_pretty(&serde_json::json!({
                     "repo": spec.repo,
                     "hardware": hw.label,
+                    "for": hw.goal,
                     "quants": listing.rows,
                     "skipped": listing
                         .skipped
@@ -254,7 +296,7 @@ fn run_hf(args: &Args, hub: &Hub, spec: &Spec) -> anyhow::Result<ExitCode> {
                 }))?
             );
         } else {
-            crate::ui::print(&table(&listing));
+            show(args, &listing);
         }
         return Ok(ExitCode::SUCCESS);
     }
@@ -275,7 +317,7 @@ fn pick(args: &Args, listing: &Listing, model: &str) -> anyhow::Result<usize> {
     if args.yes {
         return recommended.ok_or_else(|| {
             anyhow::anyhow!(
-                "{model}: no quant fits this machine, so none is recommended; name one with --quant"
+                "{model}: no quant fits this machine and its free disk space, so none is recommended; name one with --quant"
             )
         });
     }
@@ -284,7 +326,7 @@ fn pick(args: &Args, listing: &Listing, model: &str) -> anyhow::Result<usize> {
             "--json cannot ask which quant to download; add --list, --quant <QUANT> or --yes"
         );
     }
-    crate::ui::print(&table(listing));
+    show(args, listing);
     ask(listing.rows.len(), recommended)
 }
 
@@ -346,6 +388,7 @@ fn list(
             }
         }
     }
+    let disk = Disk::at(cache.to_owned());
     let mut rows = Vec::new();
     let mut title = None;
     let mut estimated_from = None;
@@ -362,7 +405,7 @@ fn list(
                 if repo_quants(&files).is_empty() {
                     anyhow::bail!("{}", no_gguf(repo));
                 }
-                plan_repo_quants(hub, &pinned, &files, &hw.snap, &hw.gpu, &hw.req)
+                plan_repo_quants(hub, &pinned, &files, &hw.snap, &hw.gpu, &hw.req, &hw.known)
             });
         let plan = match planned {
             Ok(p) => p,
@@ -374,12 +417,13 @@ fn list(
             }
         };
         if i == 0 {
-            title = plan.model.name.clone();
+            title = Some(title_of(&plan.model, &spec.repo));
             if plan.rows.iter().any(|r| !r.exact) {
                 estimated_from = Some(plan.base.label.clone());
             }
         }
         rows.extend(plan.rows.iter().map(|r| {
+            let score = r.score(hw.goal);
             (
                 r.clone(),
                 QuantRow {
@@ -392,9 +436,15 @@ fn list(
                     reason: reason(r),
                     exact: r.exact,
                     tok_s_x10: r.tok_s_x10,
+                    speed_source: r.speed_source,
+                    params_active: r.params_active,
+                    n_cpu_moe: r.n_cpu_moe,
                     recommended: false,
                     on_disk: on_disk(cache, repo, &r.file),
+                    disk: disk.check(missing_hf(cache, repo, &r.files)),
                     tags: Vec::new(),
+                    fields: score.as_ref().into(),
+                    score,
                 },
             )
         }));
@@ -404,7 +454,7 @@ fn list(
         (a.size_bytes, &a.repo, &a.file).cmp(&(b.size_bytes, &b.repo, &b.file))
     });
     let (planned, mut rows): (Vec<RepoRow>, Vec<QuantRow>) = rows.into_iter().unzip();
-    if let Some(best) = best_fit(&planned) {
+    if let Some(best) = best_of(&planned, &rows, hw.goal, |r| !r.disk.too_large()) {
         rows[best].recommended = true;
     }
     let repos = {
@@ -433,11 +483,35 @@ fn list(
             })
             .collect(),
         hw: hw.label.clone(),
+        disk: disk.line(),
         warnings: Vec::new(),
+        speed_notes: hw.known.notes(rows.iter().map(|r| r.speed_source)),
         rows,
         estimated_from,
         skipped,
     })
+}
+
+/// The model's name; for a mixture-of-experts model also its parameters.
+fn title_of(m: &loadmaster_model::ModelInfo, repo: &str) -> String {
+    let name = m.name.as_deref().unwrap_or(repo);
+    let active = m.params_active();
+    match explain::params(active.map(|_| m.params_total()), active) {
+        Some(p) => format!("{name}  ·  {p}"),
+        None => name.to_owned(),
+    }
+}
+
+/// The row to recommend among those that `may` be: it must fit on the disk too.
+fn best_of(
+    planned: &[RepoRow],
+    rows: &[QuantRow],
+    goal: Goal,
+    may: impl Fn(&QuantRow) -> bool,
+) -> Option<usize> {
+    let index: Vec<usize> = (0..rows.len()).filter(|&i| may(&rows[i])).collect();
+    let among: Vec<RepoRow> = index.iter().map(|&i| planned[i].clone()).collect();
+    best_fit(&among, goal).map(|i| index[i])
 }
 
 /// Why a quant does not fit, from the budget its closest configuration exceeds.
@@ -467,54 +541,60 @@ fn on_disk(cache: &Path, repo: &str, file: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn table(l: &Listing) -> String {
+/// Print the list, and with `--explain` how each score was made.
+fn show(args: &Args, l: &Listing) {
+    let mut out = table(l, crate::ui::columns(std::io::stdout()));
+    if args.explain {
+        for (name, r) in l.names.iter().zip(&l.rows) {
+            out.push_str(&score_table::explain(name, r.score.as_ref()));
+        }
+    }
+    crate::ui::print(&out);
+}
+
+/// The list as a table. A terminal of `width` columns that is too narrow for the score parts
+/// gets the total only, and a note.
+fn table(l: &Listing, width: Option<usize>) -> String {
     let style = crate::ui::style();
-    let (fit, tok_s) = (QuantRow::fit_text, QuantRow::speed_text);
-    let width = |cells: &dyn Fn(&QuantRow) -> String, min: usize| {
-        l.rows
-            .iter()
-            .map(|r| cells(r).chars().count())
-            .max()
-            .unwrap_or(0)
-            .max(min)
+    let col = |head: &str, right: bool, cell: &dyn Fn(usize, &QuantRow) -> String| {
+        let cells: Vec<String> = l.rows.iter().enumerate().map(|(i, r)| cell(i, r)).collect();
+        Column::new(head, right, cells)
     };
-    let nw = l
-        .names
-        .iter()
-        .map(|n| n.chars().count())
-        .max()
-        .unwrap_or(0)
-        .max(4);
-    let (fw, tw) = (width(&fit, 3), width(&tok_s, 5));
-    let iw = l.rows.len().to_string().len();
-    let mut out = format!("{}  ·  {}  ·  {}\n\n", style.bold(&l.title), l.count, l.hw);
-    out.push_str(
-        format!(
-            "{:>iw$}  {:<nw$}  {:>9}  {:<fw$}  {:>tw$}",
-            "#", l.column, "SIZE", "FIT", "TOK/S"
-        )
-        .trim_end(),
-    );
+    let mut cols = vec![
+        col("#", true, &|i, _| (i + 1).to_string()),
+        col("SCORE", true, &|_, r| {
+            score_table::score_cell(r.score.as_ref())
+        }),
+        col(l.column, false, &|i, _| l.names[i].clone()),
+        col("SIZE", true, &|_, r| size(r.size_bytes)),
+        col("FIT", false, &|_, r| r.fit_text()),
+        col("TOK/S", true, &|_, r| r.speed_text()),
+        col(score_table::PARTS, true, &|_, r| {
+            score_table::parts_cell(r.score.as_ref())
+        }),
+        col("", false, &|_, r| {
+            match (r.recommended, r.on_disk) {
+                (true, true) => "← recommended, on disk",
+                (true, false) => "← recommended",
+                (false, true) => "on disk",
+                (false, false) => "",
+            }
+            .to_owned()
+        }),
+    ];
+    let hidden = score_table::drop_parts(&mut cols, width);
+    let mut out = format!("{}  ·  {}  ·  {}\n", style.bold(&l.title), l.count, l.hw);
+    if let Some(d) = &l.disk {
+        out.push_str(&format!("{d}\n"));
+    }
+    out.push('\n');
+    out.push_str(&Column::line(&cols, None));
     out.push('\n');
     for (i, r) in l.rows.iter().enumerate() {
-        let line = format!(
-            "{:>iw$}  {:<nw$}  {:>9}  {:<fw$}  {:>tw$}",
-            i + 1,
-            l.names[i],
-            size(r.size_bytes),
-            fit(r),
-            tok_s(r)
-        );
-        let marks = match (r.recommended, r.on_disk) {
-            (true, true) => "  ← recommended, on disk",
-            (true, false) => "  ← recommended",
-            (false, true) => "  on disk",
-            (false, false) => "",
-        };
-        let line = format!("{}{marks}", line.trim_end());
+        let line = Column::line(&cols, Some(i));
         if r.recommended {
             out.push_str(&style.bold(&line));
-        } else if r.fit == "no" {
+        } else if r.fit == "no" || r.disk.too_large() {
             out.push_str(&style.dim(&line));
         } else {
             out.push_str(&line);
@@ -522,10 +602,21 @@ fn table(l: &Listing) -> String {
         out.push('\n');
     }
     out.push('\n');
+    if let Some(note) = hidden {
+        out.push_str(&style.dim(&note));
+        out.push('\n');
+    }
     if let Some(base) = &l.estimated_from {
         out.push_str(&style.dim(&format!(
             "~ = planned from the {base} header, scaled to that file's size\n"
         )));
+    }
+    if l.rows.iter().any(|r| r.n_cpu_moe.is_some()) {
+        out.push_str(&style.dim(EXPERTS_NOTE));
+    }
+    for note in l.speed_notes.lines() {
+        out.push_str(&style.dim(note));
+        out.push('\n');
     }
     for w in &l.warnings {
         out.push_str(&format!("{} {w}\n", style.yellow("!")));
@@ -784,6 +875,10 @@ fn download(
     let style = crate::ui::style();
     let (fit, warning) = check_fit(args, &sel.info)?;
     warn_fit(fit, warning.as_ref());
+    if !args.force {
+        let need = missing_hf(cache, repo, &sel.files);
+        Disk::at(cache.to_owned()).refuse(need)?;
+    }
     let total = sel.total_bytes();
     eprintln!(
         "pulling hf://{repo}/{file}: {} file{}, {} into {}",

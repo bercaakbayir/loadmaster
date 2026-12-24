@@ -6,11 +6,12 @@ downloads the one you pick.
 ```console
 $ lm pull hf://unsloth/Qwen3-8B-GGUF --pretend "rtx 4090"
 Qwen3 8B  ·  3 quants  ·  RTX 4090 (pretend), 23.5 GiB usable
+disk: 120.0 GiB free in ~/.cache/huggingface/hub
 
-#  FILE                       SIZE  FIT                                TOK/S
-1  Qwen3-8B-Q4_K_M.gguf    4.7 GiB  ✓ gpu                             ~65-81
-2  Qwen3-8B-Q8_0.gguf      8.1 GiB  ✓ ~gpu                            ~53-64  ← recommended
-3  Qwen3-8B-BF16.gguf     30.4 GiB  ✗ ~needs 9.2 GiB more GPU memory       -
+#  SCORE  FILE                       SIZE  FIT                                 TOK/S  FIT/SPEED/CTX/CAP
+1     66  Qwen3-8B-Q4_K_M.gguf    4.7 GiB  ✓ gpu                              ~66-83      100/100/86/41
+2     67  Qwen3-8B-Q8_0.gguf      8.1 GiB  ✓ ~gpu                             ~53-65      100/100/86/42  ← recommended
+3      -  Qwen3-8B-BF16.gguf     30.4 GiB  ✗ ~needs 9.2 GiB more GPU memory        -                  -
 
 ~ = planned from the Q4_K_M header, scaled to that file's size
 Download which quant? [1-3, Enter = 2 (recommended), q = quit]:
@@ -40,9 +41,22 @@ Download which quant? [1-3, Enter = 2 (recommended), q = quit]:
 - **`~`** marks an estimate. `pull` reads one header per repo (Q4_K_M, else the median
   quant) and scales it to the size of each other file. This is the same table that
   `lm plan hf://org/repo` prints.
-- **TOK/S** is the speed estimate of `plan` at the planned context ([speed.md](speed.md)).
-- **`← recommended`** is the quant `plan` calls the best fit: the largest that runs entirely
-  on the GPU at a usable speed.
+- **FIT** says `experts on CPU` for a mixture-of-experts model that keeps expert weights in RAM.
+  The title shows its total and active parameters ([suggest.md](suggest.md)).
+- **`✗ disk: needs 8.1 GiB, 3.0 GiB free`** marks a quant that is larger than the free space of
+  the disk it goes to. The line under the title shows that space. The projector counts, and the
+  bytes that are on the disk already do not. Such a quant is never the recommended one.
+- **TOK/S** is the speed estimate of `plan` at the planned context. A star marks a speed that
+  `lm bench` measured on this machine ([speed.md](speed.md)).
+- **SCORE** is from 0 to 100, and the last column shows its parts: fit, speed, context and
+  capability. For row 2: 15% x 100 + 20% x 100 + 10% x 86 + 55% x 42 = 66.7, so 67.
+  `--for speed` and `--for capability` change the weights, and `--explain` shows every input.
+  A quant that does not fit has no score. A narrow terminal shows the score without its parts.
+  What each part means: [suggest.md](suggest.md#the-score).
+- **`← recommended`** is the largest quant whose score is within 2 points of the best. The
+  estimates cannot tell quants that close apart. A quant that needs CPU offload, or that is
+  under 5 tok/s, is recommended only when no other quant fits. With `--for balanced` it is the
+  quant that `plan` calls the best fit.
 - **`on disk`** marks a quant that is already in the Hugging Face hub cache.
 - **`--all-repos`** adds the other GGUF repos that quantize the same base model (the 12
   most downloaded). Each repo costs one file list and one header. A repo that cannot be
@@ -56,9 +70,11 @@ cache.
 1. `pull` resolves the branch to a commit, so every file comes from the same revision.
 2. `pull` reads the header of the chosen quant and checks the fit. A model that does not
    fit gives a warning first, then the download starts. Stop it with Ctrl-C.
-3. `pull` downloads every part of a split model (`-00001-of-00003.gguf`), and the vision or
+3. `pull` checks the free disk space. When the missing bytes do not fit, it stops before the
+   download and says how much to free. `--force` starts the download anyway.
+4. `pull` downloads every part of a split model (`-00001-of-00003.gguf`), and the vision or
    audio projector (`mmproj-*.gguf`) that `plan` pairs with the model.
-4. `pull` checks the size and the sha256 of each file against the Hub's listing. A file
+5. `pull` checks the size and the sha256 of each file against the Hub's listing. A file
    with a wrong hash is deleted and the command fails.
 
 **Where the files go.** Into the Hugging Face hub cache (`$HF_HUB_CACHE`, else
@@ -82,19 +98,24 @@ run `hf auth login`). Without a token, `pull` says that `HF_TOKEN` is not set.
 {
   "repo": "unsloth/Qwen3-8B-GGUF",
   "hardware": "RTX 4090 (pretend), 23.5 GiB usable",
+  "for": "balanced",
   "quants": [
     {
       "repo": "unsloth/Qwen3-8B-GGUF", "revision": "<commit>",
       "file": "Qwen3-8B-Q4_K_M.gguf", "quant": "Q4_K_M", "size_bytes": 5027783488,
       "fit": "gpu", "exact": true, "tok_s_x10": [650, 810],
-      "recommended": false, "on_disk": true
+      "recommended": false, "on_disk": true,
+      "disk_need_bytes": 0, "disk_free_bytes": 128849018880, "fits_disk": true,
+      "score": 66,
+      "score_parts": {"fit": 100, "speed": 100, "context": 86, "capability": 41},
+      "score_inputs": {"params": 8190735360, "bits_x100": 489, "...": "..."}
     }
   ],
   "skipped": []
 }
 ```
 
-A quant that does not fit has `"fit": "no"` and a `"reason"`.
+A quant that does not fit has `"fit": "no"`, a `"reason"`, and `null` for the three score fields.
 
 A finished pull prints the result:
 
@@ -146,7 +167,7 @@ llama3.2  ·  63 tags, 60 models  ·  RTX 4090 (pretend), 23.5 GiB usable
   download.
 - **`~`** marks an estimate, as above. `pull` reads one header per group of tags that differ
   only in the quant.
-- **`← recommended`** is the largest that runs on the GPU at a usable speed. A `text` or
+- **`← recommended`** is chosen by score, as above. A `text` or
   `base` tag (it completes text, it does not chat) and a model that only Ollama runs are
   never recommended.
 - A tag with no GGUF file (a cloud model, or Ollama's own format) is named under the table.
@@ -189,8 +210,6 @@ question, or a "no").
 
 - `pull` downloads GGUF quants. For vLLM and exl3 the quant is a whole repo or branch: use
   `hf download org/repo`, then `lm plan org/repo --runtime vllm`.
-- `pull` does not check free disk space before it starts. A full disk stops the download
-  with the system's error, and the partial file stays for a resume.
 - Two `pull` commands for the same file at the same time are not guarded against each
   other.
 

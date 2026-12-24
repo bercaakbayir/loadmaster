@@ -20,7 +20,8 @@ pub fn activation_bytes(model: &ModelInfo) -> u64 {
 }
 
 /// KV bytes for one sequence of `ctx` tokens. Sliding-window layers keep at most the
-/// window (vLLM's hybrid allocator); recurrent layers keep no KV but a fixed state, counted
+/// window (vLLM's hybrid allocator); a layer that shares the cache of another allocates
+/// nothing (`get_kv_cache_layer_configs` in vllm/v1/worker/gpu/attn_utils.py at 97a48ea2); recurrent layers keep no KV but a fixed state, counted
 /// at f32 (an upper bound for vLLM, unvalidated).
 pub fn kv_bytes(model: &ModelInfo, ctx: u32, kv: KvType) -> u64 {
     let ctx = u64::from(ctx.next_multiple_of(BLOCK));
@@ -31,6 +32,7 @@ pub fn kv_bytes(model: &ModelInfo, ctx: u32, kv: KvType) -> u64 {
     model
         .layers
         .iter()
+        .filter(|l| !l.kv_shared)
         .map(|l| {
             let tokens = match (l.swa, model.swa_window) {
                 (true, Some(w)) => ctx.min(u64::from(w)),
@@ -132,8 +134,10 @@ pub(crate) fn plan(
     // Per GPU: a 1/tp shard of the weights, plus the activation reserve and the vision
     // tower, which every rank holds.
     let fixed = weights / tp as u64 + activation + mm.as_ref().map_or(0, |t| t.bytes);
-    // KV pool across the group, divided by how many times KV heads are replicated.
-    let n_kv = u64::from(model.n_head_kv.max(1));
+    // KV pool across the group, divided by how many times KV heads are replicated. Layers can
+    // differ (Gemma 4); the ones with the fewest heads replicate most, and hold most KV at a
+    // long context.
+    let n_kv = u64::from(model.n_head_kv_min.max(1));
     let kv_per_rank = (n_kv / tp as u64).max(1);
     let kv_budget = pool.saturating_sub(fixed) * tp as u64 * n_kv / (kv_per_rank * tp as u64);
 
@@ -282,11 +286,18 @@ pub(crate) fn plan(
         key: "kv",
         bytes: kv_budget,
         detail: format!(
-            "KV pool {}: what --gpu-memory-utilization 0.{util_x100:02} leaves; {} tokens of {} KV fit, one {ctx}-token sequence needs {}",
+            "KV pool {}: what --gpu-memory-utilization 0.{util_x100:02} leaves; {} tokens of {} KV fit, one {ctx}-token sequence needs {}{}",
             gib(kv_budget),
             max,
             kv_name(kv),
-            gib(kv_bytes(model, ctx, kv))
+            gib(kv_bytes(model, ctx, kv)),
+            match model.layers.iter().filter(|l| l.kv_shared).count() {
+                0 => String::new(),
+                n => format!(
+                    "; {n} of {} layers share the KV of earlier layers",
+                    model.n_layer
+                ),
+            }
         ),
     });
     terms.push(headroom_term);
@@ -342,6 +353,7 @@ pub(crate) fn plan(
         },
         devices: Vec::new(),
         speed: None,
+        speed_source: Default::default(),
         slots: None,
     };
     plan.argv = emit::vllm::argv(&plan, util_x100);
@@ -360,8 +372,22 @@ mod tests {
             k_dim: 1024,
             v_dim: 1024,
             swa,
+            kv_shared: false,
             recurrent_bytes: 0,
         }
+    }
+
+    /// Gemma 4 E2B: 12 sliding layers of 256 at window 512 and 3 global ones of 512 have a
+    /// cache; the other 20 layers share.
+    #[test]
+    fn shared_layers_take_no_kv() {
+        let dir = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/hf/gemma-4-E2B-it"
+        );
+        let m = ModelInfo::open(dir).unwrap();
+        let want = 12 * 512 * (256 + 256) * 2 + 3 * 32768 * (512 + 512) * 2;
+        assert_eq!(kv_bytes(&m, 32768, KvType::F16), want);
     }
 
     #[test]

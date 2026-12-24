@@ -37,6 +37,8 @@ enum Command {
         #[arg(long)]
         wide: bool,
         #[command(flatten)]
+        state: cmd::StateArgs,
+        #[command(flatten)]
         hw: HwArgs,
     },
     /// Manage your local models in one screen: what fits and how fast, the running server
@@ -56,11 +58,13 @@ enum Command {
         #[arg(long)]
         json: bool,
         #[command(flatten)]
+        speed: cmd::measured::SpeedArgs,
+        #[command(flatten)]
         hw: HwArgs,
     },
     /// Compute the memory budget and the exact launch command for a model.
     Plan(PlanArgs),
-    /// Search the Hugging Face Hub for models that run on this machine, best fit first.
+    /// Search the Hugging Face Hub for models that run on this machine, best score first.
     Suggest(SuggestArgs),
     /// Scan, plan the chosen models, and write models.lock.
     Init(InitArgs),
@@ -372,6 +376,8 @@ struct PlanArgs {
     #[arg(long, default_value = loadmaster_lock::FILE_NAME)]
     lock: PathBuf,
     #[command(flatten)]
+    speed: cmd::measured::SpeedArgs,
+    #[command(flatten)]
     hw: HwArgs,
 }
 
@@ -395,6 +401,12 @@ struct SuggestArgs {
     /// Which models the Hub lists first.
     #[arg(long, value_enum, default_value_t = SuggestSort::Trending)]
     sort: SuggestSort,
+    /// What the score favours: the weights of its parts.
+    #[arg(long = "for", value_enum, default_value_t = For::Balanced)]
+    goal: For,
+    /// Show every input of each score.
+    #[arg(long)]
+    explain: bool,
     /// Rows to show.
     #[arg(long, default_value_t = 10)]
     limit: usize,
@@ -404,6 +416,13 @@ struct SuggestArgs {
     /// Also list models that do not fit.
     #[arg(long)]
     all: bool,
+    /// Hide models that are larger than the free disk space.
+    #[arg(long)]
+    fits_disk: bool,
+    /// Compare with a model you run (a name from `loadmaster scan`, a file, or `hf://...`):
+    /// list lighter models, and stronger ones that need the same memory.
+    #[arg(long, value_name = "MODEL")]
+    instead_of: Option<String>,
     /// Include repos by anyone, not just known quantizers (ggml-org, unsloth, bartowski,
     /// lmstudio-community) and the model's own maker.
     #[arg(long)]
@@ -414,6 +433,8 @@ struct SuggestArgs {
     #[arg(long)]
     json: bool,
     #[command(flatten)]
+    speed: cmd::measured::SpeedArgs,
+    #[command(flatten)]
     hw: HwArgs,
 }
 
@@ -423,6 +444,24 @@ enum SuggestKind {
     Vision,
     Audio,
     Embed,
+}
+
+/// What a score favours (`--for`).
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum For {
+    Balanced,
+    Speed,
+    Capability,
+}
+
+impl From<For> for loadmaster_plan::score::Goal {
+    fn from(f: For) -> Self {
+        match f {
+            For::Balanced => Self::Balanced,
+            For::Speed => Self::Speed,
+            For::Capability => Self::Capability,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -498,10 +537,11 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             path,
             json,
             wide,
+            state,
             hw,
-        } => cmd::scan::run(path, json, wide, &hw),
+        } => cmd::scan::run(path, json, wide, state, &hw),
         Command::Tui { path, lock, hw } => cmd::tui::run(path, lock.lock, &hw),
-        Command::Gpu { json, hw } => cmd::gpu::run(json, &hw),
+        Command::Gpu { json, speed, hw } => cmd::gpu::run(json, &speed, &hw),
         Command::Plan(args) if !args.more_models.is_empty() => cmd::plan_set::run(args),
         Command::Plan(args) if args.update => cmd::lock::update(args),
         Command::Plan(args) => cmd::plan::run(args),

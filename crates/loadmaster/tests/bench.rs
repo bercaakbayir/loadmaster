@@ -17,10 +17,14 @@ fn workspace() -> PathBuf {
 
 /// A `llama-server` stand-in: the fake runtime at a fixed speed.
 fn runtime(dir: &Path, extra: &str) -> PathBuf {
+    runtime_at(dir, "41.2", extra)
+}
+
+fn runtime_at(dir: &Path, gen_tok_s: &str, extra: &str) -> PathBuf {
     let p = dir.join("llama-server.sh");
     std::fs::write(
         &p,
-        format!("#!/bin/sh\nexec {BIN} __fake-runtime --speed 1830,41.2 {extra} \"$@\"\n"),
+        format!("#!/bin/sh\nexec {BIN} __fake-runtime --speed 1830,{gen_tok_s} {extra} \"$@\"\n"),
     )
     .unwrap();
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -216,4 +220,85 @@ fn a_model_that_does_not_load_is_an_error_with_the_log() {
     assert!(stderr.contains("did not load (oom"), "{stderr}");
     assert!(stderr.contains("runtime log:"), "{stderr}");
     assert!(!home.path().join("state/state.db").exists());
+}
+
+/// After a bench run, the other commands show the measured speed for that file, and correct
+/// the estimates of the others (ADR 0036).
+#[test]
+fn a_bench_result_is_the_speed_that_plan_and_scan_show() {
+    let home = tempfile::tempdir().unwrap();
+    let rt = runtime_at(home.path(), "150", "");
+    let mut card = FakeHw::rtx_4090();
+    card.0.gpus[0].bandwidth_bytes_s = Some(1_008_000_000_000);
+    let hw = hw(home.path(), card);
+    let hw = hw.to_str().unwrap();
+    let ok = |args: &[&str]| {
+        let o = run(home.path(), args);
+        let (stdout, stderr) = text(&o);
+        assert_eq!(o.status.code(), Some(0), "{stdout}{stderr}");
+        stdout
+    };
+    let gemma = "fixtures/gguf/gemma-3-12b/gemma-3-12b-it-Q4_K_M.gguf";
+    let plan = |model: &str, extra: &[&str]| {
+        let args = ["plan", model, "--ctx", "8192", "--hw-file", hw];
+        ok(&[&args[..], extra].concat())
+    };
+    let scan = |extra: &[&str]| {
+        let args = ["scan", "--path", "fixtures/gguf/qwen3-8b", "--hw-file", hw];
+        ok(&[&args[..], extra].concat())
+    };
+    let before = (
+        plan(QWEN3_8B, &[]),
+        plan(gemma, &[]),
+        scan(&[]),
+        scan(&["--json"]),
+    );
+    assert!(before.0.contains("(estimate)"), "{}", before.0);
+    assert!(!before.2.contains("TOK/S") && !before.3.contains("tok_s"));
+    assert!(!ok(&["gpu", "--hw-file", hw]).contains("corrected"));
+
+    ok(&[
+        "bench",
+        QWEN3_8B,
+        "--ctx",
+        "4096,8192",
+        "--repeat",
+        "1",
+        "--runtime-bin",
+        rt.to_str().unwrap(),
+        "--hw-file",
+        hw,
+    ]);
+
+    let p = plan(QWEN3_8B, &[]);
+    assert!(p.contains("150 tok/s (measured on this machine"), "{p}");
+    let v: serde_json::Value = serde_json::from_str(&plan(QWEN3_8B, &["--json"])).unwrap();
+    assert_eq!(v["plan"]["speed_source"], "measured");
+    assert_eq!(v["plan"]["speed"]["measured"]["tok_s_x10"][0], 1500);
+
+    let s = scan(&[]);
+    assert!(
+        s.contains("TOK/S") && s.contains("150*") && s.contains("* = tok/s measured"),
+        "{s}"
+    );
+    let v: serde_json::Value = serde_json::from_str(&scan(&["--json"])).unwrap();
+    assert!(
+        v.to_string().contains("\"speed_source\":\"measured\""),
+        "{v}"
+    );
+
+    // Another model: its estimate is corrected, and says so.
+    let g = plan(gemma, &[]);
+    assert!(
+        g.contains("(estimate, corrected x1.") && g != before.1,
+        "{g}"
+    );
+    assert_eq!(plan(gemma, &["--no-calibration"]), before.1);
+    let gpu = ok(&["gpu", "--hw-file", hw]);
+    assert!(gpu.contains("from 1 bench run of 1 model"), "{gpu}");
+    assert!(!ok(&["gpu", "--no-calibration", "--hw-file", hw]).contains("corrected"));
+
+    // Hardware that is not this machine has no measurements.
+    let other = ok(&["plan", QWEN3_8B, "--ctx", "8192", "--pretend", "rtx 4090"]);
+    assert!(other.contains("(estimate)"), "{other}");
 }

@@ -127,6 +127,9 @@ pub struct Config {
     /// A chat completion waits this long before it answers, and a streamed one again
     /// before each event: a stand-in for generation time.
     pub reply_delay: std::time::Duration,
+    /// A chat completion waits until this file exists before it answers, so a test decides
+    /// how long the request runs.
+    pub reply_when: Option<std::path::PathBuf>,
 }
 
 impl Default for Config {
@@ -139,6 +142,7 @@ impl Default for Config {
             speed: (1000.0, 50.0),
             pace: false,
             reply_delay: std::time::Duration::ZERO,
+            reply_when: None,
         }
     }
 }
@@ -507,6 +511,11 @@ async fn chat(State(f): St, axum::Json(req): axum::Json<Value>) -> Response {
     let stream = req["stream"].as_bool().unwrap_or(false);
     if !f.cfg.reply_delay.is_zero() {
         tokio::time::sleep(f.cfg.reply_delay).await;
+    }
+    if let Some(gate) = &f.cfg.reply_when {
+        while !gate.exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
     }
     let reply = decide(&f, &req);
     if f.cfg.pace && matches!(reply, Reply::Text { .. }) {

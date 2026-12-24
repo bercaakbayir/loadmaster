@@ -275,8 +275,8 @@ mod server {
     use super::super::super::tests::{at_home, real_app, wait, wait_for};
     use super::*;
 
-    /// A lockfile with one model on the fake runtime, on a free port.
-    fn ready_to_start(home: &Path) -> (App, String) {
+    /// A lockfile with one model on the fake runtime, which also gets `flags`, on a free port.
+    fn ready_to_start(home: &Path, flags: [&str; 2]) -> (App, String) {
         let mut a = real_app(home);
         press(&mut a, KeyCode::Right);
         for _ in 0..2 {
@@ -288,9 +288,7 @@ mod server {
         let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         lock.proxy.listen = free.local_addr().unwrap().to_string();
         lock.models[0].runtime_bin = a.runtime_bin.clone();
-        lock.models[0]
-            .flags
-            .extend(["--reply-delay", "1"].map(str::to_owned));
+        lock.models[0].flags.extend(flags.map(str::to_owned));
         let name = lock.models[0].name.clone();
         lock.groups.push(loadmaster_lock::Group {
             name: "desk".into(),
@@ -307,7 +305,10 @@ mod server {
             "served::tests::server::start_load_ask_unload_and_stop",
             |_| Vec::new(),
             |home| {
-                let (mut a, name) = ready_to_start(home);
+                // The answer waits for this file, so the request runs until a status poll
+                // has shown it.
+                let gate = home.join("answer-now");
+                let (mut a, name) = ready_to_start(home, ["--reply-when", gate.to_str().unwrap()]);
                 press(&mut a, KeyCode::Char('u'));
                 shows(&mut a, &["group desk", "on its first request"]);
                 press(&mut a, KeyCode::Enter);
@@ -328,6 +329,7 @@ mod server {
                     r.send().unwrap().status().as_u16()
                 });
                 wait_for(&mut a, "working · 1 request");
+                std::fs::write(&gate, "").unwrap();
                 assert_eq!(ask.join().unwrap(), 200);
                 wait(&mut a, "answer", |a| {
                     let finished = |l: &Logged| matches!(l.event, Event::Finished { .. });
@@ -353,7 +355,7 @@ mod server {
             "served::tests::server::a_group_loads_together_and_a_second_stop_is_at_once",
             |_| Vec::new(),
             |home| {
-                let (mut a, name) = ready_to_start(home);
+                let (mut a, name) = ready_to_start(home, ["--reply-delay", "1"]);
                 press(&mut a, KeyCode::Char('u'));
                 press(&mut a, KeyCode::Down);
                 press(&mut a, KeyCode::Enter);
@@ -388,7 +390,7 @@ mod server {
             "served::tests::server::a_server_that_does_not_start_shows_why",
             |_| Vec::new(),
             |home| {
-                let (mut a, _) = ready_to_start(home);
+                let (mut a, _) = ready_to_start(home, ["--reply-delay", "1"]);
                 let listen = a.served.lock.as_ref().unwrap().proxy.listen.clone();
                 // Someone else has the port, and is no loadmaster.
                 let _taken = std::net::TcpListener::bind(listen).unwrap();

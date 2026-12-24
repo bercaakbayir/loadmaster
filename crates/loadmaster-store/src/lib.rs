@@ -8,7 +8,7 @@
 //! [`pull`] is the one part that writes model files: it downloads into the store the caller
 //! names. [`gc`] finds duplicate files, and changes them only through [`gc::reclaim`].
 //! [`disk`] tells how much space is free where the stores are, and [`usage`] how much the
-//! models take.
+//! models take. [`remove`] deletes a model, only through [`remove::apply`].
 
 pub mod disk;
 pub mod gc;
@@ -20,6 +20,7 @@ pub mod pull;
 pub mod quants;
 pub mod remote;
 pub mod remote_ollama;
+pub mod remove;
 pub mod upstream;
 pub mod usage;
 

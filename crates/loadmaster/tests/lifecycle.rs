@@ -441,3 +441,324 @@ fn history_shows_projects_by_model_and_how_often() {
         "{v:#}"
     );
 }
+
+/// Every path under the home directory except the state, with the length of each file.
+fn tree(m: &Machine) -> Vec<(PathBuf, u64)> {
+    fn add(dir: &Path, out: &mut Vec<(PathBuf, u64)>) {
+        for e in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
+            let meta = e.symlink_metadata().unwrap();
+            out.push((e.clone(), if meta.is_dir() { 0 } else { meta.len() }));
+            if meta.is_dir() && !e.ends_with("state") {
+                add(&e, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    add(m.home.path(), &mut out);
+    out.sort();
+    out
+}
+
+/// The names that `scan` lists. It must report nothing broken.
+fn scanned(m: &Machine) -> Vec<String> {
+    let v = m.json(&["scan", "--path", "models", "--json"]);
+    assert_eq!(v["issues"], serde_json::json!([]), "{v:#}");
+    let models = v["models"].as_array().unwrap();
+    assert!(models.iter().all(|m| m["error"].is_null()), "{v:#}");
+    let names = models
+        .iter()
+        .map(|m| m["name"].as_str().unwrap().to_owned());
+    names.collect()
+}
+
+#[test]
+fn rm_shows_first_and_deletes_only_after_a_yes() {
+    let m = Machine::new();
+    m.lock(&[("other", "models/none.gguf")]);
+    let before = tree(&m);
+    // A dry run, and a run with nobody to ask.
+    let (code, out, _) = m.run(&["rm", QWEN_NAME, "--dry-run"]);
+    assert_eq!(code, Some(0));
+    for want in ["blobs/q4", "snapshots/rev1", "frees", "nothing was removed"] {
+        assert!(out.contains(want), "no `{want}` in:\n{out}");
+    }
+    let v = m.json(&["rm", QWEN_NAME, "gemma:a", "--dry-run", "--json"]);
+    assert!(v["freed_bytes"].as_u64().unwrap() > len(QWEN));
+    let (code, out, err) = m.run(&["rm", QWEN_NAME]);
+    assert_eq!(code, Some(3), "{out}{err}");
+    assert!(err.contains("pass --yes"), "{err}");
+    let (code, _, _) = m.run(&["rm", "--unused", "30", "--dry-run"]);
+    assert_eq!(
+        code,
+        Some(3),
+        "no history yet: nothing is known to be unused"
+    );
+    // Not a model, and a name that could be two.
+    assert_eq!(m.run(&["rm", "nope", "--yes"]).0, Some(3));
+    let (code, _, err) = m.run(&["rm", "sha256-model", "--yes"]);
+    assert_eq!(code, Some(3));
+    assert!(err.contains("gemma:a") && err.contains("gemma:b"), "{err}");
+    let without_state = |t: Vec<(PathBuf, u64)>| -> Vec<_> {
+        t.into_iter()
+            .filter(|(p, _)| !p.ends_with("state"))
+            .collect()
+    };
+    assert_eq!(without_state(tree(&m)), without_state(before));
+
+    // The last model of the repo takes the whole repo with it.
+    let v = m.json(&["rm", QWEN_NAME, "--yes", "--json"]);
+    assert_eq!(v["failed"], serde_json::json!([]));
+    assert!(v["freed_bytes"].as_u64().unwrap() >= len(QWEN) + 1000);
+    assert!(
+        !m.at(".cache/huggingface/hub/models--fx--qwen-GGUF")
+            .exists()
+    );
+    assert!(!scanned(&m).contains(&QWEN_NAME.to_owned()));
+}
+
+#[test]
+fn rm_of_one_ollama_tag_keeps_the_blob_of_the_other() {
+    let m = Machine::new();
+    m.lock(&[]);
+    let v = m.json(&["rm", "gemma:a", "--yes", "--json"]);
+    let shared = named_path(&v["kept"], "sha256-model");
+    assert_eq!(shared["used_by"], serde_json::json!(["gemma:b"]));
+    assert!(v["freed_bytes"].as_u64().unwrap() < 1000, "{v:#}");
+    assert!(!m.tag("a").exists());
+    assert!(
+        !m.ollama("blobs/sha256-ta").exists(),
+        "only gemma:a used it"
+    );
+    for blob in ["model", "tb", "cfg", "orphan"] {
+        assert!(m.ollama(&format!("blobs/sha256-{blob}")).exists(), "{blob}");
+    }
+    // The other tag still works: it plans from the same file.
+    assert!(scanned(&m).contains(&"gemma:b".to_owned()));
+    let (code, out, err) = m.run(&["plan", "gemma:b", "--pretend", "rtx 3090"]);
+    assert_eq!(code, Some(0), "{out}{err}");
+
+    // An unreadable manifest: nobody knows which blobs it needs.
+    write(&m.tag("broken"), b"{");
+    let (code, _, err) = m.run(&["rm", "gemma:b", "--yes"]);
+    assert_eq!(code, Some(3));
+    assert!(err.contains("broken"), "{err}");
+    assert!(m.ollama("blobs/sha256-model").exists() && m.tag("b").exists());
+    std::fs::remove_file(m.tag("broken")).unwrap();
+
+    // The last tag takes the blob, and leaves what is not its own.
+    m.json(&["rm", "gemma:b", "--yes", "--json"]);
+    assert!(!m.ollama("blobs/sha256-model").exists());
+    assert!(m.ollama("blobs/sha256-orphan").exists());
+    assert!(!scanned(&m).iter().any(|n| n.starts_with("gemma")));
+}
+
+fn named_path<'a>(list: &'a Value, end: &str) -> &'a Value {
+    let all = list.as_array().unwrap();
+    all.iter()
+        .find(|f| f["path"].as_str().unwrap().ends_with(end))
+        .unwrap_or_else(|| panic!("no {end} in {list:#}"))
+}
+
+#[test]
+fn rm_of_one_revision_keeps_the_blobs_of_the_other() {
+    let m = Machine::new();
+    m.lock(&[]);
+    let repo = m.at(".cache/huggingface/hub/models--fx--qwen-GGUF");
+    // Something that only the old revision has.
+    write(&repo.join("blobs/oldjson"), b"{\"old\":1}");
+    m.link(&repo, "rev1", "config.old.json", "oldjson");
+    let (code, _, err) = m.run(&["rm", QWEN_NAME, "--revision", "rev9", "--yes"]);
+    assert_eq!(code, Some(3));
+    assert!(err.contains("no revision `rev9`"), "{err}");
+    let v = m.json(&["rm", QWEN_NAME, "--revision", "old", "--yes", "--json"]);
+    assert_eq!(
+        named_path(&v["kept"], "blobs/q4")["used_by"],
+        serde_json::json!(["revision rev2"])
+    );
+    assert!(!repo.join("snapshots/rev1").exists() && !repo.join("refs/old").exists());
+    assert!(!repo.join("blobs/oldjson").exists());
+    assert!(repo.join("blobs/q4").exists() && repo.join("refs/main").exists());
+    assert!(scanned(&m).contains(&QWEN_NAME.to_owned()));
+
+    // A second quant in the repo: only the blob of the model that goes is deleted.
+    write(&repo.join("blobs/moe"), &fixture(DEEPSEEK));
+    m.link(&repo, "rev2", "Other-Q8_0.gguf", "moe");
+    m.json(&["rm", QWEN_NAME, "--yes", "--json"]);
+    assert!(!repo.join("blobs/q4").exists());
+    assert!(repo.join("blobs/moe").exists() && repo.join("blobs/readme").exists());
+    assert!(scanned(&m).contains(&"fx/qwen-GGUF/Other-Q8_0.gguf".to_owned()));
+}
+
+#[test]
+fn rm_looks_at_each_revision_that_goes() {
+    let m = Machine::new();
+    let repo = m.at(".cache/huggingface/hub/models--fx--qwen-GGUF");
+    // The same name in the old revision, with other bytes.
+    let old = repo.join("snapshots/rev1/Qwen3-8B-Q4_K_M.gguf");
+    std::fs::remove_file(&old).unwrap();
+    let mut bytes = fixture(QWEN);
+    bytes.push(0);
+    write(&repo.join("blobs/q4old"), &bytes);
+    m.link(&repo, "rev1", "Qwen3-8B-Q4_K_M.gguf", "q4old");
+    let new = repo.join("snapshots/rev2/Qwen3-8B-Q4_K_M.gguf");
+    m.lock(&[
+        ("main", new.to_str().unwrap()),
+        ("gemma", "ollama://gemma:b"),
+    ]);
+    m.used("gemma", 60);
+
+    // The one in models.lock would go too, also when only the other is unused.
+    let (code, _, err) = m.run(&["rm", QWEN_NAME, "--yes"]);
+    assert_eq!(code, Some(3));
+    assert!(err.contains("in models.lock as `main`"), "{err}");
+    let (code, _, err) = m.run(&["rm", "--unused", "30", "--yes"]);
+    assert_eq!(code, Some(1), "{err}");
+    assert!(err.contains("in models.lock as `main`"), "{err}");
+    assert!(new.exists() && old.exists());
+
+    // The old revision alone is not in models.lock.
+    let v = m.json(&["rm", QWEN_NAME, "--revision", "old", "--yes", "--json"]);
+    assert!(v["freed_bytes"].as_u64().unwrap() >= len(QWEN));
+    assert!(new.exists() && !old.exists() && !repo.join("blobs/q4old").exists());
+}
+
+#[test]
+fn rm_of_plain_files_takes_the_projector_and_nothing_else() {
+    let m = Machine::new();
+    m.lock(&[]);
+    // A second model beside the vision model: the projector stays for it.
+    let dir = m.at(".lmstudio/models/fx/moe-GGUF");
+    write(&dir.join("second.gguf"), &fixture(QWEN));
+    let v = m.json(&["rm", MOE_NAME, "--yes", "--json"]);
+    assert_eq!(v["freed_bytes"], len(MOE));
+    assert!(dir.join("mmproj-F16.gguf").exists());
+    m.json(&["rm", "fx/moe-GGUF/second.gguf", "--yes", "--json"]);
+    assert!(!m.at(".lmstudio/models/fx").exists());
+    assert!(m.at(".lmstudio/models").exists());
+
+    // One of two hard links: the bytes stay, and the output says why.
+    let v = m.json(&["rm", "deepseek.gguf", "--path", "models", "--yes", "--json"]);
+    assert_eq!(v["freed_bytes"], 0);
+    assert_eq!(v["kept"][0]["used_by"], serde_json::json!(["same.gguf"]));
+    // A symlink elsewhere to the file: it would lead nowhere.
+    symlink(m.at("models/same.gguf"), m.at("models/zz-link.gguf")).unwrap();
+    let (code, _, err) = m.run(&["rm", "same.gguf", "--path", "models", "--yes"]);
+    assert_eq!(code, Some(3));
+    assert!(err.contains("zz-link.gguf"), "{err}");
+    std::fs::remove_file(m.at("models/zz-link.gguf")).unwrap();
+    m.json(&["rm", "same.gguf", "--path", "models", "--yes", "--json"]);
+    assert_eq!(std::fs::read(m.at("models/notes.txt")).unwrap(), b"mine");
+
+    // A model directory: the files of the user in it stay.
+    let hf = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/hf/Qwen3-8B-AWQ");
+    for f in std::fs::read_dir(hf).unwrap().map(|f| f.unwrap().path()) {
+        let to = m.at("models/awq").join(f.file_name().unwrap());
+        write(&to, &std::fs::read(&f).unwrap());
+    }
+    write(&m.at("models/awq/results.csv"), b"mine");
+    m.json(&["rm", "awq", "--path", "models", "--yes", "--json"]);
+    let left: Vec<_> = std::fs::read_dir(m.at("models/awq")).unwrap().collect();
+    assert_eq!(left.len(), 1);
+    assert!(
+        scanned(&m)
+            .iter()
+            .all(|n| n.starts_with("gemma") || n == QWEN_NAME)
+    );
+}
+
+#[test]
+fn rm_refuses_a_locked_model_and_a_loaded_one() {
+    let m = Machine::new();
+    m.lock(&[("vision", "ollama://gemma:b")]);
+    let (code, _, err) = m.run(&["rm", "gemma:b", "--yes"]);
+    assert_eq!(code, Some(3));
+    assert!(err.contains("in models.lock as `vision`"), "{err}");
+    // One of two is locked: neither goes.
+    assert_eq!(m.run(&["rm", "gemma:a", "gemma:b", "--yes"]).0, Some(3));
+    assert!(m.tag("a").exists() && m.tag("b").exists());
+
+    // A server that has it loaded. `--force` does not help.
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        for mut s in server.incoming().flatten() {
+            let _ = s.read(&mut [0; 4096]);
+            let body = r#"[{"name":"vision","state":"ready"},{"name":"x","state":"stopped"}]"#;
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    let path = m.at("models.lock");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, text.replace("127.0.0.1:1", &address)).unwrap();
+    let (code, _, err) = m.run(&["rm", "gemma:b", "--force", "--yes"]);
+    assert_eq!(code, Some(3));
+    assert!(
+        err.contains("loaded in the running server as `vision`"),
+        "{err}"
+    );
+    assert!(m.tag("b").exists());
+
+    // Not loaded, and forced.
+    m.lock(&[("vision", "ollama://gemma:b")]);
+    let (code, out, err) = m.run(&["rm", "gemma:b", "--force", "--yes"]);
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert!(err.contains("models.lock still has vision"), "{err}");
+    assert!(!m.tag("b").exists());
+}
+
+#[test]
+fn rm_unused_removes_what_history_unused_lists() {
+    let m = Machine::new();
+    m.lock(&[
+        ("gemma", "ollama://gemma:b"),
+        ("qwen", &format!("hf://{QWEN_NAME}")),
+    ]);
+    m.used("gemma", 3);
+    m.used("qwen", 60);
+    let list = m.json(&["history", "--unused", "30", "--path", "models", "--json"]);
+    let listed = list["models"].as_array().unwrap();
+    let dry = m.json(&[
+        "rm",
+        "--unused",
+        "30",
+        "--path",
+        "models",
+        "--force",
+        "--dry-run",
+        "--json",
+    ]);
+    let names = |v: &Value| -> Vec<String> {
+        let all = v["models"].as_array().unwrap();
+        all.iter()
+            .map(|m| m["name"].as_str().unwrap().into())
+            .collect()
+    };
+    assert_eq!(names(&dry), names(&list), "the same query");
+    assert_eq!(listed.len(), 5);
+
+    // Without --force the locked model stays, and the exit code says that something did.
+    let (code, out, err) = m.run(&["rm", "--unused", "30", "--path", "models", "--yes"]);
+    assert_eq!(code, Some(1), "{out}{err}");
+    assert!(
+        err.contains("skipped:") && err.contains("as `qwen`"),
+        "{err}"
+    );
+    assert!(
+        err.contains("only requests through `loadmaster up` are seen"),
+        "{err}"
+    );
+    let mut left = scanned(&m);
+    left.sort();
+    assert_eq!(left, [QWEN_NAME, "gemma:b"]);
+    m.json(&[
+        "rm", "--unused", "30", "--path", "models", "--yes", "--force", "--json",
+    ]);
+    assert_eq!(scanned(&m), ["gemma:b"]);
+    let (code, out, _) = m.run(&["rm", "--unused", "30", "--path", "models", "--yes"]);
+    assert_eq!((code, out.trim()), (Some(0), "nothing to remove"));
+}

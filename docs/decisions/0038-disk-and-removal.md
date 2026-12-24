@@ -50,3 +50,54 @@ not in the lockfile now, the name that `loadmaster add` would give it counts.
 
 **Lock state.** A model is locked when an entry of the `models.lock` in use (`--lock`) leads to
 it, by the same lookup that `up` uses, or by a path to the same file.
+
+## Decision: removal
+
+`loadmaster rm` makes a plan, shows it, asks, and then deletes the files of that plan and
+nothing else.
+
+**What a removal takes.**
+
+1. A name goes. The bytes behind it go only when no other name in the store leads to them.
+2. Ollama: the manifest of the tag, and each blob that no other manifest names. If one other
+   manifest cannot be read, nothing goes, because that model can need one of the blobs.
+   Blobs that no manifest names are not touched.
+3. Hugging Face cache: the model goes from every revision, or `scan` would list it again from
+   another one. `--revision` limits it to one. A blob goes when no snapshot link that stays
+   leads to it. A snapshot that has only configs and texts left goes too, with its refs; a repo
+   with no other snapshot goes whole.
+4. LM Studio and loose directories: the files of the model. The projector goes when no other
+   model is in its directory. In a safetensors directory only the files of the model go.
+5. A hard link frees nothing while another link exists, and the plan says so.
+6. Directories go only when they are empty. No code deletes a directory with its contents.
+7. A file outside the store (through a linked directory) is refused. So is a file that a link
+   in another store points to.
+
+**What is refused.** The check looks at every model that the plan takes, so a revision that
+goes along is checked too.
+
+- A loaded model, always. The server at the `listen` address of the lockfile says what is
+  loaded; each state other than `stopped` and `failed` counts. `--force` does not help,
+  because a deleted file under a running server fails later, at a time nobody expects.
+- A model in `models.lock`, unless `--force` is given. The message names the entry. `rm` does not
+  edit the lockfile: it is a committed file, and other machines use it.
+- With named models one refusal stops the whole run. With `--unused` a refused model is skipped
+  and the exit code is 1.
+
+**Confirmation.** Without a terminal and without `--yes`, nothing is deleted. After an answer on
+the terminal the plan is made again, and a difference stops the run.
+
+**Order.** Names go before the bytes behind them. A run that stops half way can leave a blob
+that nothing names, which `disk` shows as `unlisted`, but never a name without its file. A
+file that changed since the plan stays.
+
+**`--unused`** uses the query of `history --unused`, so both always agree. With no history, it
+refuses. With a history shorter than the asked days, it warns and continues: the list is on the
+screen, and the user decides.
+
+## Rejected
+
+- **A trash directory.** It frees no space, and space is the reason to run `rm`.
+- **Calling `ollama rm` or `hf cache delete`.** Neither tool has to be installed, and neither can
+  say before the removal which bytes go.
+- **Removing the lockfile entry too.** See above.

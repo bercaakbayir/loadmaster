@@ -506,6 +506,7 @@ same way tomorrow.
 | `loadmaster history [name] [--since 24h] [--json]` | What each model served and used over time, with its resource fingerprint against the plan ([docs/history.md](docs/history.md)) |
 | `loadmaster history --by project \| --unused DAYS` | Which project uses which model and how often, and which local models got no request ([docs/history.md](docs/history.md#three-questions)) |
 | `loadmaster disk [--path DIR] [--json]` | The disk space that local models take, per volume, store and model ([docs/lifecycle.md](docs/lifecycle.md)) |
+| `loadmaster rm MODEL... \| --unused DAYS [--dry-run] [--revision REV] [--force] [--yes] [--json]` | Remove models from their stores; files that another model uses stay ([docs/lifecycle.md](docs/lifecycle.md#loadmaster-rm)) |
 | `loadmaster gc [--path DIR] [--link\|--delete] [--keep STORE] [--yes] [--json]` | Find model files that are on disk more than once, and free the space ([docs/lifecycle.md](docs/lifecycle.md)) |
 | `loadmaster outdated [name…] [--json]` | Which models in `models.lock` changed upstream: the file, or its chat template; exit 1 when one did ([docs/lockfile.md](docs/lockfile.md#outdated)) |
 | `loadmaster probe eval <prompts.jsonl> --model a --model b` / `probe compare <run> <run>` | Your prompts, deterministic sampling, SQLite results, significance-tested diffs |

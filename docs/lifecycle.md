@@ -1,7 +1,7 @@
-# Keeping model files in order: `disk`, `gc` and `outdated`
+# Keeping model files in order: `disk`, `rm`, `gc` and `outdated`
 
-These commands look after the model files you already have. `disk` shows what they take. `gc`
-finds the same file on disk more than once. `outdated` tells you when a model in `models.lock` changed upstream
+These commands look after the model files you already have. `disk` shows what they take. `rm`
+removes models. `gc` finds the same file on disk more than once. `outdated` tells you when a model in `models.lock` changed upstream
 ([lockfile.md](lockfile.md#outdated)). To get a model, see [pull.md](pull.md).
 
 ## `loadmaster disk`
@@ -41,6 +41,77 @@ unsloth/Qwen3-8B-GGUF     hf  partial      1  900.0 MiB
 - `--path ~/models` adds a loose directory. `--json` has the same data with exact bytes.
 
 The counting rules are in [ADR 0038](decisions/0038-disk-and-removal.md).
+
+## `loadmaster rm`
+
+`rm` removes models from the Hugging Face cache, Ollama, LM Studio and `--path` directories.
+
+WARNING: There is no undo. To get a model back, you must download it again. `--yes` skips the
+question, so look at the list with `--dry-run` first.
+
+1. Run `lm rm gemma3:12b --dry-run`. Read which files go, which stay and how many bytes that
+   frees. This deletes nothing.
+2. Run `lm rm gemma3:12b`.
+3. Answer `y` to the question.
+
+```console
+$ lm rm gemma3:12b
+gemma3:12b
+  remove     0.0 MiB  ~/.ollama/models/manifests/registry.ollama.ai/library/gemma3/12b
+  remove     0.0 MiB  ~/.ollama/models/blobs/sha256-3116…
+  keep       5.4 GiB  ~/.ollama/models/blobs/sha256-aeda…  (used by gemma3:latest)
+1 model, 2 files: frees 0.0 MiB
+Remove 1 model and free 0.0 MiB? There is no undo. [y/N]:
+```
+
+(The layout is real; the numbers are an example.)
+
+| You want | Run |
+|---|---|
+| See what goes, delete nothing | `lm rm MODEL --dry-run` |
+| Several models | `lm rm MODEL MODEL` |
+| Each model with no request in 30 days | `lm rm --unused 30` |
+| Only an old revision in the Hugging Face cache | `lm rm MODEL --revision REV` (a commit, or a ref such as `main`) |
+| A model that is in `models.lock` | add `--force`, then delete its entry from `models.lock` |
+| Loose directories included | add `--path ~/models` |
+| No question | add `--yes` |
+| Scripts | `--json` |
+
+### What stays
+
+- A file that another Ollama tag, another revision or another hard link uses stays. The list
+  says who uses it.
+- The projector (`mmproj`) of a vision model goes with the last model of its directory.
+- Your own files in a `--path` directory stay.
+- When the last model of a Hugging Face repo goes, the whole repo goes, with its unfinished
+  downloads.
+
+### What is refused
+
+- A model that is loaded in the running server. `rm` asks the server at the `listen` address of
+  `models.lock`. Stop it with `loadmaster down`. `--force` does not change this. A server that
+  another tool runs is not seen.
+- A model in `models.lock`, unless you pass `--force`. Run `rm` where your `models.lock` is, or
+  name the file with `--lock`: with no lockfile, no model counts as locked.
+- An Ollama tag, when the manifest of another tag cannot be read.
+
+If you name several models and one is refused, none is removed.
+
+### `--unused`
+
+`lm rm --unused 30` takes the models that `lm history --unused 30` lists
+([history.md](history.md)). It skips a model that is loaded or in `models.lock`, and says so.
+
+WARNING: Loadmaster sees only the requests that go through `loadmaster up`. A model that you use
+with Ollama or LM Studio directly is in this list too. If the history is shorter than the days
+you ask for, `rm` prints a warning and continues; with no history it stops.
+
+### Exit codes
+
+`0`: the models are gone, or it was a dry run. `1`: some files could not be deleted, or
+`--unused` skipped a model. `3`: an error, a refusal, or no confirmation; nothing was deleted.
+
+The rules are in [ADR 0038](decisions/0038-disk-and-removal.md).
 
 ## `loadmaster gc`
 

@@ -64,7 +64,7 @@ struct Connection {
 }
 
 /// The models of the server at `server`, or `None` when no loadmaster answers there.
-fn ask(server: &str) -> Option<Vec<Value>> {
+pub(crate) fn ask(server: &str) -> Option<Vec<Value>> {
     let rt = super::serve::runtime().ok()?;
     rt.block_on(async {
         let client = reqwest::Client::builder()

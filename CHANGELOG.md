@@ -9,8 +9,8 @@ All notable changes to this project are documented here. The format follows
 loadmaster grows from "does this model fit and how do I launch it" into the layer that
 manages local models day to day: it gets the files, serves several models under load, and
 measures what they really use. Everything below is tested end to end against fake backends
-(a fake Hub, a fake Ollama registry, a fake runtime). None of it is validated under real
-load on a GPU yet.
+(a fake Hub, a fake Ollama registry, a fake runtime). `up`, its output and its stop also ran
+with llama-server on Apple Silicon. None of it is validated under real load on a GPU yet.
 
 ### Changes that affect scripts and clients
 - `status`: the text output has new sections after the model table (`GROUP`, `TRAFFIC`,
@@ -37,6 +37,11 @@ load on a GPU yet.
   `parallel` per model, and `[[group]]`. A 0.3.0 lockfile loads unchanged.
 - `up` gives a running response at most 5 seconds after SIGTERM or `down`, then cuts it. Before,
   it waited without a limit. Requests in the queue get a 503 `shutting_down`.
+- `up` prints more on stderr: a start block, then lines for events. The first line still starts
+  with `loadmaster: serving N models on http://...`, but the budget and the log directory moved
+  to lines of their own. A script that reads stderr can use `up --quiet`.
+- `POST /loadmaster/shutdown` also answers `in_flight` and `grace_s`, and `down` prints how many
+  responses the server waits for.
 - `bench --json` gives times and speeds with one decimal.
 - New files: the state database `~/.loadmaster/state.db` (`$LOADMASTER_STATE_DB` or
   `--state-db` moves it) and bench logs in `~/.loadmaster/bench/`.
@@ -110,7 +115,6 @@ load on a GPU yet.
 - `up --group NAME`: loads every model of the group and keeps them loaded together. They do
   not evict each other or unload when idle; a request for another model still works, and
   the group returns after it. `status` shows the group and which members are ready.
-
 - `up` says what it is doing. At the start: the address, each model with its context and
   planned memory, and a `curl` line to try. Then one line per event: a load and its reason,
   ready, a request that waits and for what, a finished response with its speed, an eviction,
@@ -146,7 +150,8 @@ load on a GPU yet.
   not resolve by name in `plan`, `add` and `outdated`.
 - `Cargo.lock`: `serde_json` 1.0.157 (RUSTSEC-2026-0649, -0650, -0659) and `url` 2.5.9
   (RUSTSEC-2026-0592), `rustix` 1.1.6 (RUSTSEC-2026-0486), and `serde` 1.0.230 and
-  `pin-project-lite` 0.2.19 in place of yanked versions. This matters for the release binaries; `cargo install` resolves its own.
+  `pin-project-lite` 0.2.19 in place of yanked versions. This matters for the release
+  binaries; `cargo install` resolves its own.
 
 ### Known limits
 - The memory budget of several models loaded together is not validated: the headroom

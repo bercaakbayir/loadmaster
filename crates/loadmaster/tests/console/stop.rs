@@ -238,3 +238,25 @@ fn a_closed_terminal_stops_the_server_but_not_under_nohup() {
     env.down();
     up.ends_well();
 }
+
+#[test]
+fn down_says_what_the_server_waits_for() {
+    let run = Run::new(Env::new());
+    let answer = run.ask(80);
+    let o = Command::new(BIN)
+        .args(["down", "--lock", run.env.lock.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(o.status.success());
+    assert_eq!(
+        String::from_utf8(o.stdout).unwrap(),
+        "stopping · waits up to 5 s for 1 response\n"
+    );
+    let answer = answer.join().unwrap().unwrap();
+    assert!(answer.ends_with("data: [DONE]\n\n"), "{answer}");
+    let (text, _) = run.ends();
+    in_order(
+        &text,
+        &["stopping · lm down · waits up to 5 s for 1 response · Ctrl-C stops at once"],
+    );
+}

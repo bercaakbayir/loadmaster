@@ -431,7 +431,7 @@ output.
 
 **Free the disk space of duplicate files.** `gc` finds the same model file in several stores
 ([docs/lifecycle.md](docs/lifecycle.md)). It changes nothing until you pass `--link` or
-`--delete`:
+`--delete`. Hard links to one file count as one file, on Windows too:
 
 ```console
 $ lm gc --path ~/models
@@ -565,6 +565,7 @@ fake OpenAI server, fake hardware). What is and is not validated against real ru
 | vLLM, exl3 plans | unit-tested | real runs |
 | Probe | every failure class reproduced on the fake runtime | [`RESULTS.md`](RESULTS.md) for 20 models (needs a 24 GB GPU) |
 | AMD GPUs | `--pretend` catalog (Radeon, Ryzen AI Max) | detection on a real AMD machine (ROCm) |
+| `up` output and stop, memory view | fake runtimes, and llama-server on an M5 Pro | NVIDIA memory per GPU; stopping on Windows |
 | `bench`, live `status`, `history`, the request queue, co-residency groups | end to end against fake backends, in one test | a real GPU under real load; the summed headroom of several models (ADR 0029) |
 | `pull`, `gc`, `outdated` | fake Hub and fake Ollama registry; `--list` against the real ones | large real downloads on every platform |
 | Docker, systemd, AUR, Windows | files written; Windows builds and runs its unit tests in CI (no per-process resource numbers there) | built and run |

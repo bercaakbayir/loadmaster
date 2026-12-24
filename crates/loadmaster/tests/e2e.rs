@@ -331,6 +331,18 @@ fn pull_plan_up_serve_status_history_and_bench_work_together() {
     }
     let json = w.json(&["status", "--lock", lock]);
     insta::assert_snapshot!("status", w.shape(&json, STATUS_MEASURED));
+    // The split of memory, in every model the same. The last pool is the machine's memory; a
+    // machine with an NVIDIA GPU has one more pool per GPU before it.
+    let memory = &json[0]["memory"];
+    assert_eq!(memory, &json[1]["memory"]);
+    let machine = memory["pools"].as_array().unwrap().last().unwrap();
+    insta::assert_snapshot!("status_memory_pool", w.shape(machine, POOL_MEASURED));
+    for part in [&machine["total_bytes"], &machine["used_bytes"]] {
+        assert!(part.as_u64().unwrap() > 0, "{machine}");
+    }
+    for m in machine["models"].as_array().unwrap() {
+        assert!(m["bytes"].as_u64().unwrap() > 0, "{machine}");
+    }
     let (text, _) = w.run(0, &["status", "--lock", lock]);
     for want in [
         "TRAFFIC",
@@ -466,6 +478,15 @@ const STATUS_MEASURED: &[&str] = &[
     "requests",
     "requests_total",
     "tok_s",
+];
+
+/// What is measured in one pool of `memory`.
+const POOL_MEASURED: &[&str] = &[
+    "total_bytes",
+    "used_bytes",
+    "other_bytes",
+    "free_bytes",
+    "bytes",
 ];
 
 /// The same for `history --json`. The usage counts and the speed of the fake runtime are

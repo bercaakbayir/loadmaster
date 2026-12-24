@@ -273,6 +273,71 @@ fn the_readme_shows_every_new_command() {
     }
 }
 
+/// The documents, with every run of white space as one space.
+fn words(file: &str) -> String {
+    let text = std::fs::read_to_string(root().join(file)).unwrap();
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// What `up` shows, how it stops, the split of memory and hard links in `gc`: in the help, the
+/// README, the guides and the changelog of this version.
+#[test]
+fn the_docs_cover_what_up_shows_and_how_it_stops() {
+    let cli = Cli::read();
+    let up = &["up".to_owned()][..];
+    assert!(cli.has(up, "--quiet"));
+    let help = &cli.help[up];
+    assert!(help.contains("no line per event, no live status"), "{help}");
+
+    let changelog = words("CHANGELOG.md");
+    let release = changelog.split(" ## [").nth(1).unwrap();
+    for (file, text, wanted) in [
+        (
+            "README.md",
+            words("README.md"),
+            &[
+                "`--quiet` keeps only the address, warnings and errors",
+                "now no model is loaded yet; a model loads on its first request",
+                "ready · loaded in ",
+                "running responses get 5 s to finish",
+                "second Ctrl-C stops everything at once",
+                "(docs/stop.md)",
+                "MEMORY 24.00 GiB measured · budget ",
+                "Hard links to one file count as one file",
+            ][..],
+        ),
+        (
+            "docs/stop.md",
+            words("docs/stop.md"),
+            &["5 seconds", "a second Ctrl-C stops at once", "`kill -9`"],
+        ),
+        (
+            "docs/lifecycle.md",
+            words("docs/lifecycle.md"),
+            &["Two hard links to one file are one file"],
+        ),
+        (
+            "CHANGELOG.md",
+            release.to_owned(),
+            &[
+                "`up` says what it is doing",
+                "`--quiet` keeps the address, warnings and errors",
+                "a `MEMORY` section with a bar",
+                "a second Ctrl-C kills them at once",
+                "`grace_s`",
+                "On Windows, `gc` counts two hard links to one file as one file",
+            ],
+        ),
+    ] {
+        for want in wanted {
+            assert!(text.contains(want), "{file} does not say `{want}`");
+        }
+    }
+    // The time in the docs is the time in the code.
+    assert_eq!(loadmaster_serve::RESPONSE_GRACE.as_secs(), 5);
+    assert_eq!(loadmaster_serve::RUNTIME_GRACE.as_secs(), 3);
+}
+
 /// `up` writes the history to `$LOADMASTER_HOME/state.db`. Under systemd and in the Docker
 /// image that directory must outlive the process and the container.
 #[test]

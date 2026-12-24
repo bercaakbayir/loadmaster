@@ -242,6 +242,8 @@ fn twenty_requests_for_two_models_that_do_not_fit_together_all_finish() {
     let queue = text
         .split("\nQUEUE")
         .nth(1)
+        // The section ends at a blank line.
+        .and_then(|rest| rest.split("\n\n").next())
         .unwrap_or_else(|| panic!("no queue section: {text}"));
     assert!(
         queue.contains("WAITING") && queue.contains("MEAN WAIT"),

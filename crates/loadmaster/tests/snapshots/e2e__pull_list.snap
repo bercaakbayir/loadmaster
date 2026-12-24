@@ -1,0 +1,41 @@
+---
+source: crates/loadmaster/tests/e2e.rs
+expression: "w.shape(&list, &[])"
+---
+{
+  "hardware": "RTX 4090, 23.5 GiB usable",
+  "quants": [
+    {
+      "exact": true,
+      "file": "Qwen3-8B-Q4_K_M.gguf",
+      "fit": "gpu",
+      "on_disk": false,
+      "quant": "Q4_K_M",
+      "recommended": false,
+      "repo": "fx/qwen3-8b-GGUF",
+      "revision": "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00",
+      "size_bytes": 24224,
+      "tok_s_x10": [
+        649,
+        812
+      ]
+    },
+    {
+      "exact": false,
+      "file": "Qwen3-8B-Q8_0.gguf",
+      "fit": "gpu",
+      "on_disk": false,
+      "quant": "Q8_0",
+      "recommended": true,
+      "repo": "fx/qwen3-8b-GGUF",
+      "revision": "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00",
+      "size_bytes": 41180,
+      "tok_s_x10": [
+        526,
+        635
+      ]
+    }
+  ],
+  "repo": "fx/qwen3-8b-GGUF",
+  "skipped": []
+}

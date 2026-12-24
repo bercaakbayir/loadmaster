@@ -42,6 +42,7 @@ fn fields(m: &Model) -> Vec<(&'static str, String)> {
         ("runtime", m.runtime.clone()),
         ("runtime_bin", m.runtime_bin.clone()),
         ("ctx", m.ctx.to_string()),
+        ("parallel", format!("{:?}", m.parallel)),
         ("footprint_gb", format!("{:?}", m.footprint_gb)),
         ("flags", m.flags.join(" ")),
         ("mmproj", format!("{:?}", m.mmproj)),
@@ -66,6 +67,11 @@ pub fn diff(a: &Lockfile, b: &Lockfile) -> Vec<Change> {
             ("proxy.listen", l.proxy.listen.clone()),
             ("proxy.idle_unload_s", l.proxy.idle_unload_s.to_string()),
             ("proxy.load_timeout_s", l.proxy.load_timeout_s.to_string()),
+            (
+                "proxy.queue_timeout_s",
+                format!("{:?}", l.proxy.queue_timeout_s),
+            ),
+            ("proxy.context_fit", l.proxy.context_fit.name().to_owned()),
         ]
     };
     for ((field, from), (_, to)) in host(a).into_iter().zip(host(b)) {
@@ -93,6 +99,23 @@ pub fn diff(a: &Lockfile, b: &Lockfile) -> Vec<Change> {
     for n in &b.models {
         if a.model(&n.name).is_none() {
             out.push(Change::Added(n.name.clone()));
+        }
+    }
+    for g in &a.groups {
+        match b.group(&g.name) {
+            None => out.push(Change::Removed(format!("group {}", g.name))),
+            Some(n) if n.models != g.models => out.push(Change::Field {
+                model: format!("group {}", g.name),
+                field: "models",
+                from: g.models.join(" "),
+                to: n.models.join(" "),
+            }),
+            Some(_) => {}
+        }
+    }
+    for g in &b.groups {
+        if a.group(&g.name).is_none() {
+            out.push(Change::Added(format!("group {}", g.name)));
         }
     }
     out

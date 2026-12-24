@@ -22,8 +22,19 @@ pub fn to_toml(l: &Lockfile) -> String {
         "load_timeout_s",
         &l.proxy.load_timeout_s.to_string(),
     );
+    if let Some(t) = l.proxy.queue_timeout_s {
+        kv_raw(&mut o, "queue_timeout_s", &t.to_string());
+    }
+    if l.proxy.context_fit != crate::ContextFit::default() {
+        kv_str(&mut o, "context_fit", l.proxy.context_fit.name());
+    }
     for m in &l.models {
         model(&mut o, m);
+    }
+    for g in &l.groups {
+        writeln!(o, "\n[[group]]").unwrap();
+        kv_str(&mut o, "name", &g.name);
+        kv_raw(&mut o, "models", &array(&g.models));
     }
     o
 }
@@ -38,6 +49,9 @@ fn model(o: &mut String, m: &Model) {
     kv_str(o, "runtime", &m.runtime);
     kv_str(o, "runtime_bin", &m.runtime_bin);
     kv_raw(o, "ctx", &m.ctx.to_string());
+    if let Some(n) = m.parallel {
+        kv_raw(o, "parallel", &n.to_string());
+    }
     if let Some(f) = m.footprint_gb {
         kv_raw(o, "footprint_gb", &float(f));
     }

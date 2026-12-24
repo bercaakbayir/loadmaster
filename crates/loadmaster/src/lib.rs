@@ -80,6 +80,11 @@ enum Command {
     /// Run a model once and write what it really used (and how fast it was) next to the
     /// prediction, as a validation case you can review and share. Nothing is uploaded.
     Report(ReportArgs),
+    Bench(cmd::bench::Args),
+    Pull(cmd::pull::Args),
+    Gc(cmd::gc::Args),
+    Outdated(cmd::outdated::Args),
+    History(cmd::history::Args),
     /// A fake OpenAI-compatible runtime for tests.
     #[command(name = "__fake-runtime", hide = true)]
     FakeRuntime(cmd::fake::FakeArgs),
@@ -197,6 +202,9 @@ struct AddArgs {
     name: Option<String>,
     #[arg(long)]
     ctx: Option<u32>,
+    /// Parallel llama-server slots, each with the full context: a number, or `auto`.
+    #[arg(long, value_name = "N|auto", value_parser = parse_parallel)]
+    parallel: Option<loadmaster_plan::Parallel>,
     #[arg(long, value_enum)]
     runtime: Option<Runtime>,
     /// Extra names the proxy maps to this model.
@@ -219,6 +227,13 @@ struct UpArgs {
     /// models.lock.
     #[arg(long)]
     verify: bool,
+    /// Load every model of this models.lock group and keep them loaded together
+    /// (`plan A B --group NAME` writes one).
+    #[arg(long, value_name = "NAME")]
+    group: Option<String>,
+    /// Print only the address, warnings and errors: no line per event, no live status.
+    #[arg(long, short)]
+    quiet: bool,
     #[command(flatten)]
     lock: LockArgs,
     #[command(flatten)]
@@ -279,6 +294,17 @@ pub(crate) struct HwArgs {
     pub(crate) hw_file: Option<PathBuf>,
 }
 
+/// `--parallel`: a slot count, or `auto`.
+fn parse_parallel(s: &str) -> Result<loadmaster_plan::Parallel, String> {
+    match s {
+        "auto" => Ok(loadmaster_plan::Parallel::Auto),
+        _ => match s.parse::<u32>() {
+            Ok(n) if n > 0 => Ok(loadmaster_plan::Parallel::Slots(n)),
+            _ => Err("a number of slots (1 or more), or `auto`".to_owned()),
+        },
+    }
+}
+
 #[derive(Args)]
 struct PlanArgs {
     /// A .gguf file (any part of a split model), a Hugging Face model directory, a name
@@ -287,6 +313,15 @@ struct PlanArgs {
     /// Hub models not in the local cache are planned from their headers (a few MB), not
     /// downloaded.
     model: String,
+    /// More models: plan all of them to stay in memory together (GGUF, llama.cpp).
+    more_models: Vec<String>,
+    /// With two or more models: write their settings to models.lock as this group, for
+    /// `loadmaster up --group NAME`.
+    #[arg(long, value_name = "NAME", requires = "more_models")]
+    group: Option<String>,
+    /// With two or more models: when they do not fit, keep part of one on the CPU.
+    #[arg(long, requires = "more_models")]
+    offload: bool,
     /// Use only Hub headers already cached; never touch the network.
     #[arg(long)]
     offline: bool,
@@ -297,6 +332,10 @@ struct PlanArgs {
     /// Context length in tokens. Default: the largest that fits fully on the GPU.
     #[arg(long)]
     ctx: Option<u32>,
+    /// Parallel llama-server slots, each with the full context: a number, or `auto` for
+    /// the most that fit (up to 8). Default: one slot.
+    #[arg(long, value_name = "N|auto", value_parser = parse_parallel)]
+    parallel: Option<loadmaster_plan::Parallel>,
     #[arg(long, value_enum, default_value_t = Runtime::LlamaCpp)]
     runtime: Runtime,
     /// Keep a vision or audio model's projector on the CPU (llama.cpp `--no-mmproj-offload`).
@@ -404,13 +443,13 @@ impl From<Runtime> for loadmaster_plan::Runtime {
 /// Entry point shared by the `loadmaster` and `lm` binaries.
 pub fn main() -> ExitCode {
     let cli = Cli::parse();
-    init_tracing(cli.verbose);
     match cli.color {
         Color::Auto => anstream::ColorChoice::Auto,
         Color::Always => anstream::ColorChoice::Always,
         Color::Never => anstream::ColorChoice::Never,
     }
     .write_global();
+    init_tracing(cli.verbose);
     match run(cli) {
         Ok(code) => code,
         Err(err) => {
@@ -431,7 +470,8 @@ fn init_tracing(verbose: u8) {
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(level));
     tracing_subscriber::fmt()
         .with_env_filter(filter)
-        .with_writer(std::io::stderr)
+        .with_ansi(ui::stderr_style().color)
+        .with_writer(|| ui::LogWriter)
         .init();
 }
 
@@ -444,6 +484,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             hw,
         } => cmd::scan::run(path, json, wide, &hw),
         Command::Gpu { json, hw } => cmd::gpu::run(json, &hw),
+        Command::Plan(args) if !args.more_models.is_empty() => cmd::plan_set::run(args),
         Command::Plan(args) if args.update => cmd::lock::update(args),
         Command::Plan(args) => cmd::plan::run(args),
         Command::Suggest(args) => cmd::suggest::run(args),
@@ -452,7 +493,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Up(args) => cmd::serve::up(args),
         Command::Down(lock) => cmd::serve::down(&lock.lock),
         Command::Swap { name, lock } => cmd::serve::swap(&lock.lock, &name),
-        Command::Status { json, lock } => cmd::serve::status(&lock.lock, json),
+        Command::Status { json, lock } => cmd::status::run(&lock.lock, json),
         Command::Import(ImportCmd::LlamaSwap {
             config,
             force,
@@ -474,6 +515,11 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             lock: r.lock.lock,
             hw: r.hw,
         }),
+        Command::Bench(args) => cmd::bench::run(args),
+        Command::Pull(args) => cmd::pull::run(args),
+        Command::Gc(args) => cmd::gc::run(args),
+        Command::Outdated(args) => cmd::outdated::run(args),
+        Command::History(args) => cmd::history::run(args),
         Command::FakeRuntime(args) => cmd::fake::run(args),
     }
 }

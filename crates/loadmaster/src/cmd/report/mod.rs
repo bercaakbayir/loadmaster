@@ -221,7 +221,7 @@ fn confirm(question: &str) -> anyhow::Result<bool> {
 }
 
 /// Why a run on unified memory is refused, or `None` when it may go ahead.
-fn unified_refusal(plan: &Plan) -> Option<String> {
+pub(super) fn unified_refusal(plan: &Plan) -> Option<String> {
     if plan.gpu.memory != MemoryKind::Unified {
         return None;
     }
@@ -248,13 +248,38 @@ fn stop(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// Start the runtime, wait for ready or failure, time one request, stop it.
-fn run_once(
+/// A runtime that answered `/health`. Dropping it stops the process.
+pub(super) struct Running {
+    child: Child,
+    /// `http://127.0.0.1:PORT`.
+    pub base: String,
+    /// From the start of the process to the first healthy `/health`.
+    pub load_seconds: f64,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        stop(&mut self.child);
+    }
+}
+
+pub(super) enum Launch {
+    Ready(Running),
+    /// The runtime never became ready: `oom`, `failed`, `timeout` or `aborted`, and why.
+    Ended {
+        observed: &'static str,
+        reason: Option<String>,
+    },
+}
+
+/// Start the runtime on a free port, with its output in `log_path`, and wait until it is
+/// ready, it exits, `timeout` passes, or free RAM falls under `watch_ram` bytes.
+pub(super) fn launch(
     argv: &[String],
     log_path: &Path,
     timeout: Duration,
     watch_ram: Option<u64>,
-) -> anyhow::Result<Run> {
+) -> anyhow::Result<Launch> {
     let port = free_port()?;
     let log = std::fs::File::create(log_path)
         .with_context(|| format!("creating {}", log_path.display()))?;
@@ -266,57 +291,39 @@ fn run_once(
         .stderr(log)
         .spawn()
         .with_context(|| format!("starting {}", argv[0]))?;
-    let http = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(300))
-        .build()?;
+    let http = reqwest::blocking::Client::new();
     let base = format!("http://127.0.0.1:{port}");
     let start = Instant::now();
-    let read_log = || llama_log::parse(&std::fs::read_to_string(log_path).unwrap_or_default());
-    let ended = |observed, reason: Option<String>| -> anyhow::Result<Run> {
-        Ok(Run {
-            log: read_log(),
-            observed,
-            reason,
-            load_seconds: None,
-            speed: None,
-        })
-    };
     loop {
         if let Some(status) = child.try_wait()? {
-            let log = read_log();
+            let log = llama_log::parse(&std::fs::read_to_string(log_path).unwrap_or_default());
             let (observed, reason) = match log.outcome() {
                 Outcome::Oom(r) => ("oom", Some(r)),
                 Outcome::Failed(r) => ("failed", Some(r)),
                 _ => ("failed", Some(format!("exited before ready ({status})"))),
             };
-            return Ok(Run {
-                log,
-                observed,
-                reason,
-                load_seconds: None,
-                speed: None,
-            });
+            return Ok(Launch::Ended { observed, reason });
         }
         if start.elapsed() > timeout {
             stop(&mut child);
-            return ended(
-                "timeout",
-                Some(format!("not ready after {}s", timeout.as_secs())),
-            );
+            return Ok(Launch::Ended {
+                observed: "timeout",
+                reason: Some(format!("not ready after {}s", timeout.as_secs())),
+            });
         }
         if let Some(floor) = watch_ram
             && let Ok(snap) = SystemHw.snapshot()
             && snap.host.available_bytes < floor
         {
             stop(&mut child);
-            return ended(
-                "aborted",
-                Some(format!(
+            return Ok(Launch::Ended {
+                observed: "aborted",
+                reason: Some(format!(
                     "stopped: free RAM fell to {} MiB, under the safety floor of {} MiB",
                     snap.host.available_bytes >> 20,
                     floor >> 20
                 )),
-            );
+            });
         }
         if http
             .get(format!("{base}/health"))
@@ -326,9 +333,40 @@ fn run_once(
         {
             break;
         }
-        std::thread::sleep(Duration::from_millis(250));
+        std::thread::sleep(Duration::from_millis(50));
     }
-    let load_seconds = (start.elapsed().as_secs_f64() * 10.0).round() / 10.0;
+    Ok(Launch::Ready(Running {
+        child,
+        base,
+        load_seconds: start.elapsed().as_secs_f64(),
+    }))
+}
+
+/// Start the runtime, wait for ready or failure, time one request, stop it.
+fn run_once(
+    argv: &[String],
+    log_path: &Path,
+    timeout: Duration,
+    watch_ram: Option<u64>,
+) -> anyhow::Result<Run> {
+    let read_log = || llama_log::parse(&std::fs::read_to_string(log_path).unwrap_or_default());
+    let running = match launch(argv, log_path, timeout, watch_ram)? {
+        Launch::Ready(r) => r,
+        Launch::Ended { observed, reason } => {
+            return Ok(Run {
+                log: read_log(),
+                observed,
+                reason,
+                load_seconds: None,
+                speed: None,
+            });
+        }
+    };
+    let http = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(300))
+        .build()?;
+    let base = running.base.clone();
+    let load_seconds = (running.load_seconds * 10.0).round() / 10.0;
     let body = serde_json::json!({
         "prompt": vec!["hello"; PROMPT_WORDS].join(" "),
         "n_predict": GEN_TOKENS,
@@ -352,7 +390,7 @@ fn run_once(
                 gen_tokens: t["predicted_n"].as_f64()? as u64,
             })
         });
-    stop(&mut child);
+    drop(running);
     Ok(Run {
         log: read_log(),
         observed: "fits",

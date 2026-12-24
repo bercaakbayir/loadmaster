@@ -1,0 +1,35 @@
+---
+source: crates/loadmaster/tests/e2e.rs
+expression: "w.shape(&outdated, &[])"
+---
+{
+  "changed": 0,
+  "failed": 0,
+  "lock": "[HOME]/models.lock",
+  "models": [
+    {
+      "locked_sha256": [
+        "074dde013c612ae9231da7d9030f64489f4e6325ac3de74e16d539eab8e71573"
+      ],
+      "name": "qwen3-8b-q4_k_m",
+      "revision": "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00",
+      "source": "hf://fx/qwen3-8b-GGUF/Qwen3-8B-Q4_K_M.gguf",
+      "status": "unchanged",
+      "upstream_sha256": [
+        "074dde013c612ae9231da7d9030f64489f4e6325ac3de74e16d539eab8e71573"
+      ]
+    },
+    {
+      "locked_sha256": [
+        "32b125e278f8acf2babf05ab70d1d46630ef98848d4314430fc59a774cb9b04f"
+      ],
+      "name": "gemma-3-12b-it-q4_k_m",
+      "revision": "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00",
+      "source": "hf://fx/gemma-3-12b-GGUF/gemma-3-12b-it-Q4_K_M.gguf",
+      "status": "unchanged",
+      "upstream_sha256": [
+        "32b125e278f8acf2babf05ab70d1d46630ef98848d4314430fc59a774cb9b04f"
+      ]
+    }
+  ]
+}

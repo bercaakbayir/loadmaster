@@ -1,0 +1,24 @@
+# HELP loadmaster_model_loads_total Times the model finished loading.
+# TYPE loadmaster_model_loads_total counter
+loadmaster_model_loads_total{model="alpha"} 1
+loadmaster_model_loads_total{model="we\"ird\\name"} 1
+# HELP loadmaster_model_evictions_total Times the model was unloaded to make room.
+# TYPE loadmaster_model_evictions_total counter
+loadmaster_model_evictions_total{model="alpha"} 0
+loadmaster_model_evictions_total{model="we\"ird\\name"} 1
+# HELP loadmaster_model_requests_total Requests routed to the model.
+# TYPE loadmaster_model_requests_total counter
+loadmaster_model_requests_total{model="alpha"} 2
+loadmaster_model_requests_total{model="we\"ird\\name"} 0
+# HELP loadmaster_model_load_seconds_sum Total seconds spent loading the model.
+# TYPE loadmaster_model_load_seconds_sum counter
+loadmaster_model_load_seconds_sum{model="alpha"} 1.250
+loadmaster_model_load_seconds_sum{model="we\"ird\\name"} 0.500
+# HELP loadmaster_model_load_seconds_count Number of completed loads (with _sum, mean load time).
+# TYPE loadmaster_model_load_seconds_count counter
+loadmaster_model_load_seconds_count{model="alpha"} 1
+loadmaster_model_load_seconds_count{model="we\"ird\\name"} 1
+# HELP loadmaster_model_resident_bytes Planned footprint of the model while resident, else 0.
+# TYPE loadmaster_model_resident_bytes gauge
+loadmaster_model_resident_bytes{model="alpha"} 10737418240
+loadmaster_model_resident_bytes{model="we\"ird\\name"} 0

@@ -1451,7 +1451,7 @@ checksum = "4744e383959f0db86ede514b809b1c53251889093803c05267acc7d4e7030d70"
 
 [[package]]
 name = "loadmaster"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anstream",
  "anyhow",
@@ -1482,7 +1482,7 @@ dependencies = [
 
 [[package]]
 name = "loadmaster-hw"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "nvml-wrapper",
  "serde",
@@ -1493,7 +1493,7 @@ dependencies = [
 
 [[package]]
 name = "loadmaster-lock"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "insta",
  "loadmaster-hw",
@@ -1508,7 +1508,7 @@ dependencies = [
 
 [[package]]
 name = "loadmaster-model"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "blake3",
  "insta",
@@ -1520,7 +1520,7 @@ dependencies = [
 
 [[package]]
 name = "loadmaster-plan"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "insta",
  "loadmaster-hw",
@@ -1534,7 +1534,7 @@ dependencies = [
 
 [[package]]
 name = "loadmaster-probe"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "axum",
  "blake3",
@@ -1557,7 +1557,7 @@ dependencies = [
 
 [[package]]
 name = "loadmaster-serve"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "axum",
  "futures-util",
@@ -1577,7 +1577,7 @@ dependencies = [
 
 [[package]]
 name = "loadmaster-state"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rusqlite",
  "tempfile",
@@ -1586,7 +1586,7 @@ dependencies = [
 
 [[package]]
 name = "loadmaster-store"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "loadmaster-model",
  "reqwest",

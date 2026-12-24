@@ -4,6 +4,92 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-24
+
+loadmaster now covers the whole life of a local model on one path: **find** it by a score,
+**get** it when the disk has room, **test** it, **serve** it to your projects, **watch** who uses
+it, and **clean** up what nobody uses. The TUI has the same path in four screens. Everything
+below is tested end to end against fake backends (a fake Hub, a fake runtime), on the command
+line and in a scripted terminal. It is not validated under real load on an NVIDIA GPU yet.
+
+### Changes that affect scripts and clients
+- `suggest` sorts by the new score, not by placement and size. `pull --list` and `pull --yes`
+  recommend the largest quant within 2 points of the best score, so the recommended quant can
+  differ from 0.4.0.
+- `suggest --json` and `pull --list --json` have new fields for the score, the disk and the active
+  parameters. No field was removed.
+- `pull` refuses a download that is larger than the free disk space, with exit code 3. `--force`
+  starts it anyway.
+- After `bench` or `test`, `plan`, `scan`, `suggest` and `pull` show the measured speed of that model, and
+  correct the estimates of the others. `--json` then has `speed_source`. With no measurement the
+  output has the same bytes as before. `--no-calibration` turns the correction off.
+- `status` has a new section `PROJECT` at the end, and each model in `status --json` has `projects`.
+  `/metrics` has four new counters, `loadmaster_project_*_total`.
+- The state database gets new tables for tests and projects when 0.5.0 opens it. The rows of 0.4.0
+  stay.
+- The TUI has four screens in place of six, and new keys. An old key says where its work is now.
+
+### Added (find and get)
+- A score from 0 to 100 in `suggest`, `pull --list` and the TUI, with its four parts: fit, speed,
+  context and capability. `--for speed` or `--for capability` changes the weights, and `--explain`
+  shows every input (ADR 0035, `docs/suggest.md`).
+- `suggest --instead-of MODEL`: lighter or faster models than the one you run, and stronger ones
+  that need the same memory.
+- Mixture-of-experts models show their active parameters next to the total, and the fit
+  `experts on CPU` when expert weights stay in RAM. `suggest` gives a second row when that placement
+  allows a better quant.
+- The free disk space and what fits on it, in `suggest`, `pull --list` and the TUI.
+  `suggest --fits-disk` hides the models that are too large.
+- Speeds measured on this machine in place of estimates, and estimates corrected with what was
+  measured. `gpu` shows the correction (ADR 0036, `docs/speed.md`).
+
+### Added (test and compare)
+- `loadmaster test <model>`: starts a model once and tests its load, speed, tool calls and structured
+  output. It prints a verdict for each part and keeps the result. `--only`, `--last`, `--json`; exit 0
+  pass, 1 partial, 2 fail (ADR 0040, `docs/test.md`).
+- `loadmaster compare <model> <model> [more]`: two to six models side by side at one context, with the
+  better value marked. A value that was not measured says `not tested`. `--json` has axes from 0 to
+  100 for a chart (ADR 0041, `docs/compare.md`).
+
+### Added (serve and watch)
+- Requests per project. A client names its project with the header `X-Loadmaster-Project` or an
+  API key `lm-<project>`. Loadmaster never stores an API key, and a key without `lm-` is ignored (ADR 0037).
+- `loadmaster connect [--project NAME]`: the base URL, the model names, and ready lines for the
+  environment, curl and Python (ADR 0039).
+- `loadmaster history --by project` and `--project NAME`: which project uses which model, and how
+  often. `--unused DAYS` lists the local models with no request. The model table has requests per day.
+
+### Added (clean)
+- `loadmaster disk`: the space that local models take, per volume, store and model, with the last use
+  of each. Shared files count once (ADR 0038, `docs/lifecycle.md`).
+- `loadmaster rm MODEL...` or `--unused DAYS`: removes models from their stores after a list of each file
+  and a question. A file that another model needs stays. A loaded model is refused, and one in
+  `models.lock` needs `--force`. `--dry-run`, `--revision`, `--json`.
+
+### Changed (one screen)
+- `loadmaster tui` has four screens in the order of the work: Find, Library, Serve and History. One line on
+  top, one line of keys below, and no text is cut without a mark (ADR 0042, `docs/tui.md`).
+  - **Find** shows the score with its parts, the active parameters and the disk fit. `i` in Library
+    shows lighter and stronger alternatives to a model.
+  - **Library** shows the last use, the space on disk and the last test of each model. `t` tests a model, `D`
+    removes it after a question with each file, and `f` lists the unused ones.
+  - **Compare**: mark two to four models and press `C` for the table of `compare` and a spider
+    chart. A model with no value on an axis has a gap there, never a 0.
+  - **Serve** and **History** show which project uses which model.
+  - One memory bar with a scale, and charts in History.
+
+### Changed
+- Models with the `gemma4` architecture are planned, from GGUF and safetensors: shared KV layers take
+  no KV memory (ADR 0016).
+- Per-layer embedding tables count as RAM and not as GPU memory, as llama.cpp loads them. They
+  no longer count as parameters.
+- The speed estimates for M5 Pro, Max and Ultra are higher, and those for mixture-of-experts models
+  are lower, both fitted to published results (ADR 0036).
+
+### Fixed
+- `tui`: SIGTERM, SIGHUP or a closed terminal end it within a second. It gives the terminal back and
+  leaves no `bench` or `test` runtime behind.
+
 ## [0.4.0] - 2026-12-22
 
 loadmaster grows from "does this model fit and how do I launch it" into the layer that

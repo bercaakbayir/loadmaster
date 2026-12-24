@@ -16,7 +16,7 @@ expression: all
 │ 0               5               10              15                  23.5 GiB │
 │ █ weights 16.0  ▓ KV 3.8  ▒ compute 0.2  + headroom 0.8  ░ free 2.8 GiB      │
 │ host RAM    0.2 GiB for token embeddings and buffers                         │
-│ speed       128-231 tok/s estimated · b measures it                          │
+│ speed       96-212 tok/s estimated · b measures it                           │
 │ ! incomplete download?                                                       │
 │                                                                              │
 │ context     40960 tokens · KV cache f16                                      │
@@ -42,7 +42,7 @@ expression: all
 │ 0                   5                    10                  15                   20    23.5 GiB │
 │ █ weights 16.0  ▓ KV 3.8  ▒ compute 0.2  + headroom 0.8  ░ free 2.8 GiB                          │
 │ host RAM    0.2 GiB for token embeddings and buffers                                             │
-│ speed       128-231 tok/s estimated · b measures it                                              │
+│ speed       96-212 tok/s estimated · b measures it                                               │
 │ ! incomplete download?                                                                           │
 │                                                                                                  │
 │ context     40960 tokens · KV cache f16                                                          │
@@ -74,7 +74,7 @@ expression: all
 │ 0           2          4           6          8           10         12          14          16         18          20          23.5 GiB │
 │ █ weights 16.0  ▓ KV 3.8  ▒ compute 0.2  + headroom 0.8  ░ free 2.8 GiB                                                                  │
 │ host RAM    0.2 GiB for token embeddings and buffers                                                                                     │
-│ speed       128-231 tok/s estimated · b measures it                                                                                      │
+│ speed       96-212 tok/s estimated · b measures it                                                                                       │
 │ ! incomplete download?                                                                                                                   │
 │                                                                                                                                          │
 │ context     40960 tokens · KV cache f16                                                                                                  │

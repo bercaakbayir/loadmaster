@@ -69,6 +69,7 @@ pub(in crate::cmd::tui) fn answered(a: &mut App, name: &str) {
         },
         Event::Finished {
             model,
+            project: String::new(),
             end: loadmaster_serve::events::End::Complete(200),
             measured: loadmaster_serve::metrics::traffic::Finished {
                 gen_tokens: Some(256),
@@ -234,6 +235,26 @@ fn unloading_a_model_that_answers_asks_first() {
     a.served_status(Ok(vec![busy(&name)]));
     press(&mut a, KeyCode::Char('o'));
     shows(&mut a, &["answering 2 requests"]);
+}
+
+#[test]
+fn the_curl_line_is_what_a_shell_runs_as_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut a, name) = with_model(dir.path());
+    let line = |path, input| {
+        format!(
+            "curl http://127.0.0.1:8080/v1/{path} -H 'Content-Type: application/json' \
+             -d '{{\"model\":\"{name}\",{input}}}'"
+        )
+    };
+    let chat = line(
+        "chat/completions",
+        r#""messages":[{"role":"user","content":"Hello"}]"#,
+    );
+    assert_eq!(a.served_curl().unwrap(), chat);
+    // A server that listens everywhere is asked on this machine.
+    a.served.lock.as_mut().unwrap().proxy.listen = "0.0.0.0:8080".into();
+    assert_eq!(a.served_curl().unwrap(), chat);
 }
 
 #[test]

@@ -89,15 +89,15 @@ expression: all
 │                                                                                                                                          │
 │ SPEED    generation, memory-bound (estimate)                                                                                             │
 │   bandwidth          936 GB/s (pretend: 936 GB/s, NVIDIA GeForce RTX 3090 spec sheet)                                                    │
-│   CUDA fit           efficiency 0.95-1.00, 40-110 us per layer per token (ADR 0009)                                                      │
-│   at 4096 tokens     read 2.10 GiB from GPU per token: 128-231 tok/s                                                                     │
-│   at 40960 tokens    read 5.47 GiB from GPU per token: 84-122 tok/s                                                                      │
+│   CUDA fit           efficiency 0.95-1.00, 48-165 us per layer per token (ADR 0009)                                                      │
+│   at 4096 tokens     read 2.10 GiB from GPU per token: 96-212 tok/s                                                                      │
+│   at 40960 tokens    read 5.47 GiB from GPU per token: 69-117 tok/s                                                                      │
 │                                                                                                                                          │
 │ COMMAND                                                                                                                                  │
 │   llama-server -m /home/ana/models/Qwen3-30B-A3B-Q4_K_M.gguf -c 40960 -ngl 49 -fa on -np 1 --jinja                                       │
 │                                                                                                                                          │
 │ Other options:                                                                                                                           │
-│   Q5_K_M  ~23.3 GiB  all on GPU, f16 KV  ~82-117 tok/s                                                                                   │
+│   Q5_K_M  ~23.3 GiB  all on GPU, f16 KV  ~67-112 tok/s                                                                                   │
 │           size estimated from 5.70 bpw; plan the real file to confirm                                                                    │
 ╰ 35 of 37 lines · PgUp PgDn scroll ───────────────────────────────────────────────────────────────────────────────────────────────────────╯
  v next view  a add to lock  b bench  c copy command  Esc back  ←→ ctx  ↑↓ other model  Q print and quit  ? all keys

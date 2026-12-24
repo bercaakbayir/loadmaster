@@ -900,7 +900,12 @@ impl App {
         let lock = self.served.lock.as_ref()?;
         let m = self.served_selected()?;
         let embedding = self.served_kind(m) == "embed";
-        Some(text::curl(&lock.proxy.listen, &m.name, embedding))
+        Some(text::curl(
+            &text::url(&lock.proxy.listen),
+            &m.name,
+            embedding,
+            "",
+        ))
     }
 
     /// What the model takes: `chat`, `embed`, `vision`, `audio`, `omni`.

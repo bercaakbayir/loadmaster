@@ -652,7 +652,7 @@ pub fn run(a: Args) -> anyhow::Result<ExitCode> {
     let mut models = Vec::new();
     for arg in &a.models {
         match super::open_target(arg, a.offline, true)? {
-            super::Target::Model(m) => models.push((arg.clone(), *m)),
+            super::Target::Model(m, _) => models.push((arg.clone(), *m)),
             super::Target::Repo { spec, files } => {
                 let quants = loadmaster_store::quants::repo_quants(&files);
                 let names: Vec<_> = quants.iter().map(|q| q.file.as_str()).collect();

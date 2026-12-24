@@ -8,7 +8,7 @@ expression: all
 ╭  plan  explain  layers [speed] ───────────────────────────────── v next view ╮
 │ qwen3-30b-a3b                                                                │
 │                                                                              │
-│ estimated 56-118 tok/s at the settings above                                 │
+│ estimated 49-113 tok/s at the settings above                                 │
 │                                                                              │
 │ Not measured on this machine yet.                                            │
 │ b runs the model with fixed prompts and stores its real speed. It takes some │
@@ -34,7 +34,7 @@ expression: all
 ╭  plan  explain  layers [speed] ───────────────────────────────────────────────────── v next view ╮
 │ qwen3-30b-a3b                                                                                    │
 │                                                                                                  │
-│ estimated 56-118 tok/s at the settings above                                                     │
+│ estimated 49-113 tok/s at the settings above                                                     │
 │                                                                                                  │
 │ Not measured on this machine yet.                                                                │
 │ b runs the model with fixed prompts and stores its real speed. It takes some minutes.            │
@@ -66,7 +66,7 @@ expression: all
 ╭  plan  explain  layers [speed] ───────────────────────────────────────────────────────────────────────────────────────────── v next view ╮
 │ qwen3-30b-a3b                                                                                                                            │
 │                                                                                                                                          │
-│ estimated 56-118 tok/s at the settings above                                                                                             │
+│ estimated 49-113 tok/s at the settings above                                                                                             │
 │                                                                                                                                          │
 │ Not measured on this machine yet.                                                                                                        │
 │ b runs the model with fixed prompts and stores its real speed. It takes some minutes.                                                    │

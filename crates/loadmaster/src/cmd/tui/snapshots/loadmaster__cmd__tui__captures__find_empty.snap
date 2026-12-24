@@ -11,7 +11,7 @@ expression: all
 ╭ models that run here ────────────────────────────────────────────────────────╮
 │                                                                              │
 │ Find models that run on this machine.                                        │
-│ Enter shows popular models that fit, the best fit first.                     │
+│ Enter shows popular models that fit, the best score first.                   │
 │ / searches by name. A name like ollama://llama3.2 opens an Ollama model.     │
 │ Then Enter on a model shows its quants, and Enter on a quant downloads it.   │
 │                                                                              │
@@ -37,7 +37,7 @@ expression: all
 ╭ models that run here ────────────────────────────────────────────────────────────────────────────╮
 │                                                                                                  │
 │ Find models that run on this machine.                                                            │
-│ Enter shows popular models that fit, the best fit first.                                         │
+│ Enter shows popular models that fit, the best score first.                                       │
 │ / searches by name. A name like ollama://llama3.2 opens an Ollama model.                         │
 │ Then Enter on a model shows its quants, and Enter on a quant downloads it.                       │
 │                                                                                                  │
@@ -69,7 +69,7 @@ expression: all
 ╭ models that run here ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │                                                                                                                                          │
 │ Find models that run on this machine.                                                                                                    │
-│ Enter shows popular models that fit, the best fit first.                                                                                 │
+│ Enter shows popular models that fit, the best score first.                                                                               │
 │ / searches by name. A name like ollama://llama3.2 opens an Ollama model.                                                                 │
 │ Then Enter on a model shows its quants, and Enter on a quant downloads it.                                                               │
 │                                                                                                                                          │

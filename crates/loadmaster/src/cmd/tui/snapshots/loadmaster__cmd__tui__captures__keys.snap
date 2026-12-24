@@ -75,7 +75,7 @@ expression: all
 │             │   Space       mark a model for a set                                                                         │headroom 0.8 │
 │             │   P           plan the marked models together                                                                │             │
 │             │   U           clean up: newer files, identical files                                                         │d buffers    │
-│             │   /           filter by name                                                                                 │sures it     │
+│             │   /           filter by name                                                                                 │ures it      │
 │             │   s           sort: fit, name, size, speed                                                                   │             │
 │             │   f           show: all, runnable, on GPU only                                                               │             │
 │             │   ← →         context length (auto, 4k … 1M)                                                                 │             │

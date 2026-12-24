@@ -7,8 +7,8 @@ expression: all
  pretend RTX 3090 · 23.5 GiB usable     ←→ ctx auto  r runtime auto  g GPU auto
 ╭  plan  explain [layers] speed  ───────────────────────────────── v next view ╮
 │ qwen3-30b-a3b                                                                │
-│ ◐ split between GPU and CPU   speed 56-118 tok/s  (-52% vs the planner's     │
-│   128-231 tok/s)   ctx 40960  KV f16                                         │
+│ ◐ split between GPU and CPU   speed 49-113 tok/s  (-48% vs the planner's     │
+│   96-212 tok/s)   ctx 40960  KV f16                                          │
 │ split set by hand · 0 resets it                                              │
 │                                                                              │
 │ GPU0 GeForce RTX 3090 (pretend) · 38 layers + output head                    │
@@ -33,7 +33,7 @@ expression: all
  pretend RTX 3090 · 23.5 GiB usable                         ←→ ctx auto  r runtime auto  g GPU auto
 ╭  plan  explain [layers] speed  ───────────────────────────────────────────────────── v next view ╮
 │ qwen3-30b-a3b                                                                                    │
-│ ◐ split between GPU and CPU   speed 56-118 tok/s  (-52% vs the planner's 128-231 tok/s)   ctx    │
+│ ◐ split between GPU and CPU   speed 49-113 tok/s  (-48% vs the planner's 96-212 tok/s)   ctx     │
 │   40960  KV f16                                                                                  │
 │ split set by hand · 0 resets it                                                                  │
 │                                                                                                  │
@@ -65,7 +65,7 @@ expression: all
  pretend RTX 3090 · 23.5 GiB usable                                                                 ←→ ctx auto  r runtime auto  g GPU auto
 ╭  plan  explain [layers] speed  ───────────────────────────────────────────────────────────────────────────────────────────── v next view ╮
 │ qwen3-30b-a3b                                                                                                                            │
-│ ◐ split between GPU and CPU   speed 56-118 tok/s  (-52% vs the planner's 128-231 tok/s)   ctx 40960  KV f16                              │
+│ ◐ split between GPU and CPU   speed 49-113 tok/s  (-48% vs the planner's 96-212 tok/s)   ctx 40960  KV f16                               │
 │ split set by hand · 0 resets it                                                                                                          │
 │                                                                                                                                          │
 │ GPU0 GeForce RTX 3090 (pretend) · 38 layers + output head                                                                                │

@@ -147,6 +147,13 @@ pub(super) fn results(a: &mut App) {
         short_by: None,
         exact: gib > 10,
         tok_s_x10: Some((410, 580)),
+        speed_source: Default::default(),
+        params_active: None,
+        n_cpu_moe: None,
+        disk: Default::default(),
+        change: None,
+        fields: Default::default(),
+        score: None,
         plan: format!("loadmaster plan hf://{repo}"),
         rank: 0,
     };

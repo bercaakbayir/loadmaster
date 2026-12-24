@@ -7,7 +7,7 @@ expression: all
  pretend RTX 3090 · 23.5 GiB usable     ←→ ctx auto  r runtime auto  g GPU auto
 ╭ models · 2 of 2 ──────────────────────────────────── s sort fit · f show all ╮
 │  FIT       MODEL                     QUANT      SIZE   CTX   GPU     TOK/S   │
-│ ▌● GPU     qwen3-30b-a3b             Q4_K_M     16.1   40k  20.7   128-231   │
+│ ▌● GPU     qwen3-30b-a3b             Q4_K_M     16.1   40k  20.7    96-212   │
 │  ● GPU     qwen3-8b                  Q4_K_M      4.9   40k  11.3    98-136   │
 │                                                                              │
 ╰ sizes in GiB ────────────────────────────────────────────────────────────────╯
@@ -21,7 +21,7 @@ expression: all
 │ ╰ Enter save  Esc back ────────────────────────────────────────────────────╯ │
 │ █ weights 16.0  ▓ KV 3.8  ▒ compute 0.2  + headroom 0.8  ░ free 2.8 GiB      │
 │ host RAM    0.2 GiB for token embeddings and buffers                         │
-│ speed       128-231 tok/s estimated · b measures it                          │
+│ speed       96-212 tok/s estimated · b measures it                           │
 │ ! incomplete download?                                                       │
 │                                                                              │
 │ context     40960 tokens · KV cache f16                                      │
@@ -33,7 +33,7 @@ expression: all
  pretend RTX 3090 · 23.5 GiB usable                         ←→ ctx auto  r runtime auto  g GPU auto
 ╭ models · 2 of 2 ──────────────────────────────────────────────────────── s sort fit · f show all ╮
 │  FIT       MODEL                                  KIND   QUANT      SIZE   CTX   GPU     TOK/S   │
-│ ▌● GPU     qwen3-30b-a3b                          chat   Q4_K_M     16.1   40k  20.7   128-231   │
+│ ▌● GPU     qwen3-30b-a3b                          chat   Q4_K_M     16.1   40k  20.7    96-212   │
 │  ● GPU     qwen3-8b                               chat   Q4_K_M      4.9   40k  11.3    98-136   │
 │                                                                                                  │
 ╰ sizes in GiB ────────────────────────────────────────────────────────────────────────────────────╯
@@ -47,7 +47,7 @@ expression: all
 │ 0 │ It goes to /home/ana/desk/models.lock. A name that is there already is replaced.         │iB │
 │ █ │                                                                                          │   │
 │ ho╰ Enter save  Esc back ────────────────────────────────────────────────────────────────────╯   │
-│ speed       128-231 tok/s estimated · b measures it                                              │
+│ speed       96-212 tok/s estimated · b measures it                                               │
 │ ! incomplete download?                                                                           │
 │                                                                                                  │
 │ context     40960 tokens · KV cache f16                                                          │
@@ -65,7 +65,7 @@ expression: all
  pretend RTX 3090 · 23.5 GiB usable                                                                 ←→ ctx auto  r runtime auto  g GPU auto
 ╭ models · 2 of 2 ───────────────────────────────────── s sort fit · f show all ╮╭ qwen3-30b-a3b ──────────────────────────────────────────╮
 │  FIT       MODEL                      QUANT      SIZE   CTX   GPU     TOK/S   ││ ✓ Fits on RTX 3090 (pretend)                            │
-│ ▌● GPU     qwen3-30b-a3b              Q4_K_M     16.1   40k  20.7   128-231   ││ qwen3moe · 30.5B params · Q4_K_M · trained ctx 40k ·    │
+│ ▌● GPU     qwen3-30b-a3b              Q4_K_M     16.1   40k  20.7    96-212   ││ qwen3moe · 30.5B params · Q4_K_M · trained ctx 40k ·    │
 │  ● GPU     qwen3-8b                   Q4_K_M      4.9   40k  11.3    98-136   ││   path                                                  │
 │                                                                               ││ models.lock not there yet: a adds it, then 3 serves it  │
 │                                                                               ││                                                         │
@@ -75,7 +75,7 @@ expression: all
 │                                                                               ││ █ weights 16.0  ▓ KV 3.8  ▒ compute 0.2  + headroom 0.8 │
 │                                                                               ││ ░ free 2.8 GiB                                          │
 │                                                                               ││ host RAM    0.2 GiB for token embeddings and buffers    │
-│                                                                               ││ speed       128-231 tok/s estimated · b measures it     │
+│                                                                               ││ speed       96-212 tok/s estimated · b measures it      │
 │                                                                               ││ ! incomplete download?                                  │
 │                       ╭ save the set as a group ─────────────────────────────────────────────────────────────────╮                       │
 │                       │                                                                                          │he f16                 │

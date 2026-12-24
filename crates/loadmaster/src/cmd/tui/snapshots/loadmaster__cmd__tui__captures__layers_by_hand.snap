@@ -5,7 +5,7 @@ expression: all
 80x24
  loadmaster   1 Find  [2 Library]  3 Serve   4 History                ○ stopped
  pretend RTX 3090 · 23.5 GiB usable     ←→ ctx auto  r runtime auto  g GPU auto
-╭  plan  explain [layers] speed  ───────────────────────────────── v next view ╮
+╭  plan  explain [layers] speed  test  ─────────────────────────── v next view ╮
 │ qwen3-30b-a3b                                                                │
 │ ◐ split between GPU and CPU   speed 49-113 tok/s  (-48% vs the planner's     │
 │   96-212 tok/s)   ctx 40960  KV f16                                          │
@@ -31,7 +31,7 @@ expression: all
 100x30
  loadmaster   1 Find  [2 Library]  3 Serve   4 History                                    ○ stopped
  pretend RTX 3090 · 23.5 GiB usable                         ←→ ctx auto  r runtime auto  g GPU auto
-╭  plan  explain [layers] speed  ───────────────────────────────────────────────────── v next view ╮
+╭  plan  explain [layers] speed  test  ─────────────────────────────────────────────── v next view ╮
 │ qwen3-30b-a3b                                                                                    │
 │ ◐ split between GPU and CPU   speed 49-113 tok/s  (-48% vs the planner's 96-212 tok/s)   ctx     │
 │   40960  KV f16                                                                                  │
@@ -63,7 +63,7 @@ expression: all
 140x40
  loadmaster   1 Find  [2 Library]  3 Serve   4 History                                                                            ○ stopped
  pretend RTX 3090 · 23.5 GiB usable                                                                 ←→ ctx auto  r runtime auto  g GPU auto
-╭  plan  explain [layers] speed  ───────────────────────────────────────────────────────────────────────────────────────────── v next view ╮
+╭  plan  explain [layers] speed  test  ─────────────────────────────────────────────────────────────────────────────────────── v next view ╮
 │ qwen3-30b-a3b                                                                                                                            │
 │ ◐ split between GPU and CPU   speed 49-113 tok/s  (-48% vs the planner's 96-212 tok/s)   ctx 40960  KV f16                               │
 │ split set by hand · 0 resets it                                                                                                          │

@@ -132,6 +132,8 @@ pub(super) fn check(name: &str, a: &mut App) {
             known.extend(words(&line).into_iter().map(|(.., word)| plain(&word)));
         }
     }
+    // A short view needs them only when its lines are wrapped.
+    known.extend(["PgUp", "PgDn", "scroll", "of", "lines"].map(plain));
     let cases = Config::default().cases.min(1000) / 4;
     let mut runner = TestRunner::new(Config {
         cases,

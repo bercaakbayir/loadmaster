@@ -413,7 +413,7 @@ fn check(row: &Row, dir: &Path) {
             shows(a, &["stop the server?"]);
         }
         "Served: Next panel" => {
-            for view in ["[memory]", "[entry]", "[activity]"] {
+            for view in ["[memory]", "[entry]", "[projects]", "[activity]"] {
                 press(a, k[0]);
                 assert!(super::tests::small(a).contains(view));
             }

@@ -26,7 +26,7 @@ expression: all
 │                                                                              │
 │ context     40960 tokens · KV cache f16                                      │
 ╰ 6 more lines · Enter opens it ───────────────────────────────────────────────╯
- Enter open  a add to lock  b bench  P plan the marked  Space mark  ? all keys
+ Enter open  a add to lock  t test  P plan the marked  D remove  ? all keys
 
 100x30
  loadmaster   1 Find  [2 Library]  3 Serve   4 History                                    ○ stopped
@@ -58,7 +58,7 @@ expression: all
 │ llama-server -m /home/ana/models/Qwen3-8B-Q4_K_M.gguf -c 40960 -ngl 37 -fa on -np 1 --jinja      │
 │                                                                                                  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
- Enter open  a add to lock  b bench  P plan the marked  c copy command  Space mark  ? all keys
+ Enter open  a add to lock  t test  P plan the marked  D remove  Space mark  b bench  ? all keys
 
 140x40
  loadmaster   1 Find  [2 Library]  3 Serve   4 History                                                                            ○ stopped
@@ -100,4 +100,4 @@ expression: all
 │                                                                               ││                                                         │
 │                                                                               ││                                                         │
 ╰ sizes in GiB ─────────────────────────────────────────────────────────────────╯╰─────────────────────────────────────────────────────────╯
- Enter open  a add to lock  b bench  P plan the marked  c copy command  Space mark  i alternatives  U clean up  / filter  ? all keys
+ Enter open  a add to lock  t test  P plan the marked  D remove  Space mark  b bench  c copy command  i alternatives  / filter  ? all keys

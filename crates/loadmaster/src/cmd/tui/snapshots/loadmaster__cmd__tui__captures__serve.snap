@@ -11,11 +11,11 @@ expression: all
 │  STATE    NAME                     KIND    TOK/S 1ST TOK REQ WAIT   CPU  GPU │
 │ ▌● ready  qwen3-30b-a3b-q4_k_m     chat    ▶41.5  312 ms   2    3   87%  64% │
 ╰ NAME is the "model" of a request · ▶ live, else the last answer ─────────────╯
-╭ [activity] memory  entry  ────────────────────────────────────── v next view ╮
+╭ [activity] memory  entry  projects  ──────────────────────────── v next view ╮
 │ 12:00:00  qwen3-30b-a3b-q4_k_m  loading for a request · 6.0 GiB planned      │
 │ 12:00:00  qwen3-30b-a3b-q4_k_m  ready · loaded in 3.2 s                      │
-│ 12:00:00  qwen3-30b-a3b-q4_k_m  finished · 256 tokens · 41.2 tok/s · first   │
-│           token 0.31 s · 6.8 s total                                         │
+│ 12:00:00  qwen3-30b-a3b-q4_k_m  finished · from shop · 256 tokens · 41.2     │
+│           tok/s · first token 0.31 s · 6.8 s total                           │
 │                                                                              │
 │                                                                              │
 │                                                                              │
@@ -37,11 +37,11 @@ expression: all
 │  STATE    NAME                                         KIND    TOK/S 1ST TOK REQ WAIT   CPU  GPU │
 │ ▌● ready  qwen3-30b-a3b-q4_k_m                         chat    ▶41.5  312 ms   2    3   87%  64% │
 ╰ NAME is the "model" of a request · ▶ live, else the last answer ─────────────────────────────────╯
-╭ [activity] memory  entry  ────────────────────────────────────────────────────────── v next view ╮
+╭ [activity] memory  entry  projects  ──────────────────────────────────────────────── v next view ╮
 │ 12:00:00  qwen3-30b-a3b-q4_k_m  loading for a request · 6.0 GiB planned                          │
 │ 12:00:00  qwen3-30b-a3b-q4_k_m  ready · loaded in 3.2 s                                          │
-│ 12:00:00  qwen3-30b-a3b-q4_k_m  finished · 256 tokens · 41.2 tok/s · first token 0.31 s · 6.8 s  │
-│           total                                                                                  │
+│ 12:00:00  qwen3-30b-a3b-q4_k_m  finished · from shop · 256 tokens · 41.2 tok/s · first token     │
+│           0.31 s · 6.8 s total                                                                   │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
@@ -72,8 +72,8 @@ expression: all
 ╭ activity ────────────────────────────────────────────────────────────────╮╭ memory ──────────────────────────────────────────────────────╮
 │ 12:00:00  qwen3-30b-a3b-q4_k_m  loading for a request · 6.0 GiB planned  ││ GPU0 RTX 3090  7.0 GiB in use of 24.0 GiB                    │
 │ 12:00:00  qwen3-30b-a3b-q4_k_m  ready · loaded in 3.2 s                  ││ AAAAAAAAAAAA:::::░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
-│ 12:00:00  qwen3-30b-a3b-q4_k_m  finished · 256 tokens · 41.2 tok/s ·     ││ 0            5           10           15            24.0 GiB │
-│           first token 0.31 s · 6.8 s total                               ││ A qwen3-30b-a3b-q4_k_m 5.0  : other programs 2.0             │
+│ 12:00:00  qwen3-30b-a3b-q4_k_m  finished · from shop · 256 tokens · 41.2 ││ 0            5           10           15            24.0 GiB │
+│           tok/s · first token 0.31 s · 6.8 s total                       ││ A qwen3-30b-a3b-q4_k_m 5.0  : other programs 2.0             │
 │                                                                          ││ ░ free 17.0 GiB                                              │
 │                                                                          ││ plan  6.0 of 22.0 GiB budget taken, 16.0 GiB for another     │
 │                                                                          ││   model                                                      │
@@ -89,15 +89,15 @@ expression: all
 │                                                                          ││ context  40960 tokens for each request                       │
 │                                                                          ││ port     41001, only for the server                          │
 │                                                                          ││ restarts 0                                                   │
+│                                                                          ││ projects blog (3), shop (12)                                 │
 │                                                                          ││ command  llama-server -c 40960 -ngl 49 -fa on -np 1 --jinja  │
 │                                                                          ││ source   /home/ana/models/Qwen3-30B-A3B-Q4_K_M.gguf          │
 │                                                                          ││                                                              │
 │                                                                          ││                                                              │
-│                                                                          ││                                                              │
-│                                                                          ││                                                              │
-│                                                                          ││                                                              │
-│                                                                          ││                                                              │
-│                                                                          ││                                                              │
-│                                                                          ││                                                              │
+╰──────────────────────────────────────────────────────────────────────────╯│                                                              │
+╭ projects ────────────────────────────────────────────────────────────────╮│                                                              │
+│ PROJECT        MODEL                     REQ ERRORS       OUT      LAST  ││                                                              │
+│ blog           qwen3-30b-a3b-q4_k_m        3      1       410         -  ││                                                              │
+│ shop           qwen3-30b-a3b-q4_k_m       12      0      3072  12:00:00  ││                                                              │
 ╰──────────────────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────────╯
  Enter load  o unload  c copy curl  d stop  v next view  L log  x remove  ↑↓ select  ? all keys

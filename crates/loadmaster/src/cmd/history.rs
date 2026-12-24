@@ -79,7 +79,7 @@ enum By {
 }
 
 /// How often and when last, beside the sums of a range.
-struct Frequency {
+pub(crate) struct Frequency {
     /// The days of the range that the history covers, at least one, so that a short range
     /// does not promise requests that nobody sent.
     days: f64,
@@ -88,7 +88,12 @@ struct Frequency {
 }
 
 impl Frequency {
-    fn new(since: i64, until: i64, known_since: Option<i64>, last: HashMap<String, i64>) -> Self {
+    pub(crate) fn new(
+        since: i64,
+        until: i64,
+        known_since: Option<i64>,
+        last: HashMap<String, i64>,
+    ) -> Self {
         let start = since.max(known_since.unwrap_or(since)).min(until);
         Frequency {
             days: ((until - start) as f64 / DAY as f64).max(1.0),
@@ -96,7 +101,7 @@ impl Frequency {
         }
     }
 
-    fn per_day(&self, requests: u64) -> f64 {
+    pub(crate) fn per_day(&self, requests: u64) -> f64 {
         requests as f64 / self.days
     }
 

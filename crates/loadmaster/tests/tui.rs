@@ -223,6 +223,52 @@ fn a_server_from_another_terminal_shows_and_its_curl_line_works() {
     up.wait().unwrap();
 }
 
+/// The Library lists the unused models, and removes one from its store after a question with
+/// each file. A model of `models.lock` stays.
+#[test]
+fn an_unused_model_leaves_the_hugging_face_cache_and_a_locked_one_stays() {
+    let m = Machine::new("http://127.0.0.1:9".into()).with_model();
+    let repo = m.home().join("hub/models--fx--small-GGUF");
+    let (blobs, snapshot) = (repo.join("blobs"), repo.join("snapshots/0123abcd"));
+    for dir in [&blobs, &snapshot, &repo.join("refs")] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let bytes = hub::fixture("qwen3.5-0.8b/Qwen3.5-0.8B-Q4_K_M.gguf");
+    let sha = hub::sha(&bytes);
+    std::fs::write(blobs.join(&sha), bytes).unwrap();
+    std::fs::write(repo.join("refs/main"), "0123abcd").unwrap();
+    let link = snapshot.join("Qwen3.5-0.8B-Q4_K_M.gguf");
+    std::os::unix::fs::symlink(format!("../../blobs/{sha}"), &link).unwrap();
+
+    let mut t = m.tui_of_models(|_| {});
+    t.wait_for("2 of 2");
+    t.wait_for("never through loadmaster");
+    // The larger model is the first one. It goes into models.lock, so it cannot go.
+    t.send("a");
+    t.wait_for("◆ in models.lock");
+    press_shown(&mut t, "D remove", "D");
+    t.wait_for("is in models.lock as");
+    assert!(m.home().join("models/Qwen3-8B-Q4_K_M.gguf").exists());
+
+    press_shown(&mut t, "f show all", "fff");
+    t.wait_for("no request in 30 days");
+    t.send("\x1b[B");
+    t.wait_until("the other model is selected", |s| {
+        s.lines().any(|l| l.contains('▌') && l.contains("0.8B"))
+    });
+    press_shown(&mut t, "D remove", "D");
+    let question = t.wait_for("remove these files?");
+    assert!(question.contains("frees") && question.contains("There is no undo"));
+    assert!(link.exists());
+    press_shown(&mut t, "y yes", "y");
+    t.wait_for("1 of 1");
+    assert!(!link.exists() && !blobs.join(&sha).exists());
+    assert!(m.home().join("models/Qwen3-8B-Q4_K_M.gguf").exists());
+    t.send("q");
+    let (status, _) = t.ends_within(Duration::from_secs(5));
+    assert!(status.success(), "{status}");
+}
+
 /// How the TUI is told to end.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum End {

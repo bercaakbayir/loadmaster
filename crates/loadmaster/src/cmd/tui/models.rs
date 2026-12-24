@@ -56,6 +56,8 @@ enum Show {
     All,
     Runnable,
     GpuOnly,
+    /// No request for some weeks.
+    Unused,
 }
 
 /// What is shown of an open model.
@@ -65,13 +67,15 @@ pub(super) enum View {
     Explain,
     Layers,
     Speed,
+    Test,
 }
 
-const VIEWS: [(View, &str); 4] = [
+const VIEWS: [(View, &str); 5] = [
     (View::Plan, "plan"),
     (View::Explain, "explain"),
     (View::Layers, "layers"),
     (View::Speed, "speed"),
+    (View::Test, "test"),
 ];
 
 pub(super) struct State {
@@ -97,6 +101,9 @@ pub(super) struct State {
     marks: HashSet<usize>,
     /// Files in the stores that are not readable models.
     unreadable: usize,
+    pub(super) usage: super::usage::State,
+    /// The removal that the open question is about.
+    pub(super) removing: Option<crate::cmd::rm::Ready>,
 }
 
 impl State {
@@ -116,6 +123,8 @@ impl State {
             table: TableState::default().with_selected(Some(0)),
             marks: HashSet::new(),
             unreadable: 0,
+            usage: super::usage::State::default(),
+            removing: None,
         }
     }
 
@@ -146,6 +155,7 @@ impl State {
                 Show::All => true,
                 Show::Runnable => matches!(self.fits[i], Fit::Gpu | Fit::Offload),
                 Show::GpuOnly => self.fits[i] == Fit::Gpu,
+                Show::Unused => self.usage.of(&self.models[i]).is_some_and(|u| u.unused),
             })
             .collect();
         let m = &self.models;
@@ -367,21 +377,25 @@ impl App {
                 ("v", "next view"),
                 ("a", "add to lock"),
                 ("b", "bench"),
+                ("t", "test"),
                 ("c", "copy command"),
                 ("Esc", "back"),
+                ("D", "remove"),
                 ("i", "alternatives"),
                 ("←→", "ctx"),
                 ("↑↓", "other model"),
                 ("Q", "print and quit"),
             ],
             None => {
-                let mut keys = vec![("Enter", "open"), ("a", "add to lock"), ("b", "bench")];
+                let mut keys = vec![("Enter", "open"), ("a", "add to lock"), ("t", "test")];
                 if s.marks.len() > 1 {
                     keys.push(("P", "plan the marked"));
                 }
                 keys.extend([
-                    ("c", "copy command"),
+                    ("D", "remove"),
                     ("Space", "mark"),
+                    ("b", "bench"),
+                    ("c", "copy command"),
                     ("i", "alternatives"),
                     ("U", "clean up"),
                     ("/", "filter"),
@@ -450,9 +464,13 @@ impl App {
                 s.show = match s.show {
                     Show::All => Show::Runnable,
                     Show::Runnable => Show::GpuOnly,
-                    Show::GpuOnly => Show::All,
+                    Show::GpuOnly => Show::Unused,
+                    Show::Unused => Show::All,
                 };
                 s.table.select(Some(0));
+                if s.show == Show::Unused {
+                    self.usage_say_unused();
+                }
             }
             KeyCode::Char('e') => self.models_open(View::Explain),
             KeyCode::Char('p') => self.models_open(View::Layers),
@@ -470,6 +488,8 @@ impl App {
             KeyCode::Enter => self.models_open(View::Plan),
             KeyCode::Char('a') => self.models_add(),
             KeyCode::Char('b') => self.bench_ask(),
+            KeyCode::Char('t') => self.test_ask(),
+            KeyCode::Char('D') => self.remove_ask(),
             KeyCode::Char(' ') => {
                 if let Some(i) = s.selected() {
                     if !s.marks.remove(&i) {
@@ -613,6 +633,10 @@ impl App {
                 lines.extend(self.speed_lines(i));
                 2
             }
+            View::Test => {
+                lines.extend(self.sheet_lines(i));
+                19
+            }
         };
         let lines = widgets::wrap_all(&lines, w, indent);
         widgets::scrolled(f, area, block, &lines, &mut self.models.scroll);
@@ -650,7 +674,9 @@ impl App {
         let visible = s.visible();
         // Without room for each column, the kind of the model goes first.
         let wide = area.width >= 100;
-        let name_w = usize::from(area.width.saturating_sub(if wide { 62 } else { 55 }));
+        let used = (wide || s.show == Show::Unused) && matches!(s.usage.data, Some(Ok(_)));
+        let taken = if wide { 62 } else { 55 } + if used { 6 } else { 0 };
+        let name_w = usize::from(area.width.saturating_sub(taken));
         let rows = visible
             .iter()
             .map(|&i| {
@@ -690,6 +716,9 @@ impl App {
                         Span::raw("")
                     }),
                 ];
+                if used {
+                    cells.insert(7, text(s.usage.ago(m)));
+                }
                 if wide {
                     let kind = Span::styled(m.info.kind_label(), fg(pal::MUTED));
                     cells.insert(2, Line::from(kind));
@@ -707,6 +736,7 @@ impl App {
             Show::All => "all",
             Show::Runnable => "runnable",
             Show::GpuOnly => "on GPU",
+            Show::Unused => "unused",
         };
         let title = if s.filtering || !s.filter.is_empty() {
             format!("models · /{}▏", widgets::cut(&s.filter, 24))
@@ -718,6 +748,9 @@ impl App {
             n => format!("{title} · {n} marked"),
         };
         let mut foot = Vec::new();
+        if s.show == Show::Unused {
+            foot.push(self.usage_unused_foot());
+        }
         if let Some(t) = self.scanning {
             foot.push(format!("{} reading the model folders", widgets::spinner(t)));
         }
@@ -754,6 +787,9 @@ impl App {
             Col::right("TOK/S", 9),
             Col::left("", 1),
         ];
+        if used {
+            cols.insert(7, Col::right("USED", 5));
+        }
         if wide {
             cols.insert(2, Col::left("KIND", 6));
         }
@@ -804,6 +840,7 @@ impl App {
         let p = match &self.models.plans[i] {
             Err(e) => {
                 lines.push(about);
+                lines.extend(self.usage_lines(i));
                 lines.push(Line::raw(""));
                 lines.extend(widgets::ansi_text(&e.text).lines);
                 return lines;
@@ -833,6 +870,7 @@ impl App {
                 "not there yet: a adds it, then 3 serves it".to_owned()
             },
         ));
+        lines.extend(self.usage_lines(i));
         lines.push(Line::raw(""));
         lines.push(Line::from(vec![
             Span::styled("GPU memory  ", bold(pal::TEXT)),
@@ -1009,6 +1047,8 @@ mod tests {
         shows(&mut a, &["[layers]", "layer map"]);
         press(&mut a, KeyCode::Char('v'));
         shows(&mut a, &["[speed]", "Not measured on this machine yet"]);
+        press(&mut a, KeyCode::Char('v'));
+        shows(&mut a, &["[test]", "Not tested on this machine yet"]);
         press(&mut a, KeyCode::Char('v'));
         shows(&mut a, &["[plan]", "launch command"]);
         // Another model, in the same view.

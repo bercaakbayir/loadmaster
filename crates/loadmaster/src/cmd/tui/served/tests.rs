@@ -22,6 +22,10 @@ pub(in crate::cmd::tui) fn busy(name: &str) -> Value {
         "traffic": {"live": true, "requests": 2, "tok_s": 41.5, "last_tok_s": 39.0,
                     "last_ttft_ms": 312.4},
         "queue": {"waiting": 3},
+        "projects": [
+            {"project": "shop", "requests": 12, "errors": 0, "gen_tokens": 3072},
+            {"project": "blog", "requests": 3, "errors": 1, "gen_tokens": 410},
+        ],
         "resources": {"sampled": true, "cpu_percent": 87.0, "gpu_percent": 64.0,
                       "memory_bytes": GIB, "gpu_memory_bytes": 5 * GIB},
         "memory": {
@@ -69,7 +73,7 @@ pub(in crate::cmd::tui) fn answered(a: &mut App, name: &str) {
         },
         Event::Finished {
             model,
-            project: String::new(),
+            project: "shop".into(),
             end: loadmaster_serve::events::End::Complete(200),
             measured: loadmaster_serve::metrics::traffic::Finished {
                 gen_tokens: Some(256),

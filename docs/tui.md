@@ -54,19 +54,19 @@ It also goes on when the terminal of the TUI closes.
 | `←` `→` | Find, Library: the context length to plan with, auto or 4k to 1M |
 | `r`, `g` | Find, Library: the runtime; the GPUs |
 | `R` | Read the model folders and the hardware again |
-| `K` | Stop a download, a bench or a search |
+| `K` | Stop a download, a bench, a test or a search |
 | `m` | All messages of this session |
 | `?` | All keys, the ones of the open screen first |
 | `q`, `Ctrl-C` | Quit |
 
-- Long work runs in the background: downloads, `bench`, hashing, checks. A line above the keys
+- Long work runs in the background: downloads, `bench`, `test`, hashing, checks. A line above the keys
   says what it does, how far it is and how to stop it. The screens stay usable.
 - Plans use the hardware as it was at the last scan, so they do not change by themselves; `R`
   reads it again. The memory in use now is in the memory view of Serve.
 - When you quit during such work, the TUI asks first and says what is lost. A download
   keeps its part on disk and resumes.
 - SIGTERM, SIGHUP or a closed terminal end the TUI within a second, without a question. A download
-  keeps its part on disk, a bench stops its runtime, and the server goes on.
+  keeps its part on disk, a bench or a test stops its runtime, and the server goes on.
 - Nothing is stopped, downloaded, linked or deleted on one key press. These actions ask a
   question, and only `y` is a yes. `Enter` is not.
 
@@ -112,14 +112,23 @@ Every local model, planned at the context, runtime and GPUs of the second line. 
 the plan of the selected model: the memory against the budget, the estimated speed, and whether it
 is in `models.lock`. `◆` marks the models that are there.
 
+The panel also has three lines about the model on this machine:
+
+- **used**: the last request, how many a day, and the projects that sent them, in the last 30 days
+  ([`history`](history.md)). Only requests through `loadmaster up` count.
+- **on disk**: the bytes of its files, and what is free on that disk ([`disk`](lifecycle.md)).
+- **tested**: the verdict and the day of the last [`test`](test.md).
+
 | Key | Does |
 |---|---|
 | `Enter` | Open the model |
 | `a` | Add to `models.lock` at this context, and with a split that you set by hand |
 | `b` | Measure the real speed, as [`bench`](bench.md) |
+| `t` | Test load, speed, tool calls and structured output, as [`test`](test.md) |
+| `D` | Remove the files of the model, as [`rm`](lifecycle.md) |
 | `i` | Find lighter and stronger models than this one |
 | `c`, `Q` | Copy the launch command; quit and print it |
-| `s`, `f`, `/` | Sort, show only what fits, filter by name |
+| `s`, `f`, `/` | Sort, show only what fits or only what is unused, filter by name |
 | `Space`, then `P` | Mark models, and plan the marked ones together |
 | `U` | Clean up |
 
@@ -134,6 +143,17 @@ is in `models.lock`. `◆` marks the models that are there.
   planner's split. Memory, speed and command follow. In the layer map each layer has two
   letters: `G0` is on the first GPU, `cp` on the CPU, and `g0` is on the GPU with its experts on the CPU. `a` adds the model with this split.
 - **speed**: the estimate, and what the last `bench` measured.
+- **test**: the sheet of the last `test`, with its date.
+
+### Remove a model
+
+`f` shows all models, the ones that run, the ones that fit on the GPU, and the ones with no request
+in the last 30 days. For these, the line below the list says how many bytes they have on disk.
+
+`D` looks at the disk first, and then shows each file that goes, each file that stays because another
+model needs it, and the bytes that are free after it. Only `y` deletes. There is no undo. A model that
+the server has loaded, or that is in `models.lock`, is refused with the reason: take it out of
+`models.lock` in Serve with `x` `x` first. If a file changes while the question is open, nothing goes.
 
 ### Several models together
 
@@ -161,12 +181,15 @@ tok/s (`▶` while it answers, else of the last answer), time to first token, re
 (`REQ`) and in the queue (`WAIT`), and CPU and GPU use. A `-` is a number that is not known: a
 request without `"stream": true` has no live speed and no time to first token.
 
-Below it are three views, side by side on a wide terminal:
+Below it are four views, side by side on a wide terminal:
 
 - **activity**: the events that `up` prints, in the same words.
 - **memory**: each model, other programs, free, and the budget. Without a server it is the
   memory of the GPUs and the RAM now.
-- **entry**: the selected model: its error if it failed, its split, context, port, groups and command.
+- **entry**: the selected model: its error if it failed, its split, context, port, groups, the projects
+  that call it, and command.
+- **projects**: the requests, errors and generated tokens of each project at each model since the server
+  started, and the time of its last answer.
 
 | Key | Does |
 |---|---|
@@ -195,6 +218,9 @@ The panel below shows the selected model, or `total` for all of them. `v` goes t
 - **tokens**: `█` generated and `▒` prompt, one on the other.
 - **memory**: the highest use in GiB. It is the GPU memory when the server could measure it.
 - **fingerprint**: memory, CPU, GPU and load time against the plan. A wide terminal shows it beside the chart.
+
+`p` shows who used which model, as `history --by project`: requests, requests a day, errors, tokens and
+the last use. `p` or `Esc` goes back to the models.
 
 A long range on a narrow terminal has several days in one column, and the line above the chart
 says how many. The server writes its numbers to the database every 10 seconds. Requests that are

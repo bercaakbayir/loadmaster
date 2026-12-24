@@ -229,6 +229,22 @@ fn local_models() {
     press(&mut a, KeyCode::Char('P'));
     capture("library_set", &mut a);
 
+    // What the history, the disk and the last test say.
+    let mut a = app("rtx 3090");
+    usage::tests::sample(&mut a);
+    capture("library_used", &mut a);
+    press(&mut a, KeyCode::Char('e'));
+    for _ in 0..3 {
+        press(&mut a, KeyCode::Char('v'));
+    }
+    capture("library_test", &mut a);
+    press(&mut a, KeyCode::Esc);
+    for _ in 0..3 {
+        press(&mut a, KeyCode::Char('f'));
+    }
+    a.toast = None;
+    capture("library_unused", &mut a);
+
     // A context that the models are not trained for, a model that is too large, and a
     // machine with two GPUs.
     let mut a = app("rtx 3090");
@@ -357,6 +373,8 @@ fn the_server() {
     capture("serve_memory", &mut a);
     press(&mut a, KeyCode::Char('v'));
     capture("serve_entry", &mut a);
+    press(&mut a, KeyCode::Char('v'));
+    capture("serve_projects", &mut a);
     press(&mut a, KeyCode::Char('d'));
     capture("serve_question", &mut a);
 }
@@ -369,6 +387,9 @@ fn the_history() {
     capture("history_no_database", &mut a);
     history::tests::nothing(&mut a, true);
     capture("history_unused", &mut a);
+    press(&mut a, KeyCode::Char('p'));
+    capture("history_no_project", &mut a);
+    press(&mut a, KeyCode::Esc);
     let names = ["qwen3-30b-a3b", "qwen3-8b"];
     history::tests::sample(&mut a, names, None);
     press(&mut a, KeyCode::Down);
@@ -377,6 +398,9 @@ fn the_history() {
         press(&mut a, KeyCode::Char('v'));
         capture(&format!("history_{view}"), &mut a);
     }
+    press(&mut a, KeyCode::Char('p'));
+    capture("history_projects", &mut a);
+    press(&mut a, KeyCode::Char('p'));
     history::tests::sample(&mut a, names, Some("qwen3-8b"));
     capture("history_model", &mut a);
 }

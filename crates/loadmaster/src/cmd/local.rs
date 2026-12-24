@@ -17,6 +17,31 @@ pub(crate) struct Known {
     pub(crate) lock: Vec<String>,
     /// The last request through loadmaster, in Unix seconds.
     pub(crate) last_used: Option<i64>,
+    /// The names that the history has for the model.
+    pub(crate) names: Vec<String>,
+}
+
+impl Known {
+    /// No request in the last `days` days.
+    pub(crate) fn unused(&self, days: u32, now: i64) -> bool {
+        self.last_used.is_none_or(|t| t < from(days, now))
+    }
+}
+
+fn from(days: u32, now: i64) -> i64 {
+    now - i64::from(days) * super::history::DAY
+}
+
+/// Why a model that shows as unused can have been used: the history is too short.
+pub(crate) fn too_short(since: Option<i64>, days: u32, now: i64) -> Option<String> {
+    match since {
+        None => Some("nothing is recorded yet, so each model shows as unused".to_owned()),
+        Some(t) if t > from(days, now) => Some(format!(
+            "the history starts on {}, less than {days} days ago: a model that was used before that shows as unused",
+            &loadmaster_probe::time::rfc3339(t as u64)[..10]
+        )),
+        Some(_) => None,
+    }
 }
 
 /// The lockfile, when there is one. A lockfile that cannot be read is an error: it may
@@ -70,6 +95,7 @@ pub(crate) fn known(
             };
             if same {
                 k.lock.push(m.name.clone());
+                k.names.push(m.name.clone());
                 k.last_used = k.last_used.max(last.get(&m.name).copied());
             }
         }
@@ -79,6 +105,7 @@ pub(crate) fn known(
             let name = super::lock::default_name(info);
             if !taken.contains(name.as_str()) {
                 k.last_used = k.last_used.max(last.get(&name).copied());
+                k.names.push(name);
             }
         }
     }
@@ -108,7 +135,6 @@ pub(crate) fn unused(
     days: u32,
     now: i64,
 ) -> Unused {
-    let from = now - i64::from(days) * super::history::DAY;
     let sizes = loadmaster_store::usage::usage(roots, scan);
     let size = |e: &loadmaster_store::Entry| {
         let mut all = sizes.models.iter();
@@ -120,19 +146,11 @@ pub(crate) fn unused(
         .iter()
         .zip(known)
         .enumerate()
-        .filter(|(_, (e, k))| e.info.is_ok() && k.last_used.is_none_or(|t| t < from))
+        .filter(|(_, (e, k))| e.info.is_ok() && k.unused(days, now))
         .map(|(i, (e, _))| (std::cmp::Reverse(size(e)), e.name.as_str(), i))
         .collect();
     models.sort();
     let models: Vec<(usize, u64)> = models.into_iter().map(|(b, _, i)| (i, b.0)).collect();
-    let warning = match since {
-        None => Some("nothing is recorded yet, so each model shows as unused".to_owned()),
-        Some(t) if t > from => Some(format!(
-            "the history starts on {}, less than {days} days ago: a model that was used before that shows as unused",
-            &loadmaster_probe::time::rfc3339(t as u64)[..10]
-        )),
-        Some(_) => None,
-    };
     Unused {
         total_bytes: loadmaster_store::usage::bytes_only_in(
             roots,
@@ -140,7 +158,7 @@ pub(crate) fn unused(
             &models.iter().map(|(i, _)| *i).collect(),
         ),
         models,
-        warning,
+        warning: too_short(since, days, now),
     }
 }
 

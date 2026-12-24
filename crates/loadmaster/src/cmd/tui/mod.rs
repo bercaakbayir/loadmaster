@@ -25,9 +25,12 @@ mod jobs;
 mod layers;
 mod live;
 mod models;
+mod remove;
 mod served;
 mod set;
+mod sheet;
 mod upkeep;
+mod usage;
 mod widgets;
 
 use std::io::{IsTerminal, Write};
@@ -378,6 +381,10 @@ enum Msg {
     Prepared(u64, Result<Box<super::pull::Download>, String>),
     History(u64, Result<history::Data, String>),
     Benches(Vec<loadmaster_state::bench::Run>),
+    /// The stores of the last scan, with the sizes of the models.
+    Disk(Box<usage::Disk>),
+    /// The use and the tests of the local models.
+    Usage(Result<usage::Data, String>),
     /// An action finished: what to tell the user, and whether it went wrong.
     Done(Result<String, String>),
     /// A log line of this program.
@@ -527,7 +534,8 @@ impl App {
         self.scanning = Some(Instant::now());
         let (tx, path, hw) = (self.tx.clone(), self.path.clone(), self.hw.clone());
         std::thread::spawn(move || {
-            let scan = loadmaster_store::scan(&super::roots(path));
+            let roots = super::roots(path);
+            let scan = loadmaster_store::scan(&roots);
             let mut out = Scanned {
                 models: Vec::new(),
                 unreadable: scan
@@ -538,18 +546,20 @@ impl App {
                 snap: super::snapshot(&hw).ok(),
                 select,
             };
-            for e in scan.entries {
-                let source = source_kind(&e);
-                match e.info {
+            for e in &scan.entries {
+                match &e.info {
                     Ok(info) => out.models.push(Model {
-                        name: e.name,
-                        source,
-                        info,
+                        name: e.name.clone(),
+                        source: source_kind(e),
+                        info: info.clone(),
                     }),
                     Err(why) => out.unreadable.push(format!("{}: {why}", e.name)),
                 }
             }
             let _ = tx.send(Msg::Scan(Box::new(out)));
+            // The sizes take longer, and no plan waits for them.
+            let disk = usage::Disk::new(roots, scan);
+            let _ = tx.send(Msg::Disk(Box::new(disk)));
         });
         self.load_benches();
     }
@@ -611,6 +621,8 @@ impl App {
                 Msg::Prepared(id, r) => self.get_prepared(id, r),
                 Msg::History(id, r) => self.history_read(id, r),
                 Msg::Benches(b) => self.benches = b,
+                Msg::Disk(d) => self.usage_disk(*d),
+                Msg::Usage(r) => self.usage_read(r),
                 Msg::Done(Ok(s)) => {
                     self.say(s);
                     self.served_poll_now();
@@ -635,6 +647,7 @@ impl App {
         self.served_tick();
         self.get_tick();
         self.history_tick();
+        self.usage_tick();
         if self
             .toast
             .as_ref()
@@ -875,7 +888,7 @@ impl App {
             ("↑ ↓", "select; PgUp and PgDn go faster, or scroll"),
             ("Esc", "back; it never quits"),
             ("R", "read the model folders and the hardware again"),
-            ("K", "stop a download, a bench or a search that runs"),
+            ("K", "stop a download, a bench, a test or a search"),
             ("m", "all messages of this session"),
             ("q, Ctrl-C", "quit; it asks first when work is running"),
         ];
@@ -962,10 +975,12 @@ impl App {
             Screen::Library if self.models.open.is_some() => (
                 "Library: one model",
                 &[
-                    ("v", "the next view: plan, explain, layers, speed"),
+                    ("v", "next view: plan, explain, layers, speed, test"),
                     ("a", "add to models.lock, with this context and split"),
                     ("c", "copy the launch command"),
                     ("b", "bench: measure the real speed (asks first)"),
+                    ("t", "test: load, speed, tool calls, output (asks first)"),
+                    ("D", "remove the files of the model (asks first)"),
                     ("i", "find lighter and stronger models than this one"),
                     ("Q", "quit and print the launch command"),
                     ("← →", "context length (auto, 4k … 1M)"),
@@ -983,9 +998,14 @@ impl App {
             Screen::Library => (
                 "Library",
                 &[
-                    ("Enter", "open the model: plan, explain, layers, speed"),
+                    (
+                        "Enter",
+                        "open the model: plan, explain, layers, speed, test",
+                    ),
                     ("a", "add to models.lock at this context"),
                     ("b", "bench: measure the real speed (asks first)"),
+                    ("t", "test: load, speed, tool calls, output (asks first)"),
+                    ("D", "remove the files of the model (asks first)"),
                     ("i", "find lighter and stronger models than this one"),
                     ("c", "copy the launch command"),
                     ("Q", "quit and print the launch command"),
@@ -996,7 +1016,7 @@ impl App {
                     ("U", "clean up: newer files, identical files"),
                     ("/", "filter by name"),
                     ("s", "sort: fit, name, size, speed"),
-                    ("f", "show: all, runnable, on GPU only"),
+                    ("f", "show: all, runnable, on GPU only, unused"),
                     ("← →", "context length (auto, 4k … 1M)"),
                     ("r", "runtime: auto, llama.cpp, vLLM, exl3"),
                     ("g", "GPU: auto (all NVIDIA), or one by index"),
@@ -1009,7 +1029,7 @@ impl App {
                     ("Enter", "load the model now"),
                     ("o", "unload the model (asks when it is answering)"),
                     ("d", "stop the server (asks first); again: at once"),
-                    ("v", "the next view: activity, memory, entry"),
+                    ("v", "the next view: activity, memory, entry, projects"),
                     ("PgUp PgDn", "older and newer activity; End: the newest"),
                     ("L", "the model's log"),
                     ("x x", "remove from models.lock; the file stays on disk"),
@@ -1021,6 +1041,7 @@ impl App {
                     ("← →", "the last 24 hours, 7, 30 or 90 days"),
                     ("Enter", "one model by hour or day, and its loads"),
                     ("v", "next view: requests, tokens, memory, fingerprint"),
+                    ("p", "by project: who used which model; again: by model"),
                 ],
             ),
         }

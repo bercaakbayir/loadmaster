@@ -5,7 +5,7 @@ expression: all
 80x24
  loadmaster   1 Find  [2 Library]  3 Serve   4 History                ○ stopped
  pretend RTX 3090 · 23.5 GiB usable     ←→ ctx auto  r runtime auto  g GPU auto
-╭  plan [explain] layers  speed  ───────────────────────────────── v next view ╮
+╭  plan [explain] layers  speed  test  ─────────────────────────── v next view ╮
 │ qwen3-30b-a3b                                                                │
 │                                                                              │
 │ WEIGHT   Qwen3 30B A3B · qwen3moe · Q4_K_M · 48 layers · MoE                 │
@@ -26,12 +26,12 @@ expression: all
 │   compute on CPU       0.05 GiB   mask 2 B x n_ubatch 512 x ctx 40960 + 16 B │
 │     x n_ubatch x n_embd 2048                                                 │
 ╰ 19 of 48 lines · PgUp PgDn scroll ───────────────────────────────────────────╯
- v next view  a add to lock  b bench  c copy command  Esc back  ? all keys
+ v next view  a add to lock  b bench  t test  c copy command  ? all keys
 
 100x30
  loadmaster   1 Find  [2 Library]  3 Serve   4 History                                    ○ stopped
  pretend RTX 3090 · 23.5 GiB usable                         ←→ ctx auto  r runtime auto  g GPU auto
-╭  plan [explain] layers  speed  ───────────────────────────────────────────────────── v next view ╮
+╭  plan [explain] layers  speed  test  ─────────────────────────────────────────────── v next view ╮
 │ qwen3-30b-a3b                                                                                    │
 │                                                                                                  │
 │ WEIGHT   Qwen3 30B A3B · qwen3moe · Q4_K_M · 48 layers · MoE                                     │
@@ -58,12 +58,12 @@ expression: all
 │   tried:                                                                                         │
 │     fits all layers on GPU, f16 KV                          GPU   20.66 GiB  host    0.22 GiB    │
 ╰ 25 of 42 lines · PgUp PgDn scroll ───────────────────────────────────────────────────────────────╯
- v next view  a add to lock  b bench  c copy command  Esc back  i alternatives  ←→ ctx  ? all keys
+ v next view  a add to lock  b bench  t test  c copy command  Esc back  D remove  ? all keys
 
 140x40
  loadmaster   1 Find  [2 Library]  3 Serve   4 History                                                                            ○ stopped
  pretend RTX 3090 · 23.5 GiB usable                                                                 ←→ ctx auto  r runtime auto  g GPU auto
-╭  plan [explain] layers  speed  ───────────────────────────────────────────────────────────────────────────────────────────── v next view ╮
+╭  plan [explain] layers  speed  test  ─────────────────────────────────────────────────────────────────────────────────────── v next view ╮
 │ qwen3-30b-a3b                                                                                                                            │
 │                                                                                                                                          │
 │ WEIGHT   Qwen3 30B A3B · qwen3moe · Q4_K_M · 48 layers · MoE                                                                             │
@@ -100,4 +100,4 @@ expression: all
 │   Q5_K_M  ~23.3 GiB  all on GPU, f16 KV  ~67-112 tok/s                                                                                   │
 │           size estimated from 5.70 bpw; plan the real file to confirm                                                                    │
 ╰ 35 of 37 lines · PgUp PgDn scroll ───────────────────────────────────────────────────────────────────────────────────────────────────────╯
- v next view  a add to lock  b bench  c copy command  Esc back  i alternatives  ←→ ctx  ↑↓ other model  Q print and quit  ? all keys
+ v next view  a add to lock  b bench  t test  c copy command  Esc back  D remove  i alternatives  ←→ ctx  ↑↓ other model  ? all keys

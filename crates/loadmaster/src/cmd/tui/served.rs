@@ -58,12 +58,14 @@ enum Panel {
     Activity,
     Memory,
     Entry,
+    Projects,
 }
 
-const PANELS: [(Panel, &str); 3] = [
+const PANELS: [(Panel, &str); 4] = [
     (Panel::Activity, "activity"),
     (Panel::Memory, "memory"),
     (Panel::Entry, "entry"),
+    (Panel::Projects, "projects"),
 ];
 
 /// The server stops and lets the running responses finish until `until`.
@@ -1225,8 +1227,13 @@ impl App {
             let height = (memory.len() as u16 + 2).min(right.height.saturating_sub(5));
             let [mem, entry] =
                 Layout::vertical([Constraint::Length(height), Constraint::Min(5)]).areas(right);
+            let projects = self.served_projects(widgets::inside(left));
+            let height = (projects.len() as u16 + 2).min(left.height / 2);
+            let [left, who] =
+                Layout::vertical([Constraint::Min(5), Constraint::Length(height)]).areas(left);
             for (area, panel) in [
                 (left, Panel::Activity),
+                (who, Panel::Projects),
                 (mem, Panel::Memory),
                 (entry, Panel::Entry),
             ] {
@@ -1372,6 +1379,7 @@ impl App {
             }
             Panel::Memory => self.served_memory(width),
             Panel::Entry => self.served_entry(width),
+            Panel::Projects => self.served_projects(width),
         };
         let mut all = 0;
         let scroll = if one_of {
@@ -1435,6 +1443,79 @@ impl App {
             out.push(lines);
         }
         out.into_iter().rev().flatten().collect()
+    }
+
+    /// The requests of each project since the server started (ADR 0037).
+    fn of_projects(&self) -> Vec<(String, String, [u64; 3])> {
+        let mut rows = Vec::new();
+        for (model, v) in &self.served.status {
+            for p in v["projects"].as_array().into_iter().flatten() {
+                let n = |k: &str| p[k].as_u64().unwrap_or(0);
+                let numbers = [n("requests"), n("errors"), n("gen_tokens")];
+                let project = p["project"].as_str().unwrap_or("?").to_owned();
+                rows.push((project, model.clone(), numbers));
+            }
+        }
+        rows.sort();
+        rows
+    }
+
+    /// The projects that call each model, since the server started.
+    fn served_projects(&self, width: usize) -> Vec<Line<'static>> {
+        let rows = self.of_projects();
+        let how = "A client names its project with the header X-Loadmaster-Project, or with the API key lm-<project>. Without one its program name counts.";
+        if rows.is_empty() {
+            let head = if self.served.is_up() {
+                "No project sent a request yet."
+            } else {
+                "The server does not run."
+            };
+            return widgets::wrap_all(&hint_lines(head, &[how]), width, 0);
+        }
+        // The newest answer that the events still have.
+        let last = |project: &str, model: &str| {
+            let mut events = self.served.events.iter().rev();
+            events.find_map(|l| match &l.event {
+                Event::Finished {
+                    model: m,
+                    project: p,
+                    ..
+                } if m == model && p == project => {
+                    Some(self.clock.hms(UNIX_EPOCH + Duration::from_millis(l.at_ms)))
+                }
+                _ => None,
+            })
+        };
+        let room = width.saturating_sub(36);
+        let of_project = room * 2 / 5;
+        let of_model = room - of_project;
+        let mut lines = vec![Line::from(Span::styled(
+            format!(
+                "{:<of_project$} {:<of_model$} {:>6} {:>6} {:>9} {:>9}",
+                "PROJECT", "MODEL", "REQ", "ERRORS", "OUT", "LAST"
+            ),
+            bold(pal::MUTED),
+        ))];
+        for (project, model, [requests, errors, out]) in rows {
+            let at = last(&project, &model).unwrap_or_else(|| "-".to_owned());
+            lines.push(Line::from(vec![
+                Span::styled(
+                    format!("{:<of_project$} ", widgets::cut(&project, of_project)),
+                    bold(pal::TEXT),
+                ),
+                Span::styled(
+                    format!("{:<of_model$} ", widgets::cut(&model, of_model)),
+                    fg(pal::TEXT),
+                ),
+                Span::styled(format!("{requests:>6} "), fg(pal::TEXT)),
+                Span::styled(
+                    format!("{errors:>6} "),
+                    fg(if errors > 0 { pal::BAD } else { pal::MUTED }),
+                ),
+                Span::styled(format!("{out:>9} {at:>9}"), fg(pal::MUTED)),
+            ]));
+        }
+        lines
     }
 
     /// How the memory is shared out: each loaded model, other programs, and what is free, as
@@ -1557,6 +1638,15 @@ impl App {
         }
         if let Some(n) = int("restarts") {
             fact("restarts", n.to_string());
+        }
+        let projects: Vec<String> = self
+            .of_projects()
+            .into_iter()
+            .filter(|(_, model, _)| *model == m.name)
+            .map(|(project, _, n)| format!("{project} ({})", n[0]))
+            .collect();
+        if !projects.is_empty() {
+            fact("projects", projects.join(", "));
         }
         if m.keep_warm {
             fact(

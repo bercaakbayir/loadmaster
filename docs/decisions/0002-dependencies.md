@@ -20,6 +20,7 @@ Pinned in `[workspace.dependencies]`; substituting any of these needs a new ADR.
 | Terminal colour | `anstream`, binary only (already built through `clap`) | drops styles when stdout is not a colour terminal, under `NO_COLOR`, and on old Windows consoles; libraries emit plain ANSI |
 | Terminal size, foreground job | `rustix`, binary only, Unix (see ADR 0030) | two system calls without `unsafe` code; already in the lockfile |
 | Hard links on Windows | `same-file`, not on Unix (see ADR 0032) | file identity without `unsafe` code; already in the lockfile |
+| Terminal UI | `ratatui` (crossterm backend only), binary only | `loadmaster tui` (ADR 0033); pure Rust, keeps static builds |
 | Tests | `insta`, `proptest` | snapshot outputs, arithmetic properties |
 
 Pending: Apple `recommendedMaxWorkingSetSize` needs Metal FFI (likely `objc2-metal`). It gets

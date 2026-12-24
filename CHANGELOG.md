@@ -120,7 +120,25 @@ load on a GPU yet.
 - `up` says how it stops: how many responses it waits for, how much time they have left, and
   that a second Ctrl-C stops at once (ADR 0031, `docs/stop.md`).
 
+### Added (one screen)
+- `loadmaster tui`: one screen to manage local models (ADR 0033). Hardware meters on top;
+  **Models** is a table of every scanned model with its fit, size, context, GPU memory and
+  estimated speed, and a panel that draws the footprint against the budget with the launch
+  command; change the context (`←→`), runtime (`r`) and GPUs (`g`) and everything re-plans.
+  `a` adds a model to `models.lock`, `c` copies its command, Enter prints it and quits.
+  **Served** shows `models.lock` with the supervisor's live state; start `up`, load a model,
+  read its log, stop the server. **Hub** runs the `suggest` search in the background.
+  **Layers** maps every layer to a GPU or the CPU; `+`/`−` and `[`/`]` move layers and MoE
+  experts by hand, and memory, speed and the launch command are re-planned at that split.
+  Served shows each running model's split, its live CPU and memory use, and the buffers
+  llama-server logged per device.
+- `loadmaster-plan`: `PlanRequest::placement` evaluates a given `-ngl`/`--n-cpu-moe`
+  instead of searching for one.
+- `report --from-log` reads `offloaded N/M layers to GPU`.
+
 ### Changed
+- The minimum Rust version is 1.89, which `rusqlite` already needed. The CI job for it now
+  really builds with that version.
 - `proxy.rs` and `metrics.rs` in `loadmaster-serve` are now `proxy/` (precheck, admit,
   observe) and `metrics/` (one source per kind of number). The `status` text is built from
   one file per section.

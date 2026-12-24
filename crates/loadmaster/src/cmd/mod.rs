@@ -16,6 +16,7 @@ pub mod scan;
 pub mod serve;
 pub mod status;
 pub mod suggest;
+pub mod tui;
 pub mod verify;
 
 use std::path::Path;

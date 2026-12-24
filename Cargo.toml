@@ -51,6 +51,7 @@ nix = { version = "0.31", features = ["signal", "process"] }
 rustix = { version = "1.1", features = ["process", "termios"] }
 jsonschema = { version = "0.60", default-features = false }
 serde_json_path = "0.7"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

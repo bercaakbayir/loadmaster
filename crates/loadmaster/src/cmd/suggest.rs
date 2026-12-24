@@ -65,31 +65,31 @@ const MIN_BITS_PER_WEIGHT: f64 = 1.2;
 const WORKERS: usize = 6;
 
 #[derive(Debug, Clone, Serialize)]
-struct Suggestion {
-    repo: String,
-    params: Option<u64>,
+pub(crate) struct Suggestion {
+    pub(crate) repo: String,
+    pub(crate) params: Option<u64>,
     /// `chat`, `vision` or `embed`.
-    kind: &'static str,
-    quant: String,
+    pub(crate) kind: &'static str,
+    pub(crate) quant: String,
     /// The GGUF file, for llama.cpp.
     #[serde(skip_serializing_if = "Option::is_none")]
-    file: Option<String>,
-    size_bytes: u64,
+    pub(crate) file: Option<String>,
+    pub(crate) size_bytes: u64,
     /// `gpu`, `offload` or `no`.
-    fit: &'static str,
-    ctx: u32,
-    gpu_bytes: u64,
+    pub(crate) fit: &'static str,
+    pub(crate) ctx: u32,
+    pub(crate) gpu_bytes: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    short_by: Option<u64>,
+    pub(crate) short_by: Option<u64>,
     /// False when this quant was sized from another quant's header.
-    exact: bool,
+    pub(crate) exact: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    tok_s_x10: Option<(u32, u32)>,
+    pub(crate) tok_s_x10: Option<(u32, u32)>,
     /// The command that plans it exactly.
-    plan: String,
+    pub(crate) plan: String,
     /// Position in the Hub's order (0 = most trending or downloaded).
     #[serde(skip)]
-    rank: usize,
+    pub(crate) rank: usize,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -125,7 +125,52 @@ enum Outcome {
     RateLimited,
 }
 
+/// A finished Hub search: the ranked rows and what was left out.
+pub(crate) struct Found {
+    pub(crate) runtime: loadmaster_plan::Runtime,
+    pub(crate) hw: String,
+    pub(crate) usable: u64,
+    pub(crate) searched: usize,
+    pub(crate) results: Vec<Suggestion>,
+    skipped: Skipped,
+    pub(crate) rate_limited: bool,
+}
+
 pub fn run(a: SuggestArgs) -> anyhow::Result<ExitCode> {
+    let f = find(&a)?;
+    let any_fit = f.results.iter().any(|r| r.fit != "no");
+    if a.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "hardware": f.hw,
+                "runtime": f.runtime.name(),
+                "ctx": a.ctx,
+                "query": a.query,
+                "searched": f.searched,
+                "rate_limited": f.rate_limited,
+                "results": f.results,
+                "skipped": f.skipped,
+            }))?
+        );
+    } else {
+        crate::ui::print(&render(
+            &a,
+            f.runtime,
+            &f.hw,
+            f.usable,
+            f.searched,
+            &f.results,
+            &f.skipped,
+            f.rate_limited,
+        ));
+    }
+    Ok(ExitCode::from(if any_fit { 0 } else { 1 }))
+}
+
+/// Search the Hub and plan the candidates on this machine (or `--pretend` hardware). Used
+/// by `suggest` and the TUI's Hub screen.
+pub(crate) fn find(a: &SuggestArgs) -> anyhow::Result<Found> {
     let runtime: loadmaster_plan::Runtime = a.runtime.into();
     if runtime == loadmaster_plan::Runtime::Exl3 {
         anyhow::bail!(
@@ -156,7 +201,7 @@ pub fn run(a: SuggestArgs) -> anyhow::Result<ExitCode> {
     };
 
     let hub = super::hub(a.offline);
-    let found = search(&hub, &a, gguf)?;
+    let found = search(&hub, a, gguf)?;
     let mut skipped = Skipped::default();
     let (candidates, searched) = select(
         found,
@@ -236,35 +281,15 @@ pub fn run(a: SuggestArgs) -> anyhow::Result<ExitCode> {
     }
     rank(&mut results);
     results.truncate(a.limit);
-    let any_fit = results.iter().any(|r| r.fit != "no");
-
-    if a.json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&serde_json::json!({
-                "hardware": hw,
-                "runtime": runtime.name(),
-                "ctx": a.ctx,
-                "query": a.query,
-                "searched": searched,
-                "rate_limited": rate_limited,
-                "results": results,
-                "skipped": skipped,
-            }))?
-        );
-    } else {
-        crate::ui::print(&render(
-            &a,
-            runtime,
-            &hw,
-            usable,
-            searched,
-            &results,
-            &skipped,
-            rate_limited,
-        ));
-    }
-    Ok(ExitCode::from(if any_fit { 0 } else { 1 }))
+    Ok(Found {
+        runtime,
+        hw,
+        usable,
+        searched,
+        results,
+        skipped,
+        rate_limited,
+    })
 }
 
 /// The Hub searches for these arguments, merged. `chat` adds no pipeline filter for GGUF

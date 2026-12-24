@@ -33,6 +33,7 @@ Each screen says which key comes next, so you do not need this list.
 6. Press `d`, then `y`, to stop the server.
 
 The server is a process of its own. It goes on after you quit the TUI, and the TUI says so.
+It also goes on when the terminal of the TUI closes.
 
 ## Every screen
 
@@ -64,6 +65,8 @@ The server is a process of its own. It goes on after you quit the TUI, and the T
   reads it again. The memory in use now is in the memory view of Serve.
 - When you quit during such work, the TUI asks first and says what is lost. A download
   keeps its part on disk and resumes.
+- SIGTERM, SIGHUP or a closed terminal end the TUI within a second, without a question. A download
+  keeps its part on disk, a bench stops its runtime, and the server goes on.
 - Nothing is stopped, downloaded, linked or deleted on one key press. These actions ask a
   question, and only `y` is a yes. `Enter` is not.
 

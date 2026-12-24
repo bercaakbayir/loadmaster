@@ -3,14 +3,18 @@
 #![allow(dead_code)]
 
 use std::io::{Read, Write};
+use std::os::fd::OwnedFd;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::process::{Child, Command, ExitStatus};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 
 const PROGRAM: &str = "LM_TTY_PROGRAM";
+/// Set: the terminal is not the controlling one, so its end is not told with a SIGHUP.
+pub const NO_HANGUP: &str = "LM_TTY_NO_HANGUP";
 
 /// The body of a test `on_a_terminal` in each test file that uses this: it makes its stdin
 /// the controlling terminal of a new session and becomes the program. Only this process can
@@ -21,12 +25,45 @@ pub fn become_program() {
     };
     let program: Vec<String> = serde_json::from_str(&program).unwrap();
     rustix::process::setsid().unwrap();
-    rustix::process::ioctl_tiocsctty(std::io::stdin()).unwrap();
+    if std::env::var_os(NO_HANGUP).is_none() {
+        rustix::process::ioctl_tiocsctty(std::io::stdin()).unwrap();
+    }
     let e = Command::new(&program[0])
         .args(&program[1..])
         .env_remove(PROGRAM)
         .exec();
     panic!("{}: {e}", program[0]);
+}
+
+/// Held to open a terminal and to start a process: a process that starts between the two steps
+/// of the first would keep the terminal open for ever.
+static ONE: Mutex<()> = Mutex::new(());
+
+pub fn spawn(cmd: &mut Command) -> Child {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    cmd.spawn().unwrap()
+}
+
+/// As `Command::output`.
+pub fn output(cmd: &mut Command) -> Output {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    spawn(cmd).wait_with_output().unwrap()
+}
+
+fn open() -> OwnedFd {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    // macOS refuses one now and then, when many programs open terminals.
+    let new = || openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY);
+    let pty = (0..50).find_map(|_| {
+        new()
+            .inspect_err(|_| std::thread::sleep(Duration::from_millis(20)))
+            .ok()
+    });
+    let pty = pty.expect("a pseudo-terminal");
+    rustix::io::fcntl_setfd(&pty, rustix::io::FdFlags::CLOEXEC).unwrap();
+    pty
 }
 
 /// The cells of the screen.
@@ -145,7 +182,15 @@ pub struct Tty {
     /// The terminal's end of the line. Without it, the terminal has closed.
     pty: Option<std::fs::File>,
     screen: Arc<Mutex<Screen>>,
+    reads: Reads,
+    reader: Option<std::thread::JoinHandle<()>>,
 }
+
+/// What the reader of the terminal does.
+type Reads = Arc<AtomicU8>;
+const READS: u8 = 0;
+const WAITS: u8 = 1;
+const ENDS: u8 = 2;
 
 impl Tty {
     /// Start `program` with `args` on a new terminal. `set` changes the command: its
@@ -156,11 +201,9 @@ impl Tty {
         size: (u16, u16),
         set: impl FnOnce(&mut Command),
     ) -> Self {
-        let pty = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+        let pty = open();
         grantpt(&pty).unwrap();
         unlockpt(&pty).unwrap();
-        // No child may keep the terminal open after this end closes.
-        rustix::io::fcntl_setfd(&pty, rustix::io::FdFlags::CLOEXEC).unwrap();
         let name = ptsname(&pty, Vec::new()).unwrap().into_string().unwrap();
         let tty = std::fs::OpenOptions::new()
             .read(true)
@@ -183,27 +226,58 @@ impl Tty {
             .stdout(tty.try_clone().unwrap())
             .stderr(tty);
         set(&mut cmd);
-        let child = cmd.spawn().unwrap();
+        let child = spawn(&mut cmd);
         // The command still has its ends of the terminal.
         drop(cmd);
 
         let screen = Arc::new(Mutex::new(Screen::new(size.0.into(), size.1.into())));
         let mut from = std::fs::File::from(pty.try_clone().unwrap());
-        let shown = Arc::downgrade(&screen);
-        std::thread::spawn(move || {
+        // The reader has an end of the terminal too, and must be able to let it go.
+        let flags = rustix::fs::fcntl_getfl(&from).unwrap();
+        rustix::fs::fcntl_setfl(&from, flags | rustix::fs::OFlags::NONBLOCK).unwrap();
+        let shown = Arc::clone(&screen);
+        let reads = Reads::default();
+        let now = Arc::clone(&reads);
+        let reader = std::thread::spawn(move || {
             let mut buf = [0; 8192];
-            while let Ok(n @ 1..) = from.read(&mut buf) {
-                match shown.upgrade() {
-                    Some(s) => s.lock().unwrap().write(&buf[..n]),
-                    None => return,
+            loop {
+                match now.load(Ordering::SeqCst) {
+                    ENDS => return,
+                    READS => match from.read(&mut buf) {
+                        Ok(n @ 1..) => {
+                            shown.lock().unwrap().write(&buf[..n]);
+                            continue;
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                        // Nobody has the other end: at the start, or at the end.
+                        _ => {}
+                    },
+                    _ => {}
                 }
+                std::thread::sleep(Duration::from_millis(5));
             }
         });
         Tty {
             child,
             pty: Some(pty.into()),
             screen,
+            reads,
+            reader: Some(reader),
         }
+    }
+
+    /// The terminal's window closes.
+    pub fn close(&mut self) {
+        self.reads.store(ENDS, Ordering::SeqCst);
+        if let Some(r) = self.reader.take() {
+            r.join().unwrap();
+        }
+        self.pty = None;
+    }
+
+    /// The terminal is there and takes no more text, as one that is stopped.
+    pub fn stop_reading(&self) {
+        self.reads.store(WAITS, Ordering::SeqCst);
     }
 
     pub fn screen(&self) -> String {
@@ -213,12 +287,17 @@ impl Tty {
     /// Whether a full-screen program still has the terminal: its other screen, a hidden
     /// cursor, or keys that come without Enter.
     pub fn is_taken(&self) -> bool {
+        let raw = self.is_raw();
         let s = self.screen.lock().unwrap();
-        let modes = rustix::termios::tcgetattr(self.pty.as_ref().unwrap()).unwrap();
-        let raw = !modes
-            .local_modes
-            .contains(rustix::termios::LocalModes::ICANON | rustix::termios::LocalModes::ECHO);
         s.full || !s.cursor || raw
+    }
+
+    /// Keys come without Enter, and do not show.
+    pub fn is_raw(&self) -> bool {
+        let modes = rustix::termios::tcgetattr(self.pty.as_ref().unwrap()).unwrap();
+        !modes
+            .local_modes
+            .contains(rustix::termios::LocalModes::ICANON | rustix::termios::LocalModes::ECHO)
     }
 
     pub fn send(&mut self, keys: &str) {
@@ -229,10 +308,15 @@ impl Tty {
     /// Wait until the screen has `text`.
     #[track_caller]
     pub fn wait_for(&mut self, text: &str) -> String {
+        self.wait_until(text, |s| s.contains(text))
+    }
+
+    #[track_caller]
+    pub fn wait_until(&mut self, text: &str, done: impl Fn(&str) -> bool) -> String {
         let start = Instant::now();
         loop {
             let s = self.screen();
-            if s.contains(text) {
+            if done(&s) {
                 return s;
             }
             if let Some(status) = self.child.try_wait().unwrap() {
@@ -248,13 +332,8 @@ impl Tty {
 
     pub fn signal(&self, name: &str) {
         let pid = self.child.id().to_string();
-        assert!(
-            Command::new("kill")
-                .args([name, &pid])
-                .status()
-                .unwrap()
-                .success()
-        );
+        let kill = output(Command::new("kill").args([name, &pid]));
+        assert!(kill.status.success());
     }
 
     /// The program ends within `limit`; its status and the time that it took.
@@ -278,6 +357,8 @@ impl Tty {
 impl Drop for Tty {
     fn drop(&mut self) {
         let _ = self.child.kill();
+        // First: a process that ends waits until the terminal took its text.
+        self.close();
         let _ = self.child.wait().map(|s| s.signal());
     }
 }

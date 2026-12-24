@@ -33,6 +33,7 @@ mod widgets;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -68,6 +69,19 @@ const RUNTIMES: [Runtime; 3] = [Runtime::LlamaCpp, Runtime::Vllm, Runtime::Exl3]
 /// How long quitting waits for a cancelled job to end by itself.
 const QUIT_GRACE: Duration = Duration::from_secs(10);
 
+/// The same after a signal, or when the terminal is gone: together with giving the terminal
+/// back it is less than a second.
+const SIGNAL_GRACE: Duration = Duration::from_millis(300);
+
+/// A signal or a closed terminal ends the program now.
+static ENDS: AtomicBool = AtomicBool::new(false);
+
+/// It ends without the UI thread.
+static ENDS_NOW: AtomicBool = AtomicBool::new(false);
+
+/// Then the UI thread writes no more to the terminal.
+static UI_STAYS: AtomicBool = AtomicBool::new(false);
+
 /// The terminal in the state for a full-screen program. Dropping it gives the terminal back.
 struct Screenful(ratatui::DefaultTerminal);
 
@@ -76,7 +90,7 @@ impl Screenful {
         use ratatui::crossterm::{execute, terminal};
         // Before the change: a failure half way must be undone too.
         let guard = |e: std::io::Error| {
-            ratatui::restore();
+            let _ = ratatui::try_restore();
             anyhow::Error::from(e).context("this terminal cannot show a full-screen program")
         };
         // `ratatui::init` would give the terminal back when any thread panics. Only a panic
@@ -85,7 +99,7 @@ impl Screenful {
         let before = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             if std::thread::current().id() == ui {
-                ratatui::restore();
+                let _ = ratatui::try_restore();
                 before(info);
             } else {
                 tracing::error!("{info}");
@@ -100,11 +114,16 @@ impl Screenful {
 
 impl Drop for Screenful {
     fn drop(&mut self) {
-        ratatui::restore();
+        stay_if_it_ends_now();
+        // The terminal can be gone: then there is nothing to tell, and nobody to tell it.
+        let _ = ratatui::try_restore();
     }
 }
 
-/// Tell the app to quit on a signal, so the terminal is given back first.
+/// End the program on a signal, or when its terminal closes: within a second, whatever the
+/// UI thread does. That thread gives the terminal back by itself when it can. It cannot when
+/// it waits for a terminal that takes no text, or for a key from one that is gone: crossterm
+/// 0.29 then reads for ever, so the message to quit is never seen.
 #[cfg(unix)]
 fn watch_signals(tx: Sender<Msg>) {
     use tokio::signal::unix::{SignalKind, signal};
@@ -123,14 +142,81 @@ fn watch_signals(tx: Sender<Msg>) {
             ) else {
                 return;
             };
+            let closed = async {
+                while !terminal_is_gone() {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            };
             tokio::select! {
                 _ = int.recv() => {}
                 _ = term.recv() => {}
                 _ = hup.recv() => {}
+                _ = closed => {}
             }
-            let _ = tx.send(Msg::Quit);
         });
+        ENDS.store(true, Ordering::SeqCst);
+        let _ = tx.send(Msg::Quit);
+        if !terminal_is_gone() {
+            std::thread::sleep(SIGNAL_GRACE + Duration::from_millis(100));
+        }
+        end_now();
     });
+}
+
+/// The other end of the terminal has closed, so nobody sees the screen.
+#[cfg(unix)]
+fn terminal_is_gone() -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let input = std::io::stdin();
+    let mut fds = [PollFd::new(&input, PollFlags::IN)];
+    let now = Timespec::default();
+    poll(&mut fds, Some(&now)).is_ok()
+        && fds[0]
+            .revents()
+            .intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)
+}
+
+/// Give the terminal back and end, without the UI thread.
+#[cfg(unix)]
+fn end_now() -> ! {
+    ENDS_NOW.store(true, Ordering::SeqCst);
+    super::report::end_runs();
+    let (tx, done) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        // The UI thread can be in the middle of a long text: each time this makes room for a
+        // part of it, until that thread has written all and stays.
+        for _ in 0..150 {
+            drop_text();
+            if UI_STAYS.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let _ = ratatui::crossterm::terminal::disable_raw_mode();
+        // Not through `Stdout`: the UI thread may hold its lock. The first screen and the
+        // cursor.
+        let _ = rustix::io::write(std::io::stdout(), b"\x1b[0m\x1b[?1049l\x1b[?25h");
+        std::thread::sleep(Duration::from_millis(50));
+        drop_text();
+        let _ = tx.send(());
+    });
+    let _ = done.recv_timeout(Duration::from_millis(300));
+    std::process::exit(0);
+}
+
+/// Drop the text that the terminal did not take: the system waits for it when the process
+/// ends.
+#[cfg(unix)]
+fn drop_text() {
+    let _ = rustix::termios::tcflush(std::io::stdout(), rustix::termios::QueueSelector::OFlush);
+}
+
+/// Another thread gives the terminal back and ends the program: this one writes no more.
+fn stay_if_it_ends_now() {
+    while ENDS_NOW.load(Ordering::SeqCst) {
+        UI_STAYS.store(true, Ordering::SeqCst);
+        std::thread::park();
+    }
 }
 
 #[cfg(not(unix))]
@@ -177,7 +263,10 @@ pub fn run(path: Vec<PathBuf>, lock: PathBuf, hw: &crate::HwArgs) -> anyhow::Res
             if let Some(exit) = app.exit.take() {
                 return Ok(exit);
             }
-            terminal.0.draw(|f| app.draw(f))?;
+            stay_if_it_ends_now();
+            let drawn = terminal.0.draw(|f| app.draw(f)).map(|_| ());
+            stay_if_it_ends_now();
+            drawn?;
             if event::poll(Duration::from_millis(100))?
                 && let Event::Key(key) = event::read()?
                 && key.kind != KeyEventKind::Release
@@ -188,7 +277,10 @@ pub fn run(path: Vec<PathBuf>, lock: PathBuf, hw: &crate::HwArgs) -> anyhow::Res
     })();
     drop(terminal);
     crate::ui::redirect_logs(None);
+    // After an error of the terminal nobody has told the jobs to stop.
+    app.cancel_all();
     app.end_jobs();
+    super::report::end_runs();
     if let Some(url) = app.served_stays() {
         let _ = writeln!(
             std::io::stderr(),
@@ -576,9 +668,15 @@ impl App {
         if !self.jobs_to_keep() {
             return;
         }
-        eprintln!("ending the work in the background…");
+        let _ = writeln!(std::io::stderr(), "ending the work in the background…");
         let start = Instant::now();
-        while self.jobs_to_keep() && (self.jobs_unstoppable() || start.elapsed() < QUIT_GRACE) {
+        let waits = |a: &App| {
+            if ENDS.load(Ordering::SeqCst) {
+                return start.elapsed() < SIGNAL_GRACE;
+            }
+            a.jobs_unstoppable() || start.elapsed() < QUIT_GRACE
+        };
+        while self.jobs_to_keep() && waits(self) {
             std::thread::sleep(Duration::from_millis(50));
             while let Ok(msg) = self.rx.try_recv() {
                 if let Msg::Job(id, m) = msg {
@@ -587,7 +685,7 @@ impl App {
             }
         }
         if let Some(t) = &self.toast {
-            eprintln!("{}", t.text);
+            let _ = writeln!(std::io::stderr(), "{}", t.text);
         }
     }
 

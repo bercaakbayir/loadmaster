@@ -40,6 +40,8 @@ pub struct Hub {
     pub log: Mutex<Vec<String>>,
     /// Paths whose next download is cut off half way.
     pub cut: Mutex<HashSet<String>>,
+    /// Every download stops half way, and its connection stays open.
+    pub stall: bool,
 }
 
 fn respond(mut stream: std::net::TcpStream, hub: &Hub) {
@@ -148,13 +150,21 @@ fn respond(mut stream: std::net::TcpStream, hub: &Hub) {
             // Only a whole-file download is cut; header reads ask for a closed range.
             let whole = range.as_deref().is_none_or(|r| r.ends_with('-'));
             let cut = whole && hub.cut.lock().unwrap().remove(&format!("{repo}/{file}"));
-            let sent = if cut { body.len() / 2 } else { body.len() };
+            let stall = whole && hub.stall;
+            let sent = if cut || stall {
+                body.len() / 2
+            } else {
+                body.len()
+            };
             let status = if parsed.is_some() {
                 "206 Partial Content"
             } else {
                 "200 OK"
             };
             send(status, body, sent);
+            if stall {
+                std::thread::sleep(std::time::Duration::from_secs(60));
+            }
         }
         _ => send("404 Not Found", b"", 0),
     }

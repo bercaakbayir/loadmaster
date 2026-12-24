@@ -893,7 +893,7 @@ impl App {
             return self.warn("no model to ask: add one in Library (2) with a");
         };
         let how = widgets::copy(&line);
-        self.say(format!("`{line}` {how}"));
+        self.say(format!("{how}: {line}"));
     }
 
     fn served_curl(&self) -> Option<String> {

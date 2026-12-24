@@ -1,0 +1,3 @@
+#!/bin/sh
+# The clipboard of the terminal tests, so they do not change the user's.
+exec cat > "$LM_TEST_CLIPBOARD"

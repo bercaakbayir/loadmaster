@@ -1,4 +1,4 @@
 #!/bin/sh
 # The `llama-server` on the PATH of the terminal tests: the fake runtime. It is a file of the
 # repository because macOS checks each new script before its first run, which can take minutes.
-exec "$LM_TEST_BIN" __fake-runtime "$@"
+exec "$LM_TEST_BIN" __fake-runtime $LM_TEST_RUNTIME_ARGS "$@"

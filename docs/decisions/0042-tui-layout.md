@@ -99,6 +99,19 @@ Each one says what is missing and the key of the next step.
 | History, no database | Nothing was recorded yet | `3` Serve, then `u` |
 | History, no use in the range | No model was used | `→` a longer range |
 
+### The end
+
+SIGINT, SIGTERM, SIGHUP and a closed terminal end the program within one second. No question is
+asked. A thread watches for them, because the UI thread can be stuck:
+
+- After its terminal closed, crossterm 0.29 reads the keys in a loop that does not end (the cause
+  of defect 21). The watcher asks the system with `poll` if the terminal has hung up.
+- A terminal that takes no text blocks the UI thread. The watcher drops the waiting text.
+
+The UI thread has 0.4 seconds to end by itself. Then the watcher stops the runtime of a bench,
+gives the terminal back and ends the program. The server is not stopped. A clean-up can end
+between two files; each file is changed in one step.
+
 ### Keys
 
 One key has one meaning on every screen. Every key and feature of the old TUI:

@@ -1164,20 +1164,6 @@ fn short_path(path: &Path, w: usize) -> String {
     format!("…{end}")
 }
 
-/// The bytes that can still be written to the disk that holds `path`, which need not exist
-/// yet. `None` when the system does not say.
-#[cfg(unix)]
-fn free_space(path: &Path) -> Option<u64> {
-    let there = path.ancestors().find(|p| p.exists())?;
-    let v = rustix::fs::statvfs(there).ok()?;
-    Some(v.f_bavail * v.f_frsize)
-}
-
-#[cfg(not(unix))]
-fn free_space(_path: &Path) -> Option<u64> {
-    None
-}
-
 #[cfg(test)]
 mod tests;
 

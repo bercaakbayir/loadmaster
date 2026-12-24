@@ -1589,6 +1589,7 @@ version = "0.4.0"
 dependencies = [
  "loadmaster-model",
  "reqwest",
+ "rustix",
  "same-file",
  "serde",
  "serde_json",

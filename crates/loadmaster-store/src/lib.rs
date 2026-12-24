@@ -7,7 +7,9 @@
 //! [`remote_ollama`] does the same for the Ollama registry.
 //! [`pull`] is the one part that writes model files: it downloads into the store the caller
 //! names. [`gc`] finds duplicate files, and changes them only through [`gc::reclaim`].
+//! [`disk`] tells how much space is free where the stores are.
 
+pub mod disk;
 pub mod gc;
 mod hf;
 mod lmstudio;

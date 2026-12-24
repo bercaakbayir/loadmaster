@@ -97,6 +97,11 @@ enum Command {
     Gc(cmd::gc::Args),
     Outdated(cmd::outdated::Args),
     History(cmd::history::Args),
+    Test(cmd::test::Args),
+    Compare(cmd::compare::Args),
+    Disk(cmd::disk::Args),
+    Rm(cmd::rm::Args),
+    Connect(cmd::connect::Args),
     /// A fake OpenAI-compatible runtime for tests.
     #[command(name = "__fake-runtime", hide = true)]
     FakeRuntime(cmd::fake::FakeArgs),
@@ -533,6 +538,11 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Gc(args) => cmd::gc::run(args),
         Command::Outdated(args) => cmd::outdated::run(args),
         Command::History(args) => cmd::history::run(args),
+        Command::Test(args) => cmd::test::run(args),
+        Command::Compare(args) => cmd::compare::run(args),
+        Command::Disk(args) => cmd::disk::run(args),
+        Command::Rm(args) => cmd::rm::run(args),
+        Command::Connect(args) => cmd::connect::run(args),
         Command::FakeRuntime(args) => cmd::fake::run(args),
     }
 }

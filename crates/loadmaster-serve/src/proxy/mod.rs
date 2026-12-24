@@ -1,13 +1,15 @@
 //! The single-port OpenAI-compatible proxy, plus admin and metrics endpoints.
 //!
-//! A request to a model goes through [`forward`], which runs three named stages in order.
+//! A request to a model goes through [`forward`], which runs four named stages in order.
 //! Each stage has its own file, and a feature that acts at that point fills in that file:
 //!
 //! 1. [`precheck`], before a load: is the request valid, and for which model is it?
-//! 2. [`admit`]: wait for the model, and take a lease on it.
-//! 3. [`observe`]: wraps the response stream on its way back to the client.
+//! 2. [`client`]: which project sent it?
+//! 3. [`admit`]: wait for the model, and take a lease on it.
+//! 4. [`observe`]: wraps the response stream on its way back to the client.
 
 mod admit;
+mod client;
 mod observe;
 mod precheck;
 
@@ -271,6 +273,7 @@ async fn forward(
         Ok(r) => r,
         Err(refused) => return refused,
     };
+    client::run(&mut req, &headers);
     let lease = match admit::run(&app, &req).await {
         Ok(l) => l,
         Err(refused) => return refused,

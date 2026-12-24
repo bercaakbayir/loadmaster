@@ -12,7 +12,7 @@ use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState};
 use super::dialog::{Act, Dialog};
 use super::jobs::{Kind, Outcome};
 use super::widgets::{self, bold, fg, hint_lines, pal};
-use super::{App, Msg, Screen, free_space};
+use super::{App, Msg, Screen};
 use crate::cmd::pull::{self, Download, Listing};
 use crate::ui;
 
@@ -237,7 +237,7 @@ impl App {
             ),
         ];
         let left = total - have.min(total);
-        match free_space(&d.dest) {
+        match loadmaster_store::disk::free_space(&d.dest) {
             Some(free) if free < left => lines.push(Line::from(Span::styled(
                 format!(
                     "! The disk has {} free: that is not enough.",

@@ -53,54 +53,72 @@ pub struct Args {
     hw: crate::HwArgs,
 }
 
+impl Args {
+    /// The arguments that `loadmaster tui` measures with: the defaults of the command.
+    pub(crate) fn for_screen(runtime_bin: String, hw: crate::HwArgs) -> Self {
+        Args {
+            model: String::new(),
+            ctx: Vec::new(),
+            repeat: 3,
+            runtime_bin,
+            unsafe_unified: false,
+            timeout: 600,
+            json: false,
+            no_store: false,
+            state: super::StateArgs { state_db: None },
+            hw,
+        }
+    }
+}
+
 #[derive(Serialize)]
-struct Report {
+pub(crate) struct Report {
     bench: u32,
-    model: ModelPart,
-    gpu: String,
-    runtime: String,
+    pub(crate) model: ModelPart,
+    pub(crate) gpu: String,
+    pub(crate) runtime: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     runtime_build: Option<String>,
     prompt_set: PromptSetPart,
     /// Timed requests per prompt; each number is their median.
-    repeat: u32,
-    contexts: Vec<ContextPart>,
+    pub(crate) repeat: u32,
+    pub(crate) contexts: Vec<ContextPart>,
     /// The state database the results went to.
     #[serde(skip_serializing_if = "Option::is_none")]
-    stored: Option<String>,
+    pub(crate) stored: Option<String>,
 }
 
 #[derive(Serialize)]
-struct ModelPart {
-    name: String,
-    quant: String,
+pub(crate) struct ModelPart {
+    pub(crate) name: String,
+    pub(crate) quant: String,
     path: String,
 }
 
 #[derive(Serialize)]
-struct PromptSetPart {
+pub(crate) struct PromptSetPart {
     version: u32,
     blake3: String,
 }
 
 #[derive(Serialize)]
-struct ContextPart {
-    ctx: u32,
-    load_seconds: f64,
-    plan: PlanPart,
-    results: Vec<PromptResult>,
+pub(crate) struct ContextPart {
+    pub(crate) ctx: u32,
+    pub(crate) load_seconds: f64,
+    pub(crate) plan: PlanPart,
+    pub(crate) results: Vec<PromptResult>,
 }
 
 /// What `plan` said for this context size.
 #[derive(Serialize)]
-struct PlanPart {
+pub(crate) struct PlanPart {
     gpu_bytes: u64,
     n_gpu_layers: u32,
     kv: &'static str,
     /// The estimated generation speed, low and high; `null` when `plan` has no estimate.
-    tok_s: Option<[f64; 2]>,
+    pub(crate) tok_s: Option<[f64; 2]>,
     #[serde(skip)]
-    tok_s_x10: Option<(u32, u32)>,
+    pub(crate) tok_s_x10: Option<(u32, u32)>,
 }
 
 /// The context sizes to measure: the ones asked for, or 4096 and what `plan` picks. When
@@ -146,7 +164,7 @@ fn plan_part(p: &Plan) -> PlanPart {
 }
 
 /// Where a measured speed is against the estimate.
-fn against(measured: Option<f64>, estimate: Option<[f64; 2]>) -> &'static str {
+pub(crate) fn against(measured: Option<f64>, estimate: Option<[f64; 2]>) -> &'static str {
     match (measured, estimate) {
         (Some(m), Some([lo, _])) if m < lo => "below",
         (Some(m), Some([_, hi])) if m > hi => "above",
@@ -305,9 +323,7 @@ fn stored_run(r: &Report, at: i64) -> store::Run {
 }
 
 pub fn run(a: Args) -> anyhow::Result<ExitCode> {
-    if a.hw.pretend.is_some() {
-        bail!("--pretend is for planning; bench measures this machine's real hardware");
-    }
+    refuse_pretend(&a)?;
     let model = super::open_model(&a.model).map_err(|e| {
         if a.model.starts_with("hf://") {
             e.context("bench runs the model, so it must be on disk: download it first")
@@ -315,6 +331,31 @@ pub fn run(a: Args) -> anyhow::Result<ExitCode> {
             e
         }
     })?;
+    let report = measure(&a, &model, &mut |line| eprintln!("{line}"), &|| false)?;
+    if a.json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        crate::ui::print(&render(&report, crate::ui::style()));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn refuse_pretend(a: &Args) -> anyhow::Result<()> {
+    if a.hw.pretend.is_some() {
+        bail!("--pretend is for planning; bench measures this machine's real hardware");
+    }
+    Ok(())
+}
+
+/// Measure `model` and store the numbers. `say` gets a line for each step; when `cancelled`
+/// says so, the runtime is stopped and nothing is stored.
+pub(crate) fn measure(
+    a: &Args,
+    model: &loadmaster_model::ModelInfo,
+    say: &mut dyn FnMut(String),
+    cancelled: &dyn Fn() -> bool,
+) -> anyhow::Result<Report> {
+    refuse_pretend(a)?;
     if model.format != loadmaster_model::Format::Gguf {
         bail!("bench runs llama.cpp; pass a GGUF model");
     }
@@ -328,7 +369,7 @@ pub fn run(a: Args) -> anyhow::Result<ExitCode> {
             ctx,
             ..PlanRequest::default()
         };
-        match loadmaster_plan::plan(&model, &snap, &gpu, &req) {
+        match loadmaster_plan::plan(model, &snap, &gpu, &req) {
             Ok(p) => Ok(p),
             Err(PlanError::CannotFit(n)) => bail!(
                 "the plan at ctx {} does not fit ({} short); bench only runs plans that fit",
@@ -370,9 +411,11 @@ pub fn run(a: Args) -> anyhow::Result<ExitCode> {
         let mut argv = p.argv.clone();
         argv[0] = a.runtime_bin.clone();
         let log_path = dir.join(format!("{stamp}-ctx{}.log", p.ctx));
-        eprintln!("ctx {}: loading {model_name}", p.ctx);
-        let running = match launch(&argv, &log_path, Duration::from_secs(a.timeout), None)? {
+        say(format!("ctx {}: loading {model_name}", p.ctx));
+        let timeout = Duration::from_secs(a.timeout);
+        let running = match launch(&argv, &log_path, timeout, None, cancelled)? {
             Launch::Ready(r) => r,
+            Launch::Ended { .. } if cancelled() => bail!("cancelled; nothing was stored"),
             Launch::Ended { observed, reason } => bail!(
                 "ctx {}: the model did not load ({observed}{}); runtime log: {}",
                 p.ctx,
@@ -389,15 +432,26 @@ pub fn run(a: Args) -> anyhow::Result<ExitCode> {
             .as_ref()
             .and_then(|d| d.models.first().cloned())
             .unwrap_or_else(|| model_name.clone());
-        eprintln!(
+        say(format!(
             "ctx {}: loaded in {:.1} s, measuring {} prompts x {}",
             p.ctx,
             running.load_seconds,
             set.prompts.len(),
             a.repeat
-        );
+        ));
+        let stop = async {
+            while !cancelled() {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
         let results = rt
-            .block_on(bench::run(&client, &name, &set, a.repeat as usize))
+            .block_on(async {
+                tokio::select! {
+                    r = bench::run(&client, &name, &set, a.repeat as usize) => Some(r),
+                    _ = stop => None,
+                }
+            })
+            .context("cancelled; nothing was stored")?
             .map_err(|e| {
                 anyhow::anyhow!("ctx {}: {e}; runtime log: {}", p.ctx, log_path.display())
             })?;
@@ -437,12 +491,7 @@ pub fn run(a: Args) -> anyhow::Result<ExitCode> {
         store::insert(&mut db, &stored_run(&report, at))?;
         report.stored = Some(db.path().display().to_string());
     }
-    if a.json {
-        println!("{}", serde_json::to_string_pretty(&report)?);
-    } else {
-        crate::ui::print(&render(&report, crate::ui::style()));
-    }
-    Ok(ExitCode::SUCCESS)
+    Ok(report)
 }
 
 #[cfg(test)]

@@ -2,6 +2,7 @@
 //! file is found by its sha256 in the Hub's file list, with no download; a changed chat
 //! template is read from the remote header (ADR 0025).
 
+use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -33,7 +34,7 @@ pub struct Args {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Status {
+pub(crate) enum Status {
     Unchanged,
     /// The file's bytes changed; the chat template is the same, or could not be compared.
     FileChanged,
@@ -48,7 +49,7 @@ enum Status {
 }
 
 impl Status {
-    fn text(self) -> &'static str {
+    pub(crate) fn text(self) -> &'static str {
         match self {
             Status::Unchanged => "unchanged",
             Status::FileChanged => "file changed",
@@ -59,7 +60,7 @@ impl Status {
         }
     }
 
-    fn changed(self) -> bool {
+    pub(crate) fn changed(self) -> bool {
         matches!(
             self,
             Status::FileChanged | Status::TemplateChanged | Status::Gone
@@ -68,13 +69,13 @@ impl Status {
 }
 
 #[derive(Debug, Serialize)]
-struct Row {
-    name: String,
-    source: String,
-    status: Status,
+pub(crate) struct Row {
+    pub(crate) name: String,
+    pub(crate) source: String,
+    pub(crate) status: Status,
     /// Why, for every status but a plain change.
     #[serde(skip_serializing_if = "Option::is_none")]
-    reason: Option<String>,
+    pub(crate) reason: Option<String>,
     /// The sha256 the lockfile (or the file on disk) has; several for a split model.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     locked_sha256: Vec<String>,
@@ -85,7 +86,7 @@ struct Row {
     revision: Option<String>,
     /// `- ` and `+ ` lines, when the chat template changed.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    template_diff: Vec<String>,
+    pub(crate) template_diff: Vec<String>,
 }
 
 impl Row {
@@ -101,6 +102,30 @@ impl Row {
             template_diff: Vec::new(),
         }
     }
+
+    /// What changed, or why it was not checked, line by line.
+    pub(crate) fn details(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.status.changed() && !self.locked_sha256.is_empty() {
+            out.push(format!(
+                "file: sha256 {} is now {}{}",
+                short(&self.locked_sha256),
+                short(&self.upstream_sha256),
+                self.revision
+                    .as_ref()
+                    .map(|c| format!(" (commit {})", c.chars().take(8).collect::<String>()))
+                    .unwrap_or_default()
+            ));
+        }
+        if !self.template_diff.is_empty() {
+            out.push("chat template:".to_owned());
+            out.extend(self.template_diff.iter().map(|l| format!("  {l}")));
+        } else if self.status == Status::FileChanged && self.reason.is_none() {
+            out.push("chat template: the same".to_owned());
+        }
+        out.extend(self.reason.clone());
+        out
+    }
 }
 
 pub fn run(args: Args) -> anyhow::Result<ExitCode> {
@@ -110,15 +135,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
             anyhow::bail!("no model `{name}` in {}", args.lock.display());
         }
     }
-    let hub = super::hub(false);
-    let registry = super::ollama_registry(false);
-    let mut stores = Stores::default();
-    let rows: Vec<Row> = lock
-        .models
-        .iter()
-        .filter(|m| args.names.is_empty() || args.names.contains(&m.name))
-        .map(|m| check(m, &hub, &registry, &mut stores))
-        .collect();
+    let rows = check_all(&lock, &args.names, &mut |_, _, _| ControlFlow::Continue(()));
     let changed = rows.iter().filter(|r| r.status.changed()).count();
     let failed = rows.iter().filter(|r| r.status == Status::Error).count();
     if args.json {
@@ -138,6 +155,31 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
         anyhow::bail!("{failed} model(s) could not be checked");
     }
     Ok(ExitCode::from(if changed > 0 { 1 } else { 0 }))
+}
+
+/// Check the models with these `names`, or all when there are none. `next(i, n, name)` is
+/// called before each check and can end the work: the rows so far come back.
+pub(crate) fn check_all(
+    lock: &Lockfile,
+    names: &[String],
+    next: &mut dyn FnMut(usize, usize, &str) -> ControlFlow<()>,
+) -> Vec<Row> {
+    let hub = super::hub(false);
+    let registry = super::ollama_registry(false);
+    let mut stores = Stores::default();
+    let wanted: Vec<&Model> = lock
+        .models
+        .iter()
+        .filter(|m| names.is_empty() || names.contains(&m.name))
+        .collect();
+    let mut rows = Vec::new();
+    for (i, m) in wanted.iter().enumerate() {
+        if next(i, wanted.len(), &m.name).is_break() {
+            break;
+        }
+        rows.push(check(m, &hub, &registry, &mut stores));
+    }
+    rows
 }
 
 fn check(m: &Model, hub: &Hub, registry: &Registry, stores: &mut Stores) -> Row {
@@ -310,27 +352,8 @@ fn table(rows: &[Row], changed: usize) -> String {
             _ => style.bold(&line),
         });
         out.push('\n');
-        if r.status.changed() && !r.locked_sha256.is_empty() {
-            out.push_str(&format!(
-                "    file: sha256 {} is now {}{}\n",
-                short(&r.locked_sha256),
-                short(&r.upstream_sha256),
-                r.revision
-                    .as_ref()
-                    .map(|c| format!(" (commit {})", c.chars().take(8).collect::<String>()))
-                    .unwrap_or_default()
-            ));
-        }
-        if !r.template_diff.is_empty() {
-            out.push_str("    chat template:\n");
-            for l in &r.template_diff {
-                out.push_str(&format!("      {l}\n"));
-            }
-        } else if r.status == Status::FileChanged && r.reason.is_none() {
-            out.push_str("    chat template: the same\n");
-        }
-        if let Some(why) = &r.reason {
-            out.push_str(&format!("    {why}\n"));
+        for l in r.details() {
+            out.push_str(&format!("    {l}\n"));
         }
     }
     out.push('\n');

@@ -64,6 +64,12 @@ fn launch_argv(m: &Model, path: &Path, mmproj: Option<PathBuf>) -> Vec<String> {
     a
 }
 
+/// What an entry takes of the budget: its footprint without the headroom, which the budget
+/// leaves out already.
+pub(super) fn planned_bytes(m: &Model, footprint_gb: f64, headroom: u64) -> u64 {
+    gb_to_bytes(footprint_gb).saturating_sub(headroom * u64::from(m.gpu_count()))
+}
+
 /// The largest context the planner fits on this machine for a lockfile entry: the plan's
 /// default context, with the entry's runtime and slots. The proxy names it when it refuses
 /// a prompt that is too long (ADR 0028). `None` when the model does not fit at all.
@@ -239,7 +245,7 @@ pub fn up(args: UpArgs) -> anyhow::Result<ExitCode> {
                 log: logs.join(format!("{}.log", m.name)),
                 ready_path: "/health".into(),
             },
-            bytes: gb_to_bytes(footprint).saturating_sub(headroom * u64::from(m.gpu_count())),
+            bytes: planned_bytes(m, footprint, headroom),
             keep_warm: m.keep_warm,
             idle_unload: m.idle_unload_s.map(Duration::from_secs),
         });

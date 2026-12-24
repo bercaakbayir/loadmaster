@@ -3,14 +3,17 @@
 
 use std::collections::BTreeMap;
 use std::io::Write;
+use std::ops::ControlFlow;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use loadmaster_store::pull::{self, ollama as store};
 use loadmaster_store::quants::quant_in;
-use loadmaster_store::remote_ollama::{Error, MODEL, Manifest, Registry, Spec};
+use loadmaster_store::remote_ollama::{Error, MODEL, Manifest, Registry, Remote, Spec};
 
 use super::{
     Args, Hardware, Listing, Meter, QuantRow, check_fit, hardware, how, pick, reason, size, table,
+    warn_fit,
 };
 use crate::cmd::plan::{RepoRow, best_fit, plan_row};
 
@@ -29,13 +32,13 @@ pub(super) fn run(args: &Args, spec: &Spec) -> anyhow::Result<ExitCode> {
     let registry = crate::cmd::ollama_registry(false);
     if !args.list {
         if tagged {
-            return download(args, &registry, spec);
+            return download(args, registry, spec);
         }
         if let Some(tag) = &args.quant {
             let Some(spec) = Spec::parse(&format!("ollama://{}:{tag}", spec.name)) else {
                 anyhow::bail!("`{tag}` is not an Ollama tag");
             };
-            return download(args, &registry, &spec);
+            return download(args, registry, &spec);
         }
     }
     let hw = hardware(args)?;
@@ -66,7 +69,7 @@ pub(super) fn run(args: &Args, spec: &Spec) -> anyhow::Result<ExitCode> {
         name: spec.name.clone(),
         tag: row.file.clone(),
     };
-    download(args, &registry, &spec)
+    download(args, registry, &spec)
 }
 
 /// One model file and the tags that name it.
@@ -108,7 +111,7 @@ fn manifests(
 /// Every tag of the model planned on this hardware, smallest first. Tags on the same model
 /// file are one row. One header is read per family of tags; the family's other quants are
 /// scaled to their size, as in the Hub quant table.
-fn list(registry: &Registry, spec: &Spec, hw: &Hardware) -> anyhow::Result<Listing> {
+pub(super) fn list(registry: &Registry, spec: &Spec, hw: &Hardware) -> anyhow::Result<Listing> {
     let tags = registry.tags(&spec.name)?;
     let mut skipped = Vec::new();
     let mut models: Vec<Model> = Vec::new();
@@ -273,17 +276,63 @@ fn list(registry: &Registry, spec: &Spec, hw: &Hardware) -> anyhow::Result<Listi
     })
 }
 
+/// One tag, ready to download: only headers were read.
+pub(super) struct OllamaPull {
+    registry: Registry,
+    pub(super) root: PathBuf,
+    pub(super) spec: Spec,
+    pub(super) remote: Remote,
+}
+
+impl OllamaPull {
+    pub(super) fn open(registry: Registry, spec: Spec) -> anyhow::Result<Self> {
+        let root = crate::cmd::roots(Vec::new())
+            .ollama
+            .expect("the default roots name an Ollama store");
+        // Asked fresh: a tag can point at another model than it did yesterday.
+        let remote = registry.open(&spec, true)?;
+        Ok(OllamaPull {
+            registry,
+            root,
+            spec,
+            remote,
+        })
+    }
+
+    /// Each layer's kind and size.
+    pub(super) fn files(&self) -> Vec<(String, u64)> {
+        let blobs = self.remote.manifest.blobs();
+        let file = |l: &loadmaster_store::remote_ollama::Layer| {
+            (store::layer_kind(&l.media_type).to_owned(), l.size)
+        };
+        blobs.into_iter().map(file).collect()
+    }
+
+    pub(super) fn blobs(&self) -> Vec<PathBuf> {
+        let blobs = self.remote.manifest.blobs();
+        let path =
+            |l: &loadmaster_store::remote_ollama::Layer| store::blob_path(&self.root, l.hex());
+        blobs.into_iter().map(path).collect()
+    }
+
+    pub(super) fn fetch(
+        &self,
+        progress: &mut dyn FnMut(usize, u64) -> ControlFlow<()>,
+    ) -> Result<Vec<store::Pulled>, pull::Error> {
+        let manifest = &self.remote.manifest;
+        store::pull(&self.registry, &self.root, &self.spec, manifest, progress)
+    }
+}
+
 /// Report what stock `llama-server` cannot do with the model and whether it fits, then
 /// download every layer into Ollama's store.
-fn download(args: &Args, registry: &Registry, spec: &Spec) -> anyhow::Result<ExitCode> {
+fn download(args: &Args, registry: Registry, spec: &Spec) -> anyhow::Result<ExitCode> {
     let name = spec.display();
-    let root = crate::cmd::roots(Vec::new())
-        .ollama
-        .expect("the default roots name an Ollama store");
-    // Asked fresh: a tag can point at another model than it did yesterday.
-    let remote = registry.open(spec, true)?;
+    let p = OllamaPull::open(registry, spec.clone())?;
+    let (remote, root) = (&p.remote, &p.root);
     let style = crate::ui::style();
-    let fit = check_fit(args, &remote.info)?;
+    let (fit, warning) = check_fit(args, &remote.info)?;
+    warn_fit(fit, warning.as_ref());
     let total = remote.manifest.total_bytes();
     if let Some(why) = &remote.unloadable {
         anstream::eprintln!(
@@ -305,8 +354,9 @@ fn download(args: &Args, registry: &Registry, spec: &Spec) -> anyhow::Result<Exi
         root.display()
     );
     let mut meter = Meter::new(blobs.iter().map(|l| l.size).collect());
-    let pulled = store::pull(registry, &root, spec, &remote.manifest, &mut |i, done| {
-        meter.update(i, done)
+    let pulled = p.fetch(&mut |i, done| {
+        meter.update(i, done);
+        ControlFlow::Continue(())
     });
     meter.finish();
     let pulled = pulled?;

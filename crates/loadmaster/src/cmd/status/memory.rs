@@ -227,7 +227,7 @@ fn draw(pool: &Pool, names: &[&str], planned: bool, width: usize, style: Style) 
 }
 
 /// The section, for a terminal of `width` columns.
-fn section(m: &Memory, names: &[&str], width: usize, style: Style) -> String {
+pub(crate) fn section(m: &Memory, names: &[&str], width: usize, style: Style) -> String {
     let head = style.bold("MEMORY");
     let budget = budget_words(&m.budget);
     let gpus = m.pools.iter().filter(|p| p.gpu.is_some()).count();

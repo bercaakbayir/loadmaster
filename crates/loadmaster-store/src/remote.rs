@@ -224,6 +224,7 @@ impl HubModel {
     }
 }
 
+#[derive(Clone)]
 pub struct Hub {
     http: reqwest::blocking::Client,
     /// For model files: no total timeout, a download takes as long as it takes.

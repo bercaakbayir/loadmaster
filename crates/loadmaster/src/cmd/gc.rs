@@ -2,6 +2,7 @@
 //! space back on request (ADR 0024).
 
 use std::io::{IsTerminal, Write};
+use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -55,7 +56,7 @@ impl From<Keep> for Store {
     }
 }
 
-fn size(bytes: u64) -> String {
+pub(crate) fn size(bytes: u64) -> String {
     if bytes >= 1 << 30 {
         explain::gib1(bytes)
     } else {
@@ -72,11 +73,13 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
     let scan = loadmaster_store::scan(&super::roots(args.path.clone()));
     let keep: Vec<Store> = args.keep.map(Store::from).into_iter().collect();
     let live = std::io::stderr().is_terminal();
-    let report = gc::find(&scan, &keep, &mut |path, bytes| {
-        if live && bytes >= 1 << 30 {
+    let report = gc::find(&scan, &keep, &mut |path, done, bytes| {
+        if live && done == 0 && bytes >= 1 << 30 {
             eprintln!("hashing {} ({})", path.display(), size(bytes));
         }
-    });
+        ControlFlow::Continue(())
+    })
+    .expect("nothing stops the search");
 
     if !args.json {
         crate::ui::print(&table(&report, action));

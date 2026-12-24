@@ -52,7 +52,7 @@ the `resources` metric source.
   and not at all while no model has a process. On Linux one reading is a pass over
   `/proc` and starts no process (not timed during this work). On macOS it starts `ps`, `sysctl` and `vm_stat` and takes about 50 ms of one CPU
   core (measured on a 15-core Mac), which is 2.5% of one core at the 2 second interval. It
-  takes nothing from the GPU.
+  takes nothing from the GPU. It costs no measurable generation speed (see "Measured cost").
 - **Where the numbers show.**
   - `/loadmaster/status`: each model's `resources` object. `{"sampled": false}` for a
     model with no process. Else `sampled: true`, `memory_bytes`, `gpu_memory_bytes`,
@@ -106,6 +106,34 @@ The rules:
   character, so the bar reads without colour.
 - **`up`** prints the split with the first sample after a load or an unload, up to 2 seconds
   later. It starts no reading of its own, so the cost of sampling is the same as before.
+
+## Measured cost
+
+Measured on 2026-12-24 with the code of commit 5aaa6d8: Apple M5 Pro, AC power (battery at 27 to
+50%, charging), llama-server with `llama3.2:1b`, one streamed response of 1400 tokens per run
+through `up`. "Off" is the same code with a sampling interval of one day. Each run had a new
+server, and the order changed from round to round. Other programs used the CPU at the same
+time, and that lowers the speed by about 0.5 tok/s per percent of CPU in use. So each run
+recorded the CPU use of the machine, and a run above a limit was repeated.
+
+| Runs | Sampler | n | Mean tok/s | Standard deviation | Range |
+|---|---|---|---|---|---|
+| CPU use up to 25% | on (2 s) | 12 | 170.3 | 4.1 | 164.3 to 176.9 |
+| | off | 12 | 173.2 | 3.8 | 165.0 to 177.2 |
+| CPU use up to 12% | on (2 s) | 5 | 173.2 | 2.4 | 169.2 to 175.4 |
+| | off | 4 | 173.5 | 1.9 | 172.1 to 176.2 |
+| | about 8 times as often | 5 | 174.0 | 0.8 | 173.0 to 175.0 |
+
+- The differences between "on" and "off" are within the spread of the runs.
+- In the first set "on" reads 2.9 tok/s lower (standard error of the pairs 1.2), but those runs
+  also met more CPU use from other programs. That is why the second set was measured.
+- A linear fit over all 91 runs, repeated ones included, takes the CPU use into account. Its
+  difference from "off" is -0.8 tok/s (standard error 0.6, 0.4% of the speed) for 2 seconds, and
+  +0.5 (0.6) for 8 times as often. A real cost would grow with the number of samples.
+- The second set was planned for 10 rounds and stopped after 4 full ones, because the
+  machine stayed busy.
+
+Not measured on Linux or with an NVIDIA GPU.
 
 ## Consequences
 

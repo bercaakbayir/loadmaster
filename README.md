@@ -486,6 +486,7 @@ same way tomorrow.
 | Command | Does |
 |---|---|
 | `loadmaster scan [--path DIR] [--wide] [--json]` | Index the HF cache, Ollama, LM Studio and loose dirs (read-only), with fit at 8k/32k/128k |
+| `loadmaster tui [--path DIR] [--lock FILE] [--pretend HW]` | Manage local models in one screen: what fits, the running server live, downloads, `bench`, history and clean-up ([docs/tui.md](docs/tui.md)) |
 | `loadmaster gpu [--json] [--pretend HW\|list]` | GPUs and usable memory (NVML, Apple unified memory), or a pretend one (NVIDIA, AMD, Apple M1–M5) |
 | `loadmaster plan <model> [--ctx N] [--parallel N\|auto] [--runtime llama.cpp\|vllm\|exl3] [--explain\|--json\|--command]` | Memory budget, the exact launch command, alternatives |
 | `loadmaster plan <model> <model>... [--ctx N] [--offload] [--group NAME]` | Plan models to stay in memory together ([guide](docs/co-residency.md)); `--group` writes them to `models.lock` |
@@ -589,7 +590,7 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/bercaakbayir/loadmaster
 # PowerShell (Windows)
 powershell -ExecutionPolicy Bypass -c "irm https://github.com/bercaakbayir/loadmaster/releases/latest/download/loadmaster-installer.ps1 | iex"
 
-# From source (Rust 1.85+)
+# From source (Rust 1.89+)
 cargo install loadmaster
 ```
 
@@ -609,6 +610,7 @@ cargo xtask fetch-headers && cargo xtask validate
 ## Docs
 
 [finding models](docs/suggest.md) ·
+[one screen for everything: tui](docs/tui.md) ·
 [getting models: pull](docs/pull.md) ·
 [duplicate files and upstream changes: gc, outdated](docs/lifecycle.md) ·
 [models that stay loaded together](docs/co-residency.md) ·

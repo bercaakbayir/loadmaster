@@ -3,7 +3,8 @@
 //! Ollama's store (`pull_ollama.rs`, ADR 0023).
 
 use std::io::{IsTerminal, Write};
-use std::path::Path;
+use std::ops::ControlFlow;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use loadmaster_plan::{PlanRequest, explain};
@@ -57,21 +58,43 @@ pub struct Args {
     hw: crate::HwArgs,
 }
 
+impl Args {
+    /// The arguments that `loadmaster tui` pulls with.
+    pub(crate) fn for_screen(
+        model: String,
+        gpu: String,
+        ctx: Option<u32>,
+        hw: crate::HwArgs,
+    ) -> Self {
+        Args {
+            model,
+            list: true,
+            quant: None,
+            all_repos: false,
+            yes: false,
+            gpu,
+            ctx,
+            json: false,
+            hw,
+        }
+    }
+}
+
 /// Other repos of the base model that `--all-repos` looks at, most downloaded first. Each
 /// costs a listing and one header.
 const ALL_REPOS_LIMIT: u32 = 12;
 
 /// One quant in the list.
 #[derive(Debug, Clone, Serialize)]
-struct QuantRow {
-    repo: String,
+pub(crate) struct QuantRow {
+    pub(crate) repo: String,
     /// The commit the list was made from; the download uses the same one.
     revision: String,
-    file: String,
+    pub(crate) file: String,
     quant: String,
-    size_bytes: u64,
+    pub(crate) size_bytes: u64,
     /// `gpu`, `offload` or `no`.
-    fit: &'static str,
+    pub(crate) fit: &'static str,
     /// Why it does not fit.
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<String>,
@@ -80,28 +103,49 @@ struct QuantRow {
     /// Estimated generation tok/s x10, low and high.
     #[serde(skip_serializing_if = "Option::is_none")]
     tok_s_x10: Option<(u32, u32)>,
-    recommended: bool,
-    on_disk: bool,
+    pub(crate) recommended: bool,
+    pub(crate) on_disk: bool,
     /// Ollama: every tag that names this model (`file` is the first).
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    tags: Vec<String>,
+    pub(crate) tags: Vec<String>,
 }
 
-struct Listing {
-    title: String,
+pub(crate) struct Listing {
+    pub(crate) title: String,
     /// `3 quants`, `3 quants in 2 repos`, `12 tags`.
-    count: String,
+    pub(crate) count: String,
     /// The heading of the name column, and its cell for each row.
-    column: &'static str,
-    names: Vec<String>,
-    hw: String,
-    rows: Vec<QuantRow>,
+    pub(crate) column: &'static str,
+    pub(crate) names: Vec<String>,
+    pub(crate) hw: String,
+    pub(crate) rows: Vec<QuantRow>,
     /// Printed under the table, each on a `!` line.
-    warnings: Vec<String>,
+    pub(crate) warnings: Vec<String>,
     /// The quant whose header the estimates come from.
-    estimated_from: Option<String>,
+    pub(crate) estimated_from: Option<String>,
     /// Repos that could not be listed, with the reason.
-    skipped: Vec<(String, String)>,
+    pub(crate) skipped: Vec<(String, String)>,
+}
+
+impl QuantRow {
+    /// Does it fit, or why not; `~` when that is an estimate.
+    pub(crate) fn fit_text(&self) -> String {
+        let est = if self.exact { "" } else { "~" };
+        match &self.reason {
+            Some(why) => format!("✗ {est}{why}"),
+            None => format!("✓ {est}{}", self.fit),
+        }
+    }
+
+    pub(crate) fn speed_text(&self) -> String {
+        match self.tok_s_x10 {
+            Some(t) => format!(
+                "~{}",
+                loadmaster_plan::speed::band_text(t).trim_end_matches(" tok/s")
+            ),
+            None => "-".to_owned(),
+        }
+    }
 }
 
 struct Hardware {
@@ -167,9 +211,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
 }
 
 fn run_hf(args: &Args, hub: &Hub, spec: &Spec) -> anyhow::Result<ExitCode> {
-    let cache = super::roots(Vec::new())
-        .hf_hub
-        .expect("the default roots name a hub cache");
+    let cache = hub_cache();
     let named = spec.file.clone().or_else(|| args.quant.clone());
     if !args.list
         && let Some(want) = named
@@ -244,6 +286,27 @@ fn pick(args: &Args, listing: &Listing, model: &str) -> anyhow::Result<usize> {
     }
     crate::ui::print(&table(listing));
     ask(listing.rows.len(), recommended)
+}
+
+/// Every quant of the model `args` names, with its fit on this machine: what `--list` shows.
+pub(crate) fn listing(args: &Args) -> anyhow::Result<Listing> {
+    if let Some(spec) = loadmaster_store::remote_ollama::Spec::parse(&args.model) {
+        return ollama::list(&super::ollama_registry(false), &spec, &hardware(args)?);
+    }
+    let Some(spec) = Spec::parse(&args.model) else {
+        anyhow::bail!(
+            "`{}` is not a model to pull; type hf://org/repo or ollama://name",
+            args.model
+        );
+    };
+    let hub = super::hub(false);
+    list(args, &hub, &spec, &hardware(args)?, &hub_cache()).map_err(|e| hint(&hub, e))
+}
+
+fn hub_cache() -> PathBuf {
+    super::roots(Vec::new())
+        .hf_hub
+        .expect("the default roots name a hub cache")
 }
 
 fn no_gguf(repo: &str) -> String {
@@ -387,7 +450,7 @@ fn reason(r: &RepoRow) -> Option<String> {
 }
 
 /// A file size: GiB as everywhere else, smaller units for a projector or a template.
-fn size(bytes: u64) -> String {
+pub(crate) fn size(bytes: u64) -> String {
     if bytes >= 1 << 30 {
         explain::gib1(bytes)
     } else if bytes < 1 << 20 {
@@ -406,20 +469,7 @@ fn on_disk(cache: &Path, repo: &str, file: &str) -> bool {
 
 fn table(l: &Listing) -> String {
     let style = crate::ui::style();
-    let fit = |r: &QuantRow| {
-        let est = if r.exact { "" } else { "~" };
-        match &r.reason {
-            Some(why) => format!("✗ {est}{why}"),
-            None => format!("✓ {est}{}", r.fit),
-        }
-    };
-    let tok_s = |r: &QuantRow| match r.tok_s_x10 {
-        Some(t) => format!(
-            "~{}",
-            loadmaster_plan::speed::band_text(t).trim_end_matches(" tok/s")
-        ),
-        None => "-".to_owned(),
-    };
+    let (fit, tok_s) = (QuantRow::fit_text, QuantRow::speed_text);
     let width = |cells: &dyn Fn(&QuantRow) -> String, min: usize| {
         l.rows
             .iter()
@@ -530,28 +580,192 @@ struct PullOut<'a> {
 }
 
 /// Whether the model fits, from its header: `gpu`, `offload`, `no` (with a warning), or
-/// `unknown` when there is no hardware to check against.
-fn check_fit(args: &Args, info: &loadmaster_model::ModelInfo) -> anyhow::Result<&'static str> {
-    let style = crate::ui::style();
+/// `unknown` (with a warning) when there is no hardware to check against.
+fn check_fit(
+    args: &Args,
+    info: &loadmaster_model::ModelInfo,
+) -> anyhow::Result<(&'static str, Option<String>)> {
     Ok(match hardware(args) {
         Ok(hw) => match loadmaster_plan::plan(info, &hw.snap, &hw.gpu, &hw.req) {
-            Ok(p) if p.placement.is_full(info.n_layer) => "gpu",
-            Ok(_) => "offload",
+            Ok(p) if p.placement.is_full(info.n_layer) => ("gpu", None),
+            Ok(_) => ("offload", None),
             Err(e @ loadmaster_plan::Error::CannotFit(_)) => {
-                anstream::eprintln!(
-                    "{} {e} ({}); downloading it anyway",
-                    style.yellow("warning:"),
-                    hw.label
-                );
-                "no"
+                ("no", Some(format!("{e} ({})", hw.label)))
             }
             Err(e) => return Err(e.into()),
         },
-        Err(e) => {
-            anstream::eprintln!("{} fit not checked: {e:#}", style.yellow("warning:"));
-            "unknown"
-        }
+        Err(e) => ("unknown", Some(format!("fit not checked: {e:#}"))),
     })
+}
+
+/// Print a warning of [`check_fit`].
+fn warn_fit(fit: &str, warning: Option<&String>) {
+    if let Some(w) = warning {
+        let end = if fit == "no" {
+            "; downloading it anyway"
+        } else {
+            ""
+        };
+        anstream::eprintln!("{} {w}{end}", crate::ui::style().yellow("warning:"));
+    }
+}
+
+/// One quant of a Hub repo, ready to download: only headers were read.
+struct HfPull {
+    hub: Hub,
+    cache: PathBuf,
+    repo: String,
+    rev: String,
+    commit: String,
+    sel: hf::Selection,
+}
+
+impl HfPull {
+    fn open(
+        hub: &Hub,
+        cache: &Path,
+        repo: &str,
+        rev: &str,
+        commit: &str,
+        file: &str,
+    ) -> anyhow::Result<Self> {
+        let files = hub.list(repo, commit)?;
+        Ok(HfPull {
+            sel: hf::select(hub, repo, commit, file, &files)?,
+            hub: hub.clone(),
+            cache: cache.to_owned(),
+            repo: repo.to_owned(),
+            rev: rev.to_owned(),
+            commit: commit.to_owned(),
+        })
+    }
+
+    fn fetch(
+        &self,
+        progress: &mut dyn FnMut(usize, u64) -> ControlFlow<()>,
+    ) -> Result<Vec<hf::Pulled>, pull::Error> {
+        hf::pull(
+            &self.hub,
+            &self.cache,
+            &self.repo,
+            &self.rev,
+            &self.commit,
+            &self.sel.files,
+            progress,
+        )
+    }
+}
+
+enum From {
+    Hf(HfPull),
+    Ollama(ollama::OllamaPull),
+}
+
+/// A download that the user can still say no to: what comes, how much, and where it goes.
+pub(crate) struct Download {
+    /// `hf://org/repo/file.gguf` or `ollama://name:tag`.
+    pub(crate) name: String,
+    /// The model's name in `loadmaster scan`.
+    pub(crate) scan_name: String,
+    /// Each file or layer, and its size.
+    pub(crate) files: Vec<(String, u64)>,
+    pub(crate) dest: PathBuf,
+    pub(crate) fit: &'static str,
+    /// Why it does not fit, or that only Ollama can run it.
+    pub(crate) warnings: Vec<String>,
+    from: From,
+}
+
+impl Download {
+    /// The download of `row`, a row of [`listing`] for the same `args`.
+    pub(crate) fn open(args: &Args, row: &QuantRow) -> anyhow::Result<Self> {
+        if let Some(spec) = loadmaster_store::remote_ollama::Spec::parse(&args.model) {
+            let spec = loadmaster_store::remote_ollama::Spec {
+                name: spec.name,
+                tag: row.file.clone(),
+            };
+            let p = ollama::OllamaPull::open(super::ollama_registry(false), spec)?;
+            let (fit, warning) = check_fit(args, &p.remote.info)?;
+            let mut warnings: Vec<String> = warning.into_iter().collect();
+            if let Some(why) = &p.remote.unloadable {
+                warnings.push(format!(
+                    "stock llama-server cannot load this model: {why}. Only Ollama can run it"
+                ));
+            }
+            return Ok(Download {
+                name: format!("ollama://{}", p.spec.display()),
+                scan_name: p.spec.display(),
+                files: p.files(),
+                dest: p.root.clone(),
+                fit,
+                warnings,
+                from: From::Ollama(p),
+            });
+        }
+        let hub = super::hub(false);
+        let open = || {
+            let rev = match Spec::parse(&args.model) {
+                Some(s) if s.repo == row.repo => s.rev,
+                _ => "main".to_owned(),
+            };
+            let cache = hub_cache();
+            let p = HfPull::open(&hub, &cache, &row.repo, &rev, &row.revision, &row.file)?;
+            let (fit, warning) = check_fit(args, &p.sel.info)?;
+            Ok(Download {
+                name: format!("hf://{}/{}", row.repo, row.file),
+                scan_name: format!("{}/{}", row.repo, row.file),
+                files: p
+                    .sel
+                    .files
+                    .iter()
+                    .map(|f| (f.path.clone(), f.size))
+                    .collect(),
+                dest: hf::repo_dir(&cache, &row.repo),
+                fit,
+                warnings: warning.into_iter().collect(),
+                from: From::Hf(p),
+            })
+        };
+        open().map_err(|e| hint(&hub, e))
+    }
+
+    pub(crate) fn total_bytes(&self) -> u64 {
+        self.files.iter().map(|(_, size)| size).sum()
+    }
+
+    /// The bytes that are on disk already, whole files and parts of an earlier run.
+    pub(crate) fn have_bytes(&self) -> u64 {
+        let blobs: Vec<PathBuf> = match &self.from {
+            From::Hf(p) => {
+                let blobs = self.dest.join("blobs");
+                let name = |f: &remote::RemoteFile| f.sha256.clone().or(f.oid.clone());
+                let files = p.sel.files.iter();
+                files
+                    .map(|f| blobs.join(name(f).unwrap_or_default()))
+                    .collect()
+            }
+            From::Ollama(p) => p.blobs(),
+        };
+        let len = |p: &Path| p.metadata().ok().filter(|m| m.is_file()).map(|m| m.len());
+        blobs
+            .iter()
+            .zip(&self.files)
+            .filter_map(|(b, (_, size))| {
+                Some(len(b).or_else(|| len(&pull::incomplete(b)))?.min(*size))
+            })
+            .sum()
+    }
+
+    /// Download every file. `progress(index, bytes_on_disk)` can stop it.
+    pub(crate) fn fetch(
+        &self,
+        progress: &mut dyn FnMut(usize, u64) -> ControlFlow<()>,
+    ) -> Result<(), pull::Error> {
+        match &self.from {
+            From::Hf(p) => p.fetch(progress).map(|_| ()),
+            From::Ollama(p) => p.fetch(progress).map(|_| ()),
+        }
+    }
 }
 
 /// Check the fit from the header, warn when it does not, then download every file of the
@@ -565,10 +779,11 @@ fn download(
     commit: &str,
     file: &str,
 ) -> anyhow::Result<ExitCode> {
-    let files = hub.list(repo, commit)?;
-    let sel = hf::select(hub, repo, commit, file, &files)?;
+    let p = HfPull::open(hub, cache, repo, rev, commit, file)?;
+    let sel = &p.sel;
     let style = crate::ui::style();
-    let fit = check_fit(args, &sel.info)?;
+    let (fit, warning) = check_fit(args, &sel.info)?;
+    warn_fit(fit, warning.as_ref());
     let total = sel.total_bytes();
     eprintln!(
         "pulling hf://{repo}/{file}: {} file{}, {} into {}",
@@ -578,8 +793,9 @@ fn download(
         hf::repo_dir(cache, repo).display()
     );
     let mut meter = Meter::new(sel.files.iter().map(|f| f.size).collect());
-    let pulled = hf::pull(hub, cache, repo, rev, commit, &sel.files, &mut |i, done| {
-        meter.update(i, done)
+    let pulled = p.fetch(&mut |i, done| {
+        meter.update(i, done);
+        ControlFlow::Continue(())
     });
     meter.finish();
     let pulled = pulled?;

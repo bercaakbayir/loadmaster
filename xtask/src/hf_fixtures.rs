@@ -31,7 +31,7 @@ fn safetensors(tensors: &[T]) -> Vec<u8> {
     }
     header.insert("__metadata__".into(), json!({ "format": "pt" }));
     let mut text = serde_json::to_vec(&Value::Object(header)).unwrap();
-    while text.len() % 8 != 0 {
+    while !text.len().is_multiple_of(8) {
         text.push(b' ');
     }
     let mut out = (text.len() as u64).to_le_bytes().to_vec();

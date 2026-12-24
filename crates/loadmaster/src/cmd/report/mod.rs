@@ -273,12 +273,14 @@ pub(super) enum Launch {
 }
 
 /// Start the runtime on a free port, with its output in `log_path`, and wait until it is
-/// ready, it exits, `timeout` passes, or free RAM falls under `watch_ram` bytes.
+/// ready, it exits, `timeout` passes, free RAM falls under `watch_ram` bytes, or `cancelled`
+/// says so.
 pub(super) fn launch(
     argv: &[String],
     log_path: &Path,
     timeout: Duration,
     watch_ram: Option<u64>,
+    cancelled: &dyn Fn() -> bool,
 ) -> anyhow::Result<Launch> {
     let port = free_port()?;
     let log = std::fs::File::create(log_path)
@@ -303,6 +305,13 @@ pub(super) fn launch(
                 _ => ("failed", Some(format!("exited before ready ({status})"))),
             };
             return Ok(Launch::Ended { observed, reason });
+        }
+        if cancelled() {
+            stop(&mut child);
+            return Ok(Launch::Ended {
+                observed: "aborted",
+                reason: Some("cancelled".to_owned()),
+            });
         }
         if start.elapsed() > timeout {
             stop(&mut child);
@@ -350,7 +359,7 @@ fn run_once(
     watch_ram: Option<u64>,
 ) -> anyhow::Result<Run> {
     let read_log = || llama_log::parse(&std::fs::read_to_string(log_path).unwrap_or_default());
-    let running = match launch(argv, log_path, timeout, watch_ram)? {
+    let running = match launch(argv, log_path, timeout, watch_ram, &|| false)? {
         Launch::Ready(r) => r,
         Launch::Ended { observed, reason } => {
             return Ok(Run {

@@ -293,10 +293,10 @@ fn classify(name: &str) -> Part {
     }
     let mut parts = name.split('.');
     while let Some(p) = parts.next() {
-        if p == "layers" || p == "layer" || p == "h" || p == "blocks" {
-            if let Some(Ok(il)) = parts.next().map(str::parse::<usize>) {
-                return Part::Layer(il);
-            }
+        if (p == "layers" || p == "layer" || p == "h" || p == "blocks")
+            && let Some(Ok(il)) = parts.next().map(str::parse::<usize>)
+        {
+            return Part::Layer(il);
         }
     }
     if name.contains("embed_tokens") || name.contains("wte.") || name.contains("word_embeddings") {

@@ -16,6 +16,7 @@ pub mod scan;
 pub mod serve;
 pub mod status;
 pub mod suggest;
+pub mod tui;
 pub mod verify;
 
 use std::path::Path;
@@ -34,10 +35,21 @@ pub struct StateArgs {
 }
 
 impl StateArgs {
+    /// Where the state database is, whether or not it is there.
+    pub fn path(&self) -> anyhow::Result<std::path::PathBuf> {
+        Ok(loadmaster_state::locate(self.state_db.as_deref(), |k| {
+            std::env::var(k).ok()
+        })?)
+    }
+
     /// Open the state database, creating it if needed.
     pub fn open(&self) -> anyhow::Result<loadmaster_state::Db> {
-        let path = loadmaster_state::locate(self.state_db.as_deref(), |k| std::env::var(k).ok())?;
-        Ok(loadmaster_state::Db::open(&path)?)
+        Ok(loadmaster_state::Db::open(&self.path()?)?)
+    }
+
+    /// Open the state database to read it: `None` when nothing was recorded yet.
+    pub fn open_existing(&self) -> anyhow::Result<Option<loadmaster_state::Db>> {
+        self.path()?.exists().then(|| self.open()).transpose()
     }
 }
 

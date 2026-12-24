@@ -54,3 +54,5 @@ feature, and its row gets a link then. A new decision outside this list starts a
 | [0030](0030-up-console.md) | `up` says what it is doing: events and a live status line |
 | [0031](0031-stop.md) | `up` stops quickly and says what it waits for |
 | [0032](0032-windows-file-identity.md) | `gc` recognises hard links on Windows |
+| [0033](0033-tui.md) | `loadmaster tui`: manage local models in one screen |
+| [0034](0034-events-endpoint.md) | `/loadmaster/events`: what the server does, for a client |

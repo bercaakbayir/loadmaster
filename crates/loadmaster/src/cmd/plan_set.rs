@@ -4,13 +4,51 @@
 use std::process::ExitCode;
 
 use anyhow::{Context, bail};
-use loadmaster_lock::{Lockfile, Model, diff, source_string};
+use loadmaster_lock::{Change, Lockfile, Model, diff, source_string};
 use loadmaster_model::ModelInfo;
 use loadmaster_plan::explain;
 use loadmaster_plan::set::{Input, SetOutcome, SetPlan, SetRequest, plan_set};
 
 use super::lock::{Stores, default_name, host, sha256};
 use crate::PlanArgs;
+
+/// The name of each model of a set: its lockfile entry's, when it was asked for by that name
+/// or is in the lockfile already, else a free one.
+pub(crate) fn names(
+    lock: Option<&Lockfile>,
+    models: &[(Option<String>, ModelInfo)],
+) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for (entry, model) in models {
+        let source = source_string(&model.source, &model.path);
+        let name = entry.clone().unwrap_or_else(|| {
+            let known = lock.and_then(|l| {
+                l.models
+                    .iter()
+                    .find(|e| e.source == source && !names.contains(&e.name))
+            });
+            known.map_or_else(|| default_name(model), |e| e.name.clone())
+        });
+        let taken = |n: &str| {
+            names.iter().any(|x| x == n)
+                || (entry.is_none()
+                    && lock.is_some_and(|l| {
+                        l.route(n)
+                            .is_some_and(|e| e.name != n || e.source != source)
+                    }))
+        };
+        let name = if taken(&name) {
+            (2..)
+                .map(|i| format!("{name}-{i}"))
+                .find(|n| !taken(n))
+                .expect("some suffix is free")
+        } else {
+            name
+        };
+        names.push(name);
+    }
+    names
+}
 
 /// `args.model` is the first model and `args.more_models` holds the others.
 pub fn run(args: PlanArgs) -> anyhow::Result<ExitCode> {
@@ -25,47 +63,17 @@ pub fn run(args: PlanArgs) -> anyhow::Result<ExitCode> {
     } else {
         None
     };
-    let mut names: Vec<String> = Vec::new();
-    let mut models = Vec::new();
-    for arg in std::iter::once(&args.model).chain(&args.more_models) {
-        let entry = lock.as_ref().and_then(|l| l.model(arg));
-        let (name, model) = match entry {
-            // The name of a lockfile entry means that entry.
-            Some(e) => (e.name.clone(), Stores::default().resolve(&e.source)?),
-            None => {
-                let m = open(arg, args.offline)?;
-                let source = source_string(&m.source, &m.path);
-                let known = lock.as_ref().and_then(|l| {
-                    l.models
-                        .iter()
-                        .find(|e| e.source == source && !names.contains(&e.name))
-                });
-                (
-                    known.map_or_else(|| default_name(&m), |e| e.name.clone()),
-                    m,
-                )
-            }
-        };
-        let taken = |n: &str| {
-            names.iter().any(|x| x == n)
-                || (entry.is_none()
-                    && lock.as_ref().is_some_and(|l| {
-                        l.route(n).is_some_and(|e| {
-                            e.name != n || e.source != source_string(&model.source, &model.path)
-                        })
-                    }))
-        };
-        let name = if taken(&name) {
-            (2..)
-                .map(|i| format!("{name}-{i}"))
-                .find(|n| !taken(n))
-                .expect("some suffix is free")
-        } else {
-            name
-        };
-        names.push(name);
-        models.push(model);
+    let args_models = std::iter::once(&args.model).chain(&args.more_models);
+    let mut members = Vec::new();
+    for arg in args_models {
+        // The name of a lockfile entry means that entry.
+        members.push(match lock.as_ref().and_then(|l| l.model(arg)) {
+            Some(e) => (Some(e.name.clone()), Stores::default().resolve(&e.source)?),
+            None => (None, open(arg, args.offline)?),
+        });
     }
+    let names = names(lock.as_ref(), &members);
+    let models: Vec<ModelInfo> = members.into_iter().map(|(_, m)| m).collect();
 
     let snap = super::snapshot(&args.hw)?;
     let (gpu, extra) = super::pick_gpus(&snap, &args.gpu)?;
@@ -131,6 +139,31 @@ fn write_group(
     if args.hw.pretend.is_some() {
         bail!("--group writes settings for this machine; it does not go with --pretend");
     }
+    let changes = save_group(&args.lock, lock, group, set, models)?;
+    if changes.is_empty() {
+        eprintln!("group {group}: up to date");
+        return Ok(());
+    }
+    for c in &changes {
+        eprintln!("{c}");
+    }
+    eprintln!(
+        "wrote group {group} to {}; start it with `loadmaster up --group {group}`",
+        args.lock.display()
+    );
+    Ok(())
+}
+
+/// Write the set as `group` to the lockfile at `path`, and return what changed; nothing
+/// changed: nothing is written. A model that is new in the lockfile is hashed, which reads
+/// its whole file, unless its store names it by its hash.
+pub(crate) fn save_group(
+    path: &std::path::Path,
+    lock: Option<Lockfile>,
+    group: &str,
+    set: &SetPlan,
+    models: &[ModelInfo],
+) -> anyhow::Result<Vec<Change>> {
     let old = lock.unwrap_or_else(|| Lockfile::new(host(&set.gpus[0].gpu)));
     let mut members = Vec::new();
     for (m, info) in set.members.iter().zip(models) {
@@ -154,17 +187,8 @@ fn write_group(
         bail!("{}", problems.join("; "));
     }
     let changes = diff(&old, &new);
-    if changes.is_empty() {
-        eprintln!("group {group}: up to date");
-        return Ok(());
+    if !changes.is_empty() {
+        new.save(path, true)?;
     }
-    for c in &changes {
-        eprintln!("{c}");
-    }
-    new.save(&args.lock, true)?;
-    eprintln!(
-        "wrote group {group} to {}; start it with `loadmaster up --group {group}`",
-        args.lock.display()
-    );
-    Ok(())
+    Ok(changes)
 }

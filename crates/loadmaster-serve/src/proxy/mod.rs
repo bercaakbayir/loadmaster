@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::{Body, Bytes};
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -90,6 +90,7 @@ pub fn router(sup: Arc<Supervisor>, routes: Routes, shutdown: Arc<Notify>) -> Ro
         .route("/v1/models", get(models))
         .route("/metrics", get(metrics))
         .route("/loadmaster/status", get(status))
+        .route("/loadmaster/events", get(events))
         .route("/loadmaster/swap/{name}", post(swap))
         .route("/loadmaster/unload/{name}", post(unload))
         .route("/loadmaster/shutdown", post(shutdown_now))
@@ -176,6 +177,54 @@ async fn status(State(app): State<App>) -> Response {
         })
         .collect();
     axum::Json(models).into_response()
+}
+
+#[derive(serde::Deserialize)]
+struct EventsQuery {
+    /// Only events after this number.
+    #[serde(default)]
+    after: u64,
+    /// Go on with new events until the server ends.
+    #[serde(default)]
+    follow: bool,
+}
+
+/// What the server did: one JSON object per line and event, oldest first (ADR 0034).
+async fn events(State(app): State<App>, Query(q): Query<EventsQuery>) -> Response {
+    let follow = app.sup.log.follow();
+    let stream = futures_util::stream::unfold(
+        (app.sup, follow, q.after, true),
+        move |(sup, mut follow, mut after, first)| async move {
+            loop {
+                // Read before the events: what comes later wakes the next wait.
+                let ended = follow.borrow_and_update().1;
+                let new = sup.log.after(after);
+                if let Some(last) = new.last() {
+                    after = last.seq;
+                    let mut lines = Vec::new();
+                    for e in &new {
+                        serde_json::to_writer(&mut lines, e).expect("an event is plain JSON");
+                        lines.push(b'\n');
+                    }
+                    let lines = Ok::<_, std::convert::Infallible>(Bytes::from(lines));
+                    return Some((lines, (sup, follow, after, false)));
+                }
+                if !q.follow || ended {
+                    return None;
+                }
+                if first {
+                    // The headers go out now, and not with the first event.
+                    return Some((Ok(Bytes::from_static(b"\n")), (sup, follow, after, false)));
+                }
+                follow.changed().await.ok()?;
+            }
+        },
+    );
+    (
+        [(header::CONTENT_TYPE, "application/x-ndjson")],
+        Body::from_stream(stream),
+    )
+        .into_response()
 }
 
 async fn swap(State(app): State<App>, Path(name): Path<String>) -> Response {

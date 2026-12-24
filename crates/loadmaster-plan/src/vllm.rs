@@ -98,7 +98,7 @@ pub(crate) fn plan(
     let all: Vec<&Gpu> = std::iter::once(gpu).chain(&req.extra_gpus).collect();
     let tp = [8usize, 4, 2, 1]
         .into_iter()
-        .find(|&t| t <= all.len() && model.n_head as usize % t == 0)
+        .find(|&t| t <= all.len() && (model.n_head as usize).is_multiple_of(t))
         .unwrap_or(1);
     let used = &all[..tp];
     if tp < all.len() {

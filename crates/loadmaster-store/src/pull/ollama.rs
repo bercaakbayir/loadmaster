@@ -4,6 +4,7 @@
 //! as the registry sent it. The manifest is written last, so a model is listed only when
 //! all of it is there.
 
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -43,13 +44,13 @@ pub fn manifest_path(root: &Path, spec: &Spec) -> Result<PathBuf, Error> {
 
 /// Download every blob of `manifest` into the store at `root`, then write the manifest.
 /// A blob that is already there is not downloaded again. `progress(index, bytes_on_disk)`
-/// reports the blob being written, in the order of [`Manifest::blobs`].
+/// reports the blob being written, in the order of [`Manifest::blobs`], and can stop the pull.
 pub fn pull(
     registry: &Registry,
     root: &Path,
     spec: &Spec,
     manifest: &Manifest,
-    progress: &mut dyn FnMut(usize, u64),
+    progress: &mut dyn FnMut(usize, u64) -> ControlFlow<()>,
 ) -> Result<Vec<Pulled>, Error> {
     let mut out = Vec::new();
     for (i, layer) in manifest.blobs().into_iter().enumerate() {

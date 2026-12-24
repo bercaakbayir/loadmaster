@@ -361,7 +361,7 @@ fn projector_line(p: &Plan) -> Option<String> {
 }
 
 fn tokens_k(fill: u32) -> String {
-    if fill >= 1024 && fill % 1024 == 0 {
+    if fill >= 1024 && fill.is_multiple_of(1024) {
         format!("{}k", fill / 1024)
     } else {
         fill.to_string()

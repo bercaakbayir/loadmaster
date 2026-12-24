@@ -5,7 +5,7 @@
 //! that adds to the output fills in its own section file and edits nothing else.
 
 mod group;
-mod memory;
+pub(crate) mod memory;
 mod models;
 mod queue;
 mod resources;

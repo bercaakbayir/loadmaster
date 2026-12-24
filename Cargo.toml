@@ -6,7 +6,7 @@ default-members = ["crates/*"]
 [workspace.package]
 version = "0.4.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.89"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/bercaakbayir/loadmaster"
 homepage = "https://github.com/bercaakbayir/loadmaster"
@@ -48,9 +48,10 @@ yaml-rust2 = "0.13"
 sha2 = "0.11"
 same-file = "1.0.6"
 nix = { version = "0.31", features = ["signal", "process"] }
-rustix = { version = "1.1", features = ["process", "termios"] }
+rustix = { version = "1.1", features = ["fs", "process", "termios"] }
 jsonschema = { version = "0.60", default-features = false }
 serde_json_path = "0.7"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

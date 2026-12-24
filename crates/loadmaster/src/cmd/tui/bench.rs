@@ -91,7 +91,7 @@ impl App {
 
     /// The newest stored run of a model file.
     pub(super) fn bench_lines(&self, m: &loadmaster_model::ModelInfo) -> Vec<Line<'static>> {
-        let path = m.path.display().to_string();
+        let path = crate::cmd::model_key(&m.path);
         let Some(run) = self.benches.iter().find(|r| r.path == path) else {
             return Vec::new();
         };

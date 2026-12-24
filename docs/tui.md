@@ -54,19 +54,19 @@ It also goes on when the terminal of the TUI closes.
 | `←` `→` | Find, Library: the context length to plan with, auto or 4k to 1M |
 | `r`, `g` | Find, Library: the runtime; the GPUs |
 | `R` | Read the model folders and the hardware again |
-| `K` | Stop a download, a bench or a search |
+| `K` | Stop a download, a bench, a test or a search |
 | `m` | All messages of this session |
 | `?` | All keys, the ones of the open screen first |
 | `q`, `Ctrl-C` | Quit |
 
-- Long work runs in the background: downloads, `bench`, hashing, checks. A line above the keys
+- Long work runs in the background: downloads, `bench`, `test`, hashing, checks. A line above the keys
   says what it does, how far it is and how to stop it. The screens stay usable.
 - Plans use the hardware as it was at the last scan, so they do not change by themselves; `R`
   reads it again. The memory in use now is in the memory view of Serve.
 - When you quit during such work, the TUI asks first and says what is lost. A download
   keeps its part on disk and resumes.
 - SIGTERM, SIGHUP or a closed terminal end the TUI within a second, without a question. A download
-  keeps its part on disk, a bench stops its runtime, and the server goes on.
+  keeps its part on disk, a bench or a test stops its runtime, and the server goes on.
 - Nothing is stopped, downloaded, linked or deleted on one key press. These actions ask a
   question, and only `y` is a yes. `Enter` is not.
 
@@ -76,11 +76,24 @@ It also goes on when the terminal of the TUI closes.
 [`suggest`](suggest.md). `Enter` with no search shows popular models. To open the quants of a model
 without a search, type `hf://org/repo` or `ollama://name` after `/`.
 
-`Enter` on a result opens its quants, as `pull --list`: size, fit or `✗` with the reason,
-estimated speed, the recommended one, and what is on disk.
+The best [score](suggest.md) comes first. For the selected model a panel shows the four parts of the
+score as bars from 0 to 100 (fit, speed, context, capability) and how much each part weighs.
+
+- **PARAMS**: a mixture-of-experts model has two numbers, `30.5B/3.4B`: all parameters, and those
+  that one token uses.
+- **TOK/S**: `~41-58` is an estimate. `61*` was measured on this machine with `bench`.
+- **FIT**: `✗ DISK` is a model that is larger than the free disk space, which the line below the
+  list shows. The panel says how much it needs.
+
+Press `i` on a model in the Library to find lighter and stronger models than that one, as
+`suggest --instead-of`. The panel shows the difference in memory, speed and capability. `Esc` goes
+back to the Library.
+
+`Enter` on a result opens its quants, as `pull --list`: score, size, fit or `✗` with the reason,
+speed, the recommended one, and what is on disk.
 
 `Enter` on a quant reads its size and header, then asks. The question names the files, the
-bytes to download, the destination and the free disk space. After a yes the download runs in
+bytes to download, the destination and the free disk space, and it says when the disk has no room. After a yes the download runs in
 the background, and each file's sha256 is checked ([pull](pull.md)). Then the model is in the
 Library. To resume a download that was stopped, choose the same quant again.
 
@@ -99,13 +112,24 @@ Every local model, planned at the context, runtime and GPUs of the second line. 
 the plan of the selected model: the memory against the budget, the estimated speed, and whether it
 is in `models.lock`. `◆` marks the models that are there.
 
+The panel also has three lines about the model on this machine:
+
+- **used**: the last request, how many a day, and the projects that sent them, in the last 30 days
+  ([`history`](history.md)). Only requests through `loadmaster up` count.
+- **on disk**: the bytes of its files, and what is free on that disk ([`disk`](lifecycle.md)).
+- **tested**: the verdict and the day of the last [`test`](test.md).
+
 | Key | Does |
 |---|---|
 | `Enter` | Open the model |
 | `a` | Add to `models.lock` at this context, and with a split that you set by hand |
 | `b` | Measure the real speed, as [`bench`](bench.md) |
+| `t` | Test load, speed, tool calls and structured output, as [`test`](test.md) |
+| `D` | Remove the files of the model, as [`rm`](lifecycle.md) |
+| `i` | Find lighter and stronger models than this one |
 | `c`, `Q` | Copy the launch command; quit and print it |
-| `s`, `f`, `/` | Sort, show only what fits, filter by name |
+| `s`, `f`, `/` | Sort, show only what fits or only what is unused, filter by name |
+| `Space`, then `C` | Mark two to four models, and compare them |
 | `Space`, then `P` | Mark models, and plan the marked ones together |
 | `U` | Clean up |
 
@@ -120,6 +144,61 @@ is in `models.lock`. `◆` marks the models that are there.
   planner's split. Memory, speed and command follow. In the layer map each layer has two
   letters: `G0` is on the first GPU, `cp` on the CPU, and `g0` is on the GPU with its experts on the CPU. `a` adds the model with this split.
 - **speed**: the estimate, and what the last `bench` measured.
+- **test**: the sheet of the last `test`, with its date.
+
+### Remove a model
+
+`f` shows all models, the ones that run, the ones that fit on the GPU, and the ones with no request
+in the last 30 days. For these, the line below the list says how many bytes they have on disk.
+
+`D` looks at the disk first, and then shows each file that goes, each file that stays because another
+model needs it, and the bytes that are free after it. Only `y` deletes. There is no undo. A model that
+the server has loaded, or that is in `models.lock`, is refused with the reason: take it out of
+`models.lock` in Serve with `x` `x` first. If a file changes while the question is open, nothing goes.
+
+### Compare models
+
+Mark two to four models with `Space` and press `C`. The table has the rows of [`compare`](compare.md),
+at one context for all models. `←` and `→` change that context.
+
+```text
+╭ compare · 2 models ────────────────────────── at ctx 40k ╮╭ chart ───────────────────────────────╮
+│              A Qwen3 8B        B Gemma 3 12B It          ││                speed                 │
+│ parameters   8.2 B             11.8 B                    ││                 ⢀A⠦⣀                 │
+│ active       8.2 B             11.8 B                    ││ tool calls   ⡀⡠⠔⠁ ⠁ ⠉⠒⢄⡀     memory  │
+│ quant        Q4_K_M            Q4_K_M                    ││          ⡀ ⢀⠔⠊   B⠁    ⠈⠑⠢⣀          │
+│ trained ctx  40960             131072                    ││        ⠂ ⡠⠒⠁      ⠓⠢  ⣀    ⠉⠒⢄⡀      │
+│ file size    4.9 GiB ✓         7.7 GiB                   ││    ⠄ ⠁⢀⠔⠉         ⠁    ⠉⠁ ⠠⢄⣀ ⠈⠑⠢A   │
+│ memory       11.7 GiB ✓        12.8 GiB                  ││  ⡁⠂A⣀⠔⠉           ⠁            ⠒B⡄⢹  │
+│  on the GPU  11.3 GiB          12.2 GiB                  ││  ⡀  ⠱⡀⠄           ⠁          ⠠ ⠈⠸ ⢸  │
+│ fit          GPU               GPU                       ││  ⡀   ⠘⡄ ⠁ ⠄       ⠁      ⠠ ⠈   ⢀  ⢸  │
+│ tok/s        112               ~73-101                   ││  ⡀    ⠘⢄    ⠂ ⡀   ⠁  ⢀ ⠐       ⠞  ⢸  │
+│ first token  48 ms             not tested                ││  ⡀     ⠈⢆       ⠂ ⠁⠐          ⢀   ⢸  │
+│ load time    3.2 s             not tested                ││  ⡀      ⠈⢆      ⠄ ⡁⠠         ⢀⠇   ⢸  │
+│ tool calls   part 5/6          not tested                ││  ⡀       BA⡀⠄ ⠁   ⡀  ⠈ ⠠          ⢸  │
+│ structured   pass 3/3          not tested                ││  ⡀      ⡀ ⠱⠈⠉⠒⠒⠤⢄A⡀      ⠐ B⢠⠃    ⢸  │
+│ requests 30d -                 -                         ││  ⡀  ⡀ ⠂    ⠁      ⠉⠉⠒⠒⠢⠤⢄⣀⣀⡠⠊⠐ ⢀  ⢸  │
+│                                                          ││  ⡀⠄         ⠰⡀    ⡀        ⠉⠉⠑⠒⠢⠤A⣸  │
+│ ✓ is the better value · ~ is an estimate                 ││   ⠁ ⠄        ⠑    ⡀    ⢀⠤⠂    ⢀ ⠐    │
+│ speed has no mark, because not every model has a         ││       ⠁ ⡀     ⠠⡀  ⡀    ⠁    ⠠        │
+│   measured one; the chart axis uses the estimates        ││ capability⠂ ⡀  ⠙  ⡀ ⢀⠔  ⠠ file size  │
+│ not tested: B · Esc goes back, and t tests the selected  ││               ⠄  B⡀⠐⠁ ⠈              │
+│   model                                                  ││               context                │
+│                                                          ││                                      │
+│                                                          ││ A ───── Qwen3 8B                     │
+│                                                          ││ B ── ── Gemma 3 12B It · not tested: │
+│                                                          ││         tool calls                   │
+╰──────────────────────────────────────────────────────────╯╰ further out is better ───────────────╯
+```
+
+The spider chart has six axes: speed, memory, file size, context, capability and tool calls. Further
+out is better on each axis, so a small file is far out on `file size`. The chart shows the
+models against each other: its values do not compare with those of another set of models.
+
+- Each model has a letter, a line style and a colour. The legend has all three.
+- A model that has no value on an axis has no line to it, and the legend says `not tested`. It is
+  never drawn as 0. `t` in the list tests a model.
+- The chart needs a terminal of 100x24. A smaller one shows the table and the legend.
 
 ### Several models together
 
@@ -147,12 +226,15 @@ tok/s (`▶` while it answers, else of the last answer), time to first token, re
 (`REQ`) and in the queue (`WAIT`), and CPU and GPU use. A `-` is a number that is not known: a
 request without `"stream": true` has no live speed and no time to first token.
 
-Below it are three views, side by side on a wide terminal:
+Below it are four views, side by side on a wide terminal:
 
 - **activity**: the events that `up` prints, in the same words.
 - **memory**: each model, other programs, free, and the budget. Without a server it is the
   memory of the GPUs and the RAM now.
-- **entry**: the selected model: its error if it failed, its split, context, port, groups and command.
+- **entry**: the selected model: its error if it failed, its split, context, port, groups, the projects
+  that call it, and command.
+- **projects**: the requests, errors and generated tokens of each project at each model since the server
+  started, and the time of its last answer.
 
 | Key | Does |
 |---|---|
@@ -181,6 +263,9 @@ The panel below shows the selected model, or `total` for all of them. `v` goes t
 - **tokens**: `█` generated and `▒` prompt, one on the other.
 - **memory**: the highest use in GiB. It is the GPU memory when the server could measure it.
 - **fingerprint**: memory, CPU, GPU and load time against the plan. A wide terminal shows it beside the chart.
+
+`p` shows who used which model, as `history --by project`: requests, requests a day, errors, tokens and
+the last use. `p` or `Esc` goes back to the models.
 
 A long range on a narrow terminal has several days in one column, and the line above the chart
 says how many. The server writes its numbers to the database every 10 seconds. Requests that are

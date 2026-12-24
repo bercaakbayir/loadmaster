@@ -131,29 +131,72 @@ pub(super) fn identical(a: &mut App) {
     });
 }
 
-/// What a search found.
+/// What a search found: a mixture of experts, one that was measured, one that the disk has no
+/// room for, and one that is partly on the CPU.
 pub(super) fn results(a: &mut App) {
+    use crate::cmd::disk_fit::DiskFit;
     use crate::cmd::suggest::Suggestion;
-    let hit = |repo: &str, fit, gib: u64| Suggestion {
-        repo: repo.into(),
-        params: Some(gib * 1_700_000_000),
-        kind: "chat",
-        quant: "Q4_K_M".into(),
-        file: Some("model-Q4_K_M.gguf".into()),
-        size_bytes: gib << 30,
-        fit,
-        ctx: 32768,
-        gpu_bytes: (gib + 2) << 30,
-        short_by: None,
-        exact: gib > 10,
-        tok_s_x10: Some((410, 580)),
-        plan: format!("loadmaster plan hf://{repo}"),
-        rank: 0,
+    use loadmaster_plan::score::{Goal, Inputs};
+    use loadmaster_plan::speed::Source;
+    let hit = |repo: &str, fit, gib: u64| {
+        let params = gib * 1_700_000_000;
+        let active = (gib > 10).then_some(params / 9);
+        let measured = gib == 5;
+        let speed_source = if measured {
+            Source::Measured
+        } else {
+            Source::Estimated
+        };
+        let tok_s_x10 = Some(if measured { (612, 612) } else { (410, 580) });
+        let score = Inputs {
+            full_gpu: fit == "gpu",
+            gpu_share_pct: if fit == "gpu" { 100 } else { 35 },
+            needed_bytes: (gib + 2) << 30,
+            budget_bytes: if fit == "gpu" { 24 << 30 } else { 90 << 30 },
+            fills_budget: false,
+            tok_s_x10,
+            speed_at: Some(4096),
+            speed_source,
+            ctx: 32768,
+            embedding: false,
+            params,
+            params_active: active,
+            bits_x100: 468,
+        }
+        .score(Goal::Balanced);
+        Suggestion {
+            repo: repo.into(),
+            params: Some(params),
+            kind: "chat",
+            quant: "Q4_K_M".into(),
+            file: Some("model-Q4_K_M.gguf".into()),
+            size_bytes: gib << 30,
+            fit,
+            ctx: 32768,
+            gpu_bytes: (gib + 2) << 30,
+            short_by: None,
+            exact: gib > 10,
+            tok_s_x10,
+            speed_source,
+            params_active: active,
+            n_cpu_moe: None,
+            disk: DiskFit {
+                need: gib << 30,
+                free: Some(40 << 30),
+                fits: Some(gib <= 40),
+            },
+            change: None,
+            fields: Some(&score).into(),
+            score: Some(score),
+            plan: format!("loadmaster plan hf://{repo}"),
+            rank: 0,
+        }
     };
     a.hub.running = Some((7, Instant::now()));
     a.hub_done(
         7,
         Ok(hub::Found {
+            given: None,
             results: vec![
                 hit("bartowski/Qwen3-30B-A3B-GGUF", "gpu", 17),
                 hit("unsloth/Qwen3-Coder-30B-A3B-Instruct-1M-GGUF", "gpu", 18),
@@ -186,6 +229,22 @@ fn local_models() {
     press(&mut a, KeyCode::Char('P'));
     capture("library_set", &mut a);
 
+    // What the history, the disk and the last test say.
+    let mut a = app("rtx 3090");
+    usage::tests::sample(&mut a);
+    capture("library_used", &mut a);
+    press(&mut a, KeyCode::Char('e'));
+    for _ in 0..3 {
+        press(&mut a, KeyCode::Char('v'));
+    }
+    capture("library_test", &mut a);
+    press(&mut a, KeyCode::Esc);
+    for _ in 0..3 {
+        press(&mut a, KeyCode::Char('f'));
+    }
+    a.toast = None;
+    capture("library_unused", &mut a);
+
     // A context that the models are not trained for, a model that is too large, and a
     // machine with two GPUs.
     let mut a = app("rtx 3090");
@@ -198,6 +257,42 @@ fn local_models() {
     let mut a = app("rtx 3090");
     a.models_replace(Vec::new(), Vec::new(), None);
     capture("library_empty", &mut a);
+}
+
+/// Models side by side: only the first is tested.
+#[test]
+fn the_comparison() {
+    at_home(
+        "captures::the_comparison",
+        |_| Vec::new(),
+        |home| {
+            let files = [
+                "qwen3-8b/Qwen3-8B-Q4_K_M.gguf",
+                "gemma-3-12b/gemma-3-12b-it-Q4_K_M.gguf",
+                "qwen3-30b-a3b/Qwen3-30B-A3B-Q4_K_M.gguf",
+                "llama-3.1-8b/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf",
+            ];
+            let of = |files: &[&str]| {
+                let mut a = super::tests::real_app(home);
+                let models = files.iter().map(|f| super::tests::model(f)).collect();
+                a.models_replace(models, Vec::new(), None);
+                a
+            };
+            let mut a = of(&files[..2]);
+            compare::tests::measured(&a, 0);
+            press(&mut a, KeyCode::Char('C'));
+            assert!(super::tests::last_said(&a).contains("mark two to four models"));
+            a.toast = None;
+            for (n, name) in [(2, "compare"), (4, "compare_four")] {
+                let mut a = of(&files[..n]);
+                press(&mut a, KeyCode::Home);
+                keys(&mut a, &" ".repeat(n));
+                press(&mut a, KeyCode::Char('C'));
+                wait_for(&mut a, "structured");
+                capture(name, &mut a);
+            }
+        },
+    );
 }
 
 #[test]
@@ -244,6 +339,11 @@ fn the_search() {
     press(&mut a, KeyCode::Esc);
     results(&mut a);
     capture("find_results", &mut a);
+    press(&mut a, KeyCode::Down);
+    press(&mut a, KeyCode::Down);
+    capture("find_measured", &mut a);
+    press(&mut a, KeyCode::Down);
+    capture("find_no_disk", &mut a);
 }
 
 #[test]
@@ -261,7 +361,10 @@ fn the_quants_and_the_question_before_a_download() {
                 ..Default::default()
             },
         );
-        vec![("HF_ENDPOINT", fake_hub::serve(hub).0)]
+        vec![
+            ("HF_ENDPOINT", fake_hub::serve(hub).0),
+            ("LOADMASTER_TEST_DISK_FREE", (120u64 << 30).to_string()),
+        ]
     };
     at_home(
         "captures::the_quants_and_the_question_before_a_download",
@@ -306,6 +409,8 @@ fn the_server() {
     capture("serve_memory", &mut a);
     press(&mut a, KeyCode::Char('v'));
     capture("serve_entry", &mut a);
+    press(&mut a, KeyCode::Char('v'));
+    capture("serve_projects", &mut a);
     press(&mut a, KeyCode::Char('d'));
     capture("serve_question", &mut a);
 }
@@ -318,6 +423,9 @@ fn the_history() {
     capture("history_no_database", &mut a);
     history::tests::nothing(&mut a, true);
     capture("history_unused", &mut a);
+    press(&mut a, KeyCode::Char('p'));
+    capture("history_no_project", &mut a);
+    press(&mut a, KeyCode::Esc);
     let names = ["qwen3-30b-a3b", "qwen3-8b"];
     history::tests::sample(&mut a, names, None);
     press(&mut a, KeyCode::Down);
@@ -326,6 +434,9 @@ fn the_history() {
         press(&mut a, KeyCode::Char('v'));
         capture(&format!("history_{view}"), &mut a);
     }
+    press(&mut a, KeyCode::Char('p'));
+    capture("history_projects", &mut a);
+    press(&mut a, KeyCode::Char('p'));
     history::tests::sample(&mut a, names, Some("qwen3-8b"));
     capture("history_model", &mut a);
 }

@@ -26,7 +26,7 @@ expression: all
 │         12-15   12-16   12-17   12-18   12-19   12-20   12-21   12-22        │
 │                                                                              │
 ╰ qwen3-30b-a3b ───────────────────────────────────────────────────────────────╯
- Enter open  ←→ range  v next view  ↑↓ select  ? all keys
+ Enter open  ←→ range  v next view  p by project  ↑↓ select  ? all keys
 
 100x30
  loadmaster   1 Find   2 Library   3 Serve  [4 History]                                   ○ stopped
@@ -58,7 +58,7 @@ expression: all
 │         12-15      12-16      12-17      12-18      12-19      12-20      12-21      12-22       │
 │                                                                                                  │
 ╰ qwen3-30b-a3b ───────────────────────────────────────────────────────────────────────────────────╯
- Enter open  ←→ range  v next view  ↑↓ select  ? all keys
+ Enter open  ←→ range  v next view  p by project  ↑↓ select  ? all keys
 
 140x40
  loadmaster   1 Find   2 Library   3 Serve  [4 History]                                                                           ○ stopped
@@ -100,4 +100,4 @@ expression: all
 │                                                                                          ││                                              │
 │                                                                                          ││                                              │
 ╰ qwen3-30b-a3b ───────────────────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────╯
- Enter open  ←→ range  v next view  ↑↓ select  ? all keys
+ Enter open  ←→ range  v next view  p by project  ↑↓ select  ? all keys

@@ -1146,7 +1146,7 @@ fn suggest_instead_of_compares_with_the_given_model() {
     );
 
     // What does not fit cannot be compared.
-    let args = [&["suggest", "--ctx", "100000000"], &given[..]].concat();
+    let args = [&SUGGEST[..], &["100000000"], &given[..]].concat();
     let o = run(&url, home.path(), None, &args);
     let (_, err) = text(&o);
     assert_eq!(o.status.code(), Some(3), "{err}");

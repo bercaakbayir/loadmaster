@@ -24,6 +24,10 @@ pub(super) enum Kind {
     Outdated,
     Duplicates,
     Reclaim,
+    Test,
+    /// What a removal would delete, and whether it may.
+    Look,
+    Remove,
 }
 
 impl Kind {
@@ -31,13 +35,13 @@ impl Kind {
     fn worth_keeping(self) -> bool {
         matches!(
             self,
-            Kind::Download | Kind::Bench | Kind::Group | Kind::Reclaim
+            Kind::Download | Kind::Bench | Kind::Test | Kind::Group | Kind::Reclaim | Kind::Remove
         )
     }
 
     /// Changing files on disk goes on to its end.
     fn can_cancel(self) -> bool {
-        !matches!(self, Kind::Group | Kind::Reclaim)
+        !matches!(self, Kind::Group | Kind::Reclaim | Kind::Remove)
     }
 
     fn what(self) -> &'static str {
@@ -48,6 +52,9 @@ impl Kind {
             Kind::Outdated => "update check",
             Kind::Duplicates => "duplicate search",
             Kind::Reclaim => "clean-up",
+            Kind::Test => "test",
+            Kind::Look => "file list",
+            Kind::Remove => "removal",
         }
     }
 
@@ -57,7 +64,7 @@ impl Kind {
             Kind::Download => {
                 "the part on disk stays; download the same quant again and it resumes"
             }
-            Kind::Bench => "the runtime is stopped and nothing is stored",
+            Kind::Bench | Kind::Test => "the runtime is stopped and nothing is stored",
             _ => "nothing was changed",
         }
     }
@@ -65,12 +72,20 @@ impl Kind {
 
 /// What a finished job hands back.
 pub(super) enum Outcome {
-    Downloaded { name: String, scan_name: String },
+    Downloaded {
+        name: String,
+        scan_name: String,
+    },
     Measured(Box<crate::cmd::bench::Report>),
     Group(String),
     Outdated(Vec<crate::cmd::outdated::Row>),
     Duplicates(loadmaster_store::gc::Report),
     Reclaimed(Vec<loadmaster_store::gc::Outcome>),
+    Tested(Box<loadmaster_state::tests::Record>),
+    Removable(Box<crate::cmd::rm::Ready>),
+    /// Why a model is not removed.
+    Stays(String),
+    Removed(crate::cmd::rm::Removed),
 }
 
 pub(super) enum JobMsg {
@@ -245,6 +260,13 @@ impl App {
         self.jobs.iter().any(|j| j.kind == kind)
     }
 
+    /// A bench or a test runs the model `name`.
+    pub(super) fn job_uses(&self, name: &str) -> bool {
+        self.jobs
+            .iter()
+            .any(|j| matches!(j.kind, Kind::Bench | Kind::Test) && j.title == name)
+    }
+
     /// A job that quitting would break.
     pub(super) fn jobs_to_keep(&self) -> bool {
         self.jobs.iter().any(|j| j.kind.worth_keeping())
@@ -310,6 +332,10 @@ impl App {
             Outcome::Outdated(rows) => self.upkeep_outdated(rows),
             Outcome::Duplicates(r) => self.upkeep_duplicates(r),
             Outcome::Reclaimed(r) => self.upkeep_reclaimed(&r),
+            Outcome::Tested(r) => self.test_done(&r),
+            Outcome::Removable(r) => self.remove_question(*r),
+            Outcome::Stays(why) => self.remove_stays(&why),
+            Outcome::Removed(r) => self.remove_done(&r),
         }
     }
 

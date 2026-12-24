@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable     ←→ ctx auto  r runtime auto  g GPU auto
+╭  plan  explain  layers  speed [test] ─────────────────────────── v next view ╮
+│ qwen3-30b-a3b                                                                │
+│                                                                              │
+│ loadmaster test · Qwen3-30B-A3B Q4_K_M · RTX 3090 24GB · llama.cpp b6000 ·   │
+│                    ctx 40960 · 2026-12-21 12:00 UTC                          │
+│   load    pass     ready in 3.2 s                                            │
+│   speed   pass     41.2 tok/s (no plan estimate), prompt 1830 tok/s, first   │
+│                    token 312 ms                                              │
+│   tools   partial  5 of 6 checks                                             │
+│                    tool.parallel: call_in_content                            │
+│   output  pass     3 of 3 checks                                             │
+│ verdict: partial (look at: tools)                                            │
+│                                                                              │
+│ t tests it again                                                             │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ v next view  a add to lock  b bench  t test  c copy command  ? all keys
+
+100x30
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                                    ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                         ←→ ctx auto  r runtime auto  g GPU auto
+╭  plan  explain  layers  speed [test] ─────────────────────────────────────────────── v next view ╮
+│ qwen3-30b-a3b                                                                                    │
+│                                                                                                  │
+│ loadmaster test · Qwen3-30B-A3B Q4_K_M · RTX 3090 24GB · llama.cpp b6000 · ctx 40960 ·           │
+│                    2026-12-21 12:00 UTC                                                          │
+│   load    pass     ready in 3.2 s                                                                │
+│   speed   pass     41.2 tok/s (no plan estimate), prompt 1830 tok/s, first token 312 ms          │
+│   tools   partial  5 of 6 checks                                                                 │
+│                    tool.parallel: call_in_content                                                │
+│   output  pass     3 of 3 checks                                                                 │
+│ verdict: partial (look at: tools)                                                                │
+│                                                                                                  │
+│ t tests it again                                                                                 │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ v next view  a add to lock  b bench  t test  c copy command  Esc back  D remove  ? all keys
+
+140x40
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                                                                            ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                                                                 ←→ ctx auto  r runtime auto  g GPU auto
+╭  plan  explain  layers  speed [test] ─────────────────────────────────────────────────────────────────────────────────────── v next view ╮
+│ qwen3-30b-a3b                                                                                                                            │
+│                                                                                                                                          │
+│ loadmaster test · Qwen3-30B-A3B Q4_K_M · RTX 3090 24GB · llama.cpp b6000 · ctx 40960 · 2026-12-21 12:00 UTC                              │
+│   load    pass     ready in 3.2 s                                                                                                        │
+│   speed   pass     41.2 tok/s (no plan estimate), prompt 1830 tok/s, first token 312 ms                                                  │
+│   tools   partial  5 of 6 checks                                                                                                         │
+│                    tool.parallel: call_in_content                                                                                        │
+│   output  pass     3 of 3 checks                                                                                                         │
+│ verdict: partial (look at: tools)                                                                                                        │
+│                                                                                                                                          │
+│ t tests it again                                                                                                                         │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ v next view  a add to lock  b bench  t test  c copy command  Esc back  D remove  i alternatives  ←→ ctx  ↑↓ other model  ? all keys

@@ -22,6 +22,10 @@ pub(in crate::cmd::tui) fn busy(name: &str) -> Value {
         "traffic": {"live": true, "requests": 2, "tok_s": 41.5, "last_tok_s": 39.0,
                     "last_ttft_ms": 312.4},
         "queue": {"waiting": 3},
+        "projects": [
+            {"project": "shop", "requests": 12, "errors": 0, "gen_tokens": 3072},
+            {"project": "blog", "requests": 3, "errors": 1, "gen_tokens": 410},
+        ],
         "resources": {"sampled": true, "cpu_percent": 87.0, "gpu_percent": 64.0,
                       "memory_bytes": GIB, "gpu_memory_bytes": 5 * GIB},
         "memory": {
@@ -46,6 +50,7 @@ fn event(seq: u64, event: Event) -> Logged {
 }
 
 /// A running server that loaded the model and answered: fixed times, for the captures.
+#[cfg(unix)]
 pub(in crate::cmd::tui) fn answered(a: &mut App, name: &str) {
     a.served_status(Ok(vec![busy(name)]));
     a.served.reader = Some(9);
@@ -69,6 +74,7 @@ pub(in crate::cmd::tui) fn answered(a: &mut App, name: &str) {
         },
         Event::Finished {
             model,
+            project: "shop".into(),
             end: loadmaster_serve::events::End::Complete(200),
             measured: loadmaster_serve::metrics::traffic::Finished {
                 gen_tokens: Some(256),
@@ -237,6 +243,26 @@ fn unloading_a_model_that_answers_asks_first() {
 }
 
 #[test]
+fn the_curl_line_is_what_a_shell_runs_as_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut a, name) = with_model(dir.path());
+    let line = |path, input| {
+        format!(
+            "curl http://127.0.0.1:8080/v1/{path} -H 'Content-Type: application/json' \
+             -d '{{\"model\":\"{name}\",{input}}}'"
+        )
+    };
+    let chat = line(
+        "chat/completions",
+        r#""messages":[{"role":"user","content":"Hello"}]"#,
+    );
+    assert_eq!(a.served_curl().unwrap(), chat);
+    // A server that listens everywhere is asked on this machine.
+    a.served.lock.as_mut().unwrap().proxy.listen = "0.0.0.0:8080".into();
+    assert_eq!(a.served_curl().unwrap(), chat);
+}
+
+#[test]
 fn an_entry_is_removed_with_a_second_x_only() {
     let dir = tempfile::tempdir().unwrap();
     let lock = dir.path().join("models.lock");
@@ -254,8 +280,8 @@ mod server {
     use super::super::super::tests::{at_home, real_app, wait, wait_for};
     use super::*;
 
-    /// A lockfile with one model on the fake runtime, on a free port.
-    fn ready_to_start(home: &Path) -> (App, String) {
+    /// A lockfile with one model on the fake runtime, which also gets `flags`, on a free port.
+    fn ready_to_start(home: &Path, flags: [&str; 2]) -> (App, String) {
         let mut a = real_app(home);
         press(&mut a, KeyCode::Right);
         for _ in 0..2 {
@@ -267,9 +293,7 @@ mod server {
         let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         lock.proxy.listen = free.local_addr().unwrap().to_string();
         lock.models[0].runtime_bin = a.runtime_bin.clone();
-        lock.models[0]
-            .flags
-            .extend(["--reply-delay", "1"].map(str::to_owned));
+        lock.models[0].flags.extend(flags.map(str::to_owned));
         let name = lock.models[0].name.clone();
         lock.groups.push(loadmaster_lock::Group {
             name: "desk".into(),
@@ -286,7 +310,10 @@ mod server {
             "served::tests::server::start_load_ask_unload_and_stop",
             |_| Vec::new(),
             |home| {
-                let (mut a, name) = ready_to_start(home);
+                // The answer waits for this file, so the request runs until a status poll
+                // has shown it.
+                let gate = home.join("answer-now");
+                let (mut a, name) = ready_to_start(home, ["--reply-when", gate.to_str().unwrap()]);
                 press(&mut a, KeyCode::Char('u'));
                 shows(&mut a, &["group desk", "on its first request"]);
                 press(&mut a, KeyCode::Enter);
@@ -307,6 +334,7 @@ mod server {
                     r.send().unwrap().status().as_u16()
                 });
                 wait_for(&mut a, "working · 1 request");
+                std::fs::write(&gate, "").unwrap();
                 assert_eq!(ask.join().unwrap(), 200);
                 wait(&mut a, "answer", |a| {
                     let finished = |l: &Logged| matches!(l.event, Event::Finished { .. });
@@ -332,7 +360,7 @@ mod server {
             "served::tests::server::a_group_loads_together_and_a_second_stop_is_at_once",
             |_| Vec::new(),
             |home| {
-                let (mut a, name) = ready_to_start(home);
+                let (mut a, name) = ready_to_start(home, ["--reply-delay", "1"]);
                 press(&mut a, KeyCode::Char('u'));
                 press(&mut a, KeyCode::Down);
                 press(&mut a, KeyCode::Enter);
@@ -367,7 +395,7 @@ mod server {
             "served::tests::server::a_server_that_does_not_start_shows_why",
             |_| Vec::new(),
             |home| {
-                let (mut a, _) = ready_to_start(home);
+                let (mut a, _) = ready_to_start(home, ["--reply-delay", "1"]);
                 let listen = a.served.lock.as_ref().unwrap().proxy.listen.clone();
                 // Someone else has the port, and is no loadmaster.
                 let _taken = std::net::TcpListener::bind(listen).unwrap();

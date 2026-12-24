@@ -49,10 +49,25 @@ pub(crate) struct Given {
 #[derive(Debug, Clone, Copy, Serialize)]
 pub(crate) struct Change {
     #[serde(skip)]
-    pub(super) why: Instead,
+    pub(crate) why: Instead,
     pub(super) memory_bytes: u64,
     pub(super) capability: u32,
     pub(super) difference: Difference,
+}
+
+impl Change {
+    /// `-1.2 GiB of memory, +8 tok/s, +3 capability`: this model minus the given one.
+    pub(crate) fn line(&self) -> String {
+        let d = &self.difference;
+        let speed = d.tok_s_x10.map_or(String::new(), |t| {
+            format!(", {} tok/s", signed_int((t as f64 / 10.0).round() as i64))
+        });
+        format!(
+            "{} GiB of memory{speed}, {} capability",
+            signed(d.memory_bytes as f64 / f64::from(1u32 << 30)),
+            signed_int(d.capability)
+        )
+    }
 }
 
 /// What a planned quant costs and is worth. `None` when it does not fit.

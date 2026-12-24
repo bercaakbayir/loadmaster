@@ -13,6 +13,7 @@ use super::dialog::{Act, Dialog};
 use super::jobs::{Kind, Outcome};
 use super::widgets::{self, Col, bold, fg, hint_lines, pal};
 use super::{App, Msg, Screen};
+use crate::cmd::disk_fit::Disk;
 use crate::cmd::pull::{self, Download, Listing};
 use crate::ui;
 
@@ -233,7 +234,9 @@ impl App {
             ),
         ];
         let left = total - have.min(total);
-        match loadmaster_store::disk::free_space(&d.dest) {
+        let free = Disk::at(d.dest.clone()).free;
+        let full = free.is_some_and(|f| f < left);
+        match free {
             Some(free) if free < left => lines.push(Line::from(Span::styled(
                 format!(
                     "! The disk has {} free: that is not enough.",
@@ -260,10 +263,11 @@ impl App {
                 lines.push(Line::from(format!("{:>10}  {name}", pull::size(*size))));
             }
         }
-        let title = if d.fit == "no" {
-            "download it? It does not fit this machine"
-        } else {
-            "download it?"
+        let title = match (d.fit == "no", full) {
+            (true, true) => "download it? It does not fit this machine, nor its disk",
+            (true, false) => "download it? It does not fit this machine",
+            (false, true) => "download it? It does not fit on the disk",
+            (false, false) => "download it?",
         };
         g.ready = Some(d);
         self.dialog = Some(Dialog::confirm(title, lines, Act::Download));
@@ -372,6 +376,17 @@ impl App {
                 fg(pal::WARN),
             )));
         }
+        if let Some(free) = l.rows.iter().find_map(|r| r.disk.free) {
+            notes.push(Line::from(Span::styled(
+                format!("disk: {} free", pull::size(free)),
+                fg(pal::MUTED),
+            )));
+        }
+        // Why the selected quant has its score.
+        let selected = g.table.selected().and_then(|i| l.rows.get(i));
+        if let Some(score) = selected.and_then(|r| r.score.as_ref()) {
+            notes.splice(0..0, super::charts::score_lines(score, width));
+        }
         let mut notes: Vec<Line> = notes
             .iter()
             .flat_map(|l| widgets::wrap(l, width, 2))
@@ -423,6 +438,10 @@ impl App {
                 };
                 vec![
                     Line::from(Span::styled(name, bold(pal::TEXT))),
+                    Line::from(Span::styled(
+                        r.score.as_ref().map_or("-".into(), |s| s.total.to_string()),
+                        bold(pal::ACCENT),
+                    )),
                     Line::from(pull::size(r.size_bytes)),
                     Line::from(Span::styled(r.fit_text(), fg(c))),
                     Line::from(Span::styled(r.speed_text(), fg(pal::OK))),
@@ -431,9 +450,10 @@ impl App {
             })
             .collect();
         // A long reason why a quant does not fit leaves room for its name.
-        let fit_w = fit_w.min(width.saturating_sub(12 + 9 + speed_w + mark_w + 5));
+        let fit_w = fit_w.min(width.saturating_sub(12 + 5 + 9 + speed_w + mark_w + 6));
         let cols = [
             Col::rest(l.column, 12),
+            Col::right("SCORE", 5),
             Col::right("SIZE", 9),
             Col::left("FIT", fit_w as u16),
             Col::right("TOK/S", speed_w as u16),
@@ -483,7 +503,11 @@ mod tests {
                 .lock()
                 .unwrap()
                 .insert("fx/qwen3-8b-GGUF/Qwen3-8B-Q4_K_M.gguf".into());
-            vec![("HF_ENDPOINT", fake_hub::serve(hub).0)]
+            vec![
+                ("HF_ENDPOINT", fake_hub::serve(hub).0),
+                // Windows does not say how much is free.
+                ("LOADMASTER_TEST_DISK_FREE", (1u64 << 40).to_string()),
+            ]
         };
         at_home(test, hub, |home| {
             let mut a = empty_app();
@@ -523,6 +547,41 @@ mod tests {
             });
             press(&mut a, KeyCode::Char('2'));
             assert!(small(&mut a).contains("Qwen3-8B-Q4_K_M"));
+        });
+    }
+
+    /// A quant that is larger than the free space says so in the list and in the question,
+    /// and nothing starts without a yes.
+    #[test]
+    fn a_quant_with_no_room_on_the_disk_needs_a_yes() {
+        let test = "get::tests::a_quant_with_no_room_on_the_disk_needs_a_yes";
+        let hub = |_: &std::path::Path| {
+            let mut hub = Hub::default();
+            let q4 = fixture("qwen3-8b/Qwen3-8B-Q4_K_M.gguf");
+            hub.repos.insert(
+                "fx/qwen3-8b-GGUF".into(),
+                Repo {
+                    files: vec![("Qwen3-8B-Q4_K_M.gguf".into(), q4)],
+                    ..Repo::default()
+                },
+            );
+            vec![
+                ("HF_ENDPOINT", fake_hub::serve(hub).0),
+                ("LOADMASTER_TEST_DISK_FREE", "1024".into()),
+            ]
+        };
+        at_home(test, hub, |home| {
+            let mut a = empty_app();
+            open(&mut a, "hf://fx/qwen3-8b-GGUF");
+            wait_for(&mut a, "disk: 1.0 KiB free");
+            shows(&mut a, &["✗ disk: needs"]);
+            press(&mut a, KeyCode::Enter);
+            wait_for(&mut a, "It does not fit on the disk");
+            shows(&mut a, &["that is not enough"]);
+            press(&mut a, KeyCode::Enter);
+            press(&mut a, KeyCode::Esc);
+            assert!(a.jobs.is_empty());
+            assert!(!home.join("hub/models--fx--qwen3-8b-GGUF/blobs").exists());
         });
     }
 

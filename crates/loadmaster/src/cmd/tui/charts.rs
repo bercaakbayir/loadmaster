@@ -3,6 +3,7 @@
 
 use loadmaster_plan::Plan;
 use loadmaster_plan::footprint::Term;
+use loadmaster_plan::score::Score;
 use ratatui::style::Color;
 use ratatui::text::{Line, Span};
 
@@ -207,6 +208,44 @@ pub(super) fn plan_bar(p: &Plan, width: usize) -> Vec<Line<'static>> {
         super::widgets::gpu_budget(p),
         width,
     )
+}
+
+/// The parts of a score, each as a bar from 0 to 100, with how much it weighs in the total.
+pub(super) fn score_lines(s: &Score, width: usize) -> Vec<Line<'static>> {
+    let (p, w) = (s.parts, s.goal.weights());
+    // The weight of an unknown speed goes to the other parts.
+    let of = 100 - if p.speed.is_none() { w.speed } else { 0 };
+    let parts = [
+        ("fit", Some(p.fit), w.fit),
+        ("speed", p.speed, w.speed),
+        ("context", Some(p.context), w.context),
+        ("capability", Some(p.capability), w.capability),
+    ];
+    const HEAD: usize = 15;
+    const TAIL: usize = 17;
+    let room = width.saturating_sub(HEAD + TAIL).clamp(10, 50);
+    parts
+        .into_iter()
+        .map(|(name, value, weight)| {
+            let mut spans = vec![Span::styled(format!("{name:<10} "), fg(pal::MUTED))];
+            match value {
+                Some(v) => {
+                    let n = cells(&[v.into(), (100 - v.min(100)).into()], room)[0];
+                    spans.extend([
+                        Span::styled(format!("{v:>3} "), super::widgets::bold(pal::TEXT)),
+                        Span::styled("█".repeat(n), fg(pal::ACCENT)),
+                        Span::styled("░".repeat(room - n), fg(pal::FAINT)),
+                        Span::styled(
+                            format!(" {:>2}% of score", (weight * 100 + of / 2) / of),
+                            fg(pal::MUTED),
+                        ),
+                    ]);
+                }
+                None => spans.push(Span::styled("  - not known", fg(pal::MUTED))),
+            }
+            Line::from(spans)
+        })
+        .collect()
 }
 
 /// One step of time in a chart.

@@ -100,6 +100,25 @@ pub struct Args {
     hw: crate::HwArgs,
 }
 
+impl Args {
+    /// The arguments of `loadmaster test MODEL`, for the TUI.
+    pub(crate) fn for_screen(runtime_bin: String, hw: crate::HwArgs) -> Self {
+        Args {
+            model: String::new(),
+            only: Vec::new(),
+            last: false,
+            ctx: None,
+            runtime_bin,
+            unsafe_unified: false,
+            timeout: 600,
+            json: false,
+            no_store: false,
+            state: super::StateArgs { state_db: None },
+            hw,
+        }
+    }
+}
+
 fn part(name: PartName, verdict: &str, reason: Option<String>) -> Part {
     Part {
         part: name.as_str().to_owned(),
@@ -309,10 +328,18 @@ fn selected(only: &[PartName], model: &ModelInfo) -> anyhow::Result<Vec<PartName
 
 /// Set on Ctrl-C or on a request to end, from [`Stop::listen`] on. Without it those signals
 /// would end this process at once and leave the model running.
-struct Stop(Arc<AtomicBool>);
+struct Stop {
+    flag: Arc<AtomicBool>,
+    /// It waits for the signals.
+    _rt: tokio::runtime::Runtime,
+}
 
 impl Stop {
-    fn listen(rt: &tokio::runtime::Runtime) -> anyhow::Result<Self> {
+    fn listen() -> anyhow::Result<Self> {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()?;
         let flag = Arc::new(AtomicBool::new(false));
         #[cfg(unix)]
         {
@@ -340,32 +367,62 @@ impl Stop {
                 }
             });
         }
-        Ok(Stop(flag))
+        Ok(Stop { flag, _rt: rt })
     }
 
     fn asked(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
+        self.flag.load(Ordering::Relaxed)
     }
+}
 
-    /// Whether a failure is the end of a Ctrl-C: the terminal sends it to the runtime too,
-    /// and the runtime can be gone before this process sees its own signal.
-    fn asked_by_now(&self) -> bool {
-        if !self.asked() {
-            std::thread::sleep(Duration::from_millis(200));
-        }
-        self.asked()
+/// Whether a failure is the end of a Ctrl-C: the terminal sends it to the runtime too, and the
+/// runtime can be gone before this process sees its own signal.
+fn cancelled_by_now(cancelled: &dyn Fn() -> bool) -> bool {
+    if !cancelled() {
+        std::thread::sleep(Duration::from_millis(200));
     }
+    cancelled()
 }
 
 const CANCELLED: &str = "cancelled; the model is stopped and nothing was stored";
 
 /// What a run measured: the record, and the speed part as a bench report.
-struct Tested {
-    record: Record,
+pub(crate) struct Tested {
+    pub(crate) record: Record,
     bench: Option<bench::Report>,
 }
 
-fn run_parts(a: &Args, model: &ModelInfo, parts: &[PartName]) -> anyhow::Result<Tested> {
+/// Every part that `model` can have, and the result stored, as `loadmaster test MODEL` does.
+pub(crate) fn measure(
+    a: &Args,
+    model: &ModelInfo,
+    say: &mut dyn FnMut(String),
+    cancelled: &dyn Fn() -> bool,
+) -> anyhow::Result<Record> {
+    let done = run_parts(a, model, &selected(&[], model)?, say, cancelled)?;
+    done.store(&mut a.state.open()?)?;
+    Ok(done.record)
+}
+
+impl Tested {
+    fn store(&self, db: &mut loadmaster_state::Db) -> anyhow::Result<()> {
+        store::insert(db, &self.record)?;
+        // Also where `bench` keeps its results, so that everything that reads a measured
+        // speed finds this one.
+        if let Some(b) = &self.bench {
+            loadmaster_state::bench::insert(db, &bench::stored_run(b, self.record.at))?;
+        }
+        Ok(())
+    }
+}
+
+fn run_parts(
+    a: &Args,
+    model: &ModelInfo,
+    parts: &[PartName],
+    say: &mut dyn FnMut(String),
+    cancelled: &dyn Fn() -> bool,
+) -> anyhow::Result<Tested> {
     let bed = Bed::new("test", model, &a.hw, a.unsafe_unified)?;
     let plan = bed.plan(model, a.ctx)?;
     bed.check_safe(&plan)?;
@@ -398,13 +455,12 @@ fn run_parts(a: &Args, model: &ModelInfo, parts: &[PartName]) -> anyhow::Result<
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    let stop = Stop::listen(&rt)?;
-    let cancelled = || stop.asked();
-    eprintln!("load: starting {name} at ctx {}", plan.ctx);
+    let cancelled = &|| cancelled();
+    say(format!("load: starting {name} at ctx {}", plan.ctx));
     let timeout = Duration::from_secs(a.timeout);
-    let running = match launch(&argv, &log_path, timeout, watch, &cancelled)? {
+    let running = match launch(&argv, &log_path, timeout, watch, cancelled)? {
         Launch::Ready(r) => r,
-        Launch::Ended { .. } if stop.asked_by_now() => bail!(CANCELLED),
+        Launch::Ended { .. } if cancelled_by_now(cancelled) => bail!(CANCELLED),
         Launch::Ended { observed, reason } => {
             let why = reason.map_or(String::new(), |r| format!(": {r}"));
             record.parts = vec![part(
@@ -413,7 +469,7 @@ fn run_parts(a: &Args, model: &ModelInfo, parts: &[PartName]) -> anyhow::Result<
                 Some(format!("the model did not load ({observed}{why})")),
             )];
             record.verdict = "fail".into();
-            eprintln!("runtime log: {}", log_path.display());
+            say(format!("runtime log: {}", log_path.display()));
             return Ok(Tested {
                 record,
                 bench: None,
@@ -422,7 +478,7 @@ fn run_parts(a: &Args, model: &ModelInfo, parts: &[PartName]) -> anyhow::Result<
     };
 
     let client = super::probe::client(&running.base, None);
-    let detected = or_cancelled(&rt, &cancelled, loadmaster_probe::detect::detect(&client))
+    let detected = or_cancelled(&rt, cancelled, loadmaster_probe::detect::detect(&client))
         .context(CANCELLED)?;
     record.runtime.clone_from(&detected.runtime);
     record.runtime_build.clone_from(&detected.version);
@@ -440,7 +496,7 @@ fn run_parts(a: &Args, model: &ModelInfo, parts: &[PartName]) -> anyhow::Result<
     let mut bench_report = None;
     for &p in parts {
         if p != PartName::Load {
-            eprintln!("{}: testing", p.as_str());
+            say(format!("{}: testing", p.as_str()));
         }
         let done = match p {
             PartName::Load => {
@@ -453,13 +509,13 @@ fn run_parts(a: &Args, model: &ModelInfo, parts: &[PartName]) -> anyhow::Result<
                 )
             }
             PartName::Speed if model.is_embedding() => embed_speed_part(
-                or_cancelled(&rt, &cancelled, embed::speed(&client, &served, REPEAT))
+                or_cancelled(&rt, cancelled, embed::speed(&client, &served, REPEAT))
                     .context(CANCELLED)?,
             ),
             PartName::Speed => {
                 let set = loadmaster_probe::bench::builtin();
                 let work = loadmaster_probe::bench::run(&client, &served, &set, REPEAT as usize);
-                match or_cancelled(&rt, &cancelled, work).context(CANCELLED)? {
+                match or_cancelled(&rt, cancelled, work).context(CANCELLED)? {
                     Ok(results) => {
                         let context = bench::context_part(&plan, running.load_seconds, results);
                         let done = speed_part(&context);
@@ -478,19 +534,19 @@ fn run_parts(a: &Args, model: &ModelInfo, parts: &[PartName]) -> anyhow::Result<
             }
             PartName::Tools | PartName::Output => or_cancelled(
                 &rt,
-                &cancelled,
+                cancelled,
                 probe_part(p, &client, &fixtures, &opts, &detected),
             )
             .context(CANCELLED)?,
         };
-        if done.verdict == "fail" && stop.asked_by_now() {
+        if done.verdict == "fail" && cancelled_by_now(cancelled) {
             bail!(CANCELLED);
         }
         record.parts.push(done);
     }
     // Stop the model before anything is printed or stored.
     drop(running);
-    if stop.asked() {
+    if cancelled() {
         bail!(CANCELLED);
     }
     record.verdict = overall(&record.parts).into();
@@ -499,10 +555,13 @@ fn run_parts(a: &Args, model: &ModelInfo, parts: &[PartName]) -> anyhow::Result<
         .iter()
         .any(|p| p.checks.iter().any(|c| c.outcome == "fail"))
     {
-        eprintln!("requests and answers of the checks: {}", captures.display());
+        say(format!(
+            "requests and answers of the checks: {}",
+            captures.display()
+        ));
     }
     if record.verdict != "pass" {
-        eprintln!("runtime log: {}", log_path.display());
+        say(format!("runtime log: {}", log_path.display()));
     }
     Ok(Tested {
         record,
@@ -565,7 +624,8 @@ fn numbers(p: &Part) -> String {
     out.join(", ")
 }
 
-fn render(r: &Record, style: crate::ui::Style) -> String {
+/// The sheet: a line per part, and the verdict.
+pub(crate) fn render(r: &Record, style: crate::ui::Style) -> String {
     use std::fmt::Write;
     let paint = |verdict: &str, text: &str| match verdict {
         "pass" => style.green(text),
@@ -673,17 +733,14 @@ pub fn run(a: Args) -> anyhow::Result<ExitCode> {
         })?
     } else {
         let parts = selected(&a.only, &model)?;
-        let done = run_parts(&a, &model, &parts)?;
+        let stop = Stop::listen()?;
+        let done = run_parts(&a, &model, &parts, &mut |s| eprintln!("{s}"), &|| {
+            stop.asked()
+        })?;
         let mut stored = None;
         if !a.no_store {
             let mut db = a.state.open()?;
-            store::insert(&mut db, &done.record)?;
-            // Also where `bench` keeps its results, so that everything that reads a measured
-            // speed finds this one.
-            if let Some(b) = &done.bench {
-                let run = bench::stored_run(b, done.record.at);
-                loadmaster_state::bench::insert(&mut db, &run)?;
-            }
+            done.store(&mut db)?;
             stored = Some(db.path().display().to_string());
         }
         (done.record, stored)

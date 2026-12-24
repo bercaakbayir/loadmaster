@@ -2,7 +2,12 @@
 //! The 0.4.0 management layer in one run, against fake backends: `pull --list` and `pull`
 //! from a fake Hub, `plan` for a set, `up` with that group, concurrent requests through the
 //! queue, `status` with live tok/s and measured resources, `history`, `gc`, `outdated` and
-//! `bench`. Nothing touches the network, a GPU or a real runtime.
+//! `bench`.
+//!
+//! The 0.5.0 path in a second run: `suggest` with scores, `pull`, `test`, `up` with requests
+//! of two projects, `history --by project`, `compare`, `disk`, and `rm` of the unused model.
+//!
+//! Nothing touches the network, a GPU or a real runtime.
 //!
 //! Each `--json` output has a snapshot of its shape: what is measured (times, speeds,
 //! bytes of a live process) and what is the machine's (paths, ports) is replaced by a
@@ -23,6 +28,13 @@ use support::hub::{Hub, Repo, fixture};
 const BIN: &str = env!("CARGO_BIN_EXE_loadmaster");
 const QWEN: &str = "Qwen3-8B-Q4_K_M.gguf";
 const GEMMA: &str = "gemma-3-12b-it-Q4_K_M.gguf";
+
+/// A `llama-server` at `path`: the fake runtime with `args`.
+fn runtime(path: &Path, args: &str) {
+    let script = format!("#!/bin/sh\nexec {BIN} __fake-runtime {args} \"$@\"\n");
+    std::fs::write(path, script).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
 
 struct World {
     home: tempfile::TempDir,
@@ -66,13 +78,7 @@ impl World {
         // in real time, one token per streamed chunk.
         let bin = h.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
-        let server = bin.join("llama-server");
-        std::fs::write(
-            &server,
-            format!("#!/bin/sh\nexec {BIN} __fake-runtime --pace --speed 2000,50 \"$@\"\n"),
-        )
-        .unwrap();
-        std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755)).unwrap();
+        runtime(&bin.join("llama-server"), "--pace --speed 2000,50");
         let mut card = FakeHw::rtx_4090();
         // The memory bandwidth of the card is what `plan` estimates speed from.
         card.0.gpus[0].bandwidth_bytes_s = Some(1_008_000_000_000);
@@ -110,7 +116,10 @@ impl World {
         let mut c = Command::new(BIN);
         c.args(args);
         // The commands that look at the hardware get the fake RTX 4090.
-        if !["status", "down", "history", "outdated", "gc"].contains(&args[0]) {
+        let without = [
+            "status", "down", "history", "outdated", "gc", "disk", "rm", "connect",
+        ];
+        if !without.contains(&args[0]) {
             c.args(["--hw-file", self.home().join("hw.json").to_str().unwrap()]);
         }
         c.current_dir(self.home())
@@ -148,6 +157,24 @@ impl World {
     fn json_with(&self, code: i32, args: &[&str]) -> Value {
         let (out, err) = self.run(code, &[args, &["--json"]].concat());
         serde_json::from_str(&out).unwrap_or_else(|e| panic!("{args:?}: {e}\n{out}{err}"))
+    }
+
+    /// `up` listens where the lockfile says: give it this test's free port.
+    fn listen_on_free_port(&self) {
+        let text = std::fs::read_to_string(self.lock()).unwrap();
+        let listen = text
+            .lines()
+            .find(|l| l.starts_with("listen = "))
+            .unwrap_or_else(|| panic!("no listen address in:\n{text}"));
+        let with_port = format!("listen = \"127.0.0.1:{}\"", self.port);
+        std::fs::write(self.lock(), text.replace(listen, &with_port)).unwrap();
+    }
+
+    /// Start `loadmaster up` with `args`. What it prints is in `up.log`.
+    fn up(&self, args: &[&str]) -> Guard {
+        let log = std::fs::File::create(self.home().join("up.log")).unwrap();
+        let mut up = self.command(&[&["up"], args].concat());
+        Guard(up.stdout(Stdio::null()).stderr(log).spawn().unwrap())
     }
 
     /// `v` for a snapshot: the value of each `measured` key becomes a placeholder, and this
@@ -255,22 +282,10 @@ fn pull_plan_up_serve_status_history_and_bench_work_together() {
     let names: Vec<String> = toml_names(&text);
     assert_eq!(names.len(), 2, "{text}");
     let (a, b) = (names[0].as_str(), names[1].as_str());
-    // `up` listens where the lockfile says: give it this test's free port.
-    let listen = text
-        .lines()
-        .find(|l| l.starts_with("listen = "))
-        .unwrap_or_else(|| panic!("no listen address in:\n{text}"));
-    let with_port = format!("listen = \"127.0.0.1:{}\"", w.port);
-    std::fs::write(lock, text.replace(listen, &with_port)).unwrap();
+    w.listen_on_free_port();
 
     // 4. `up --group`: both models load and stay.
-    let up = std::cell::RefCell::new(Guard(
-        w.command(&["up", "--group", "desk", "--lock", lock])
-            .stdout(Stdio::null())
-            .stderr(std::fs::File::create(w.home().join("up.log")).unwrap())
-            .spawn()
-            .unwrap(),
-    ));
+    let up = std::cell::RefCell::new(w.up(&["--group", "desk", "--lock", lock]));
     let http = client();
     let status = || -> Value {
         if let Ok(Some(code)) = up.borrow_mut().0.try_wait() {
@@ -438,6 +453,155 @@ fn pull_plan_up_serve_status_history_and_bench_work_together() {
     assert_eq!(w.json(&["history"])["total"]["usage"]["requests"], 12);
 }
 
+/// The path of 0.5.0: find a model by its score, get it, test it, serve it to two projects,
+/// see who used it, compare it, and remove the one that nobody used.
+#[test]
+fn find_get_test_serve_watch_and_clean_work_together() {
+    let w = World::new();
+    let lock = w.lock();
+    let lock = lock.to_str().unwrap();
+    let qwen = format!("fx/qwen3-8b-GGUF/{QWEN}");
+    let gemma = format!("fx/gemma-3-12b-GGUF/{GEMMA}");
+
+    // 1. Find: each row has a score from 0 to 100 with its four parts, the best one first.
+    let found = w.json(&["suggest", "--any-publisher", "--ctx", "32768"]);
+    let rows = found["results"].as_array().unwrap();
+    let scores: Vec<u64> = rows.iter().map(|r| r["score"].as_u64().unwrap()).collect();
+    assert_eq!(rows.len(), 2, "{found}");
+    assert!(scores[0] >= scores[1] && scores[0] <= 100, "{found}");
+    for r in rows {
+        for part in ["fit", "speed", "context", "capability"] {
+            assert!(r["score_parts"][part].as_u64().unwrap() <= 100, "{found}");
+        }
+        assert_eq!(r["fits_disk"], true, "{found}");
+    }
+
+    // 2. Get: two models into the Hub cache.
+    for m in [&qwen, &gemma] {
+        w.json(&["pull", &format!("hf://{m}")]);
+    }
+
+    // 3. Test one: it loads as planned, at the speed of the estimate, and calls tools. This
+    //    runtime does not take the time that it reports.
+    let quick = w.home().join("quick-server");
+    let log = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/llama-log/cuda-fits.log");
+    runtime(
+        &quick,
+        &format!("--speed 2000,120 --log-fixture {}", log.display()),
+    );
+    let quick = quick.to_str().unwrap();
+    let tested = w.json(&["test", &qwen, "--ctx", "32768", "--runtime-bin", quick]);
+    assert_eq!(tested["verdict"], "pass", "{tested}");
+    let parts: Vec<&str> = tested["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["part"].as_str().unwrap())
+        .collect();
+    assert_eq!(parts, ["load", "speed", "tools", "output"], "{tested}");
+
+    // 4. Serve it. `connect` gives a project its key; the other one sends the header.
+    let listen = format!("127.0.0.1:{}", w.port);
+    w.run(
+        0,
+        &[
+            "init", &qwen, "--ctx", "32768", "--listen", &listen, "--lock", lock,
+        ],
+    );
+    let name = toml_names(&std::fs::read_to_string(lock).unwrap()).remove(0);
+    let connect = w.json(&["connect", "--project", "shop", "--lock", lock]);
+    assert_eq!(connect["base_url"], format!("{}/v1", w.base()));
+    let key = connect["api_key"].as_str().unwrap();
+    let mut up = w.up(&["--lock", lock]);
+    let http = client();
+    until(
+        "`up` listens",
+        || {
+            let up = http.get(format!("{}/health", w.base())).send().is_ok();
+            Value::Bool(up)
+        },
+        |v| *v == true,
+    );
+    let ask = |label: (&str, &str)| {
+        let r = http
+            .post(format!("{}/v1/chat/completions", w.base()))
+            .header(label.0, label.1)
+            .json(&serde_json::json!({ "model": name, "max_tokens": 5,
+                "messages": [{ "role": "user", "content": "one two three four" }] }))
+            .send()
+            .unwrap();
+        assert_eq!(r.status().as_u16(), 200);
+    };
+    for _ in 0..2 {
+        ask(("Authorization", &format!("Bearer {key}")));
+    }
+    ask(("X-Loadmaster-Project", "notes"));
+    let (text, _) = w.run(0, &["status", "--lock", lock]);
+    let projects = text.split("\nPROJECT ").nth(1).expect(&text);
+    assert!(projects.contains("\nnotes ") && projects.contains("\nshop "));
+    // A loaded model stays, also with --force.
+    let (_, err) = w.run(3, &["rm", &qwen, "--yes", "--force", "--lock", lock]);
+    assert!(err.contains("is loaded in the running server"), "{err}");
+    w.run(0, &["down", "--lock", lock]);
+    assert!(up.0.wait().unwrap().success());
+
+    // 5. Watch: which project used which model, and how the two models compare.
+    let history = w.json(&["history", "--by", "project"]);
+    let used: Vec<(&str, &str, u64)> = history["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            let models = p["models"].as_array().unwrap();
+            assert_eq!(models.len(), 1, "{history}");
+            (
+                p["project"].as_str().unwrap(),
+                models[0]["name"].as_str().unwrap(),
+                models[0]["requests"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        used,
+        [("notes", name.as_str(), 1), ("shop", name.as_str(), 2)]
+    );
+    let compare = w.json(&["compare", &qwen, &gemma, "--lock", lock]);
+    let row = |id: &str| {
+        let mut rows = compare["rows"].as_array().unwrap().iter();
+        rows.find(|r| r["row"] == id).unwrap()["values"].clone()
+    };
+    // The test and the requests of above are in it. The other model has no number, not a 0.
+    assert_eq!(row("speed")[0]["source"], "measured", "{compare}");
+    assert_eq!(row("speed")[1]["source"], "estimated", "{compare}");
+    assert_eq!(row("tools")[0]["text"], "pass 7/7", "{compare}");
+    assert_eq!(row("tools")[1]["source"], "not_tested", "{compare}");
+    assert!(row("tools")[1]["value"].is_null(), "{compare}");
+    assert_eq!(row("requests")[0]["value"], 3.0, "{compare}");
+
+    // 6. Clean: `disk` counts both, and `rm` removes only the one without a request.
+    let on_disk = || {
+        let disk = w.json(&["disk", "--lock", lock]);
+        let models = disk["models"].as_array().unwrap().iter();
+        let mut names: Vec<String> = models
+            .map(|m| m["name"].as_str().unwrap().to_owned())
+            .collect();
+        names.sort();
+        (names, disk["total_bytes"].as_u64().unwrap())
+    };
+    let (names, before) = on_disk();
+    assert_eq!(names, [gemma.clone(), qwen.clone()]);
+    let clean = ["rm", "--unused", "30", "--lock", lock];
+    let plan = w.json(&[&clean[..], &["--dry-run"]].concat());
+    assert_eq!(on_disk(), (names, before), "{plan}");
+    let removed = w.json(&[&clean[..], &["--yes"]].concat());
+    assert_eq!(removed["models"].as_array().unwrap().len(), 1, "{removed}");
+    assert_eq!(removed["models"][0]["name"], gemma, "{removed}");
+    assert_eq!(removed["freed_bytes"], plan["freed_bytes"]);
+    let (names, after) = on_disk();
+    assert_eq!(names, [qwen]);
+    assert_eq!(before - after, removed["freed_bytes"].as_u64().unwrap());
+}
+
 /// The `name` of each `[[model]]` in a lockfile, in order.
 fn toml_names(lock: &str) -> Vec<String> {
     lock.lines()
@@ -452,6 +616,8 @@ const STATUS_MEASURED: &[&str] = &[
     "pid",
     "port",
     "in_flight",
+    // the requests that finished until now
+    "projects",
     // queue
     "oldest_wait_ms",
     "served",

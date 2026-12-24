@@ -5,7 +5,7 @@ expression: all
 80x24
  loadmaster   1 Find  [2 Library]  3 Serve   4 History                ○ stopped
  pretend RTX 3090 · 23.5 GiB usable     ←→ ctx auto  r runtime auto  g GPU auto
-╭ [plan] explain  layers  speed  ───────────────────────────────── v next view ╮
+╭ [plan] explain  layers  speed  test  ─────────────────────────── v next view ╮
 │ qwen3-30b-a3b                                                                │
 │ ✓ Fits on RTX 3090 (pretend)                                                 │
 │ qwen3moe · 30.5B params · Q4_K_M · trained ctx 40k · path                    │
@@ -16,7 +16,7 @@ expression: all
 │ 0               5               10              15                  23.5 GiB │
 │ █ weights 16.0  ▓ KV 3.8  ▒ compute 0.2  + headroom 0.8  ░ free 2.8 GiB      │
 │ host RAM    0.2 GiB for token embeddings and buffers                         │
-│ speed       128-231 tok/s estimated · b measures it                          │
+│ speed       96-212 tok/s estimated · b measures it                           │
 │ ! incomplete download?                                                       │
 │                                                                              │
 │ context     40960 tokens · KV cache f16                                      │
@@ -26,12 +26,12 @@ expression: all
 │ launch command · c copies it                                                 │
 │ llama-server -m /home/ana/models/Qwen3-30B-A3B-Q4_K_M.gguf -c 40960 -ngl 49  │
 ╰ 19 of 20 lines · PgUp PgDn scroll ───────────────────────────────────────────╯
- v next view  a add to lock  b bench  c copy command  Esc back  ? all keys
+ v next view  a add to lock  b bench  t test  c copy command  ? all keys
 
 100x30
  loadmaster   1 Find  [2 Library]  3 Serve   4 History                                    ○ stopped
  pretend RTX 3090 · 23.5 GiB usable                         ←→ ctx auto  r runtime auto  g GPU auto
-╭ [plan] explain  layers  speed  ───────────────────────────────────────────────────── v next view ╮
+╭ [plan] explain  layers  speed  test  ─────────────────────────────────────────────── v next view ╮
 │ qwen3-30b-a3b                                                                                    │
 │ ✓ Fits on RTX 3090 (pretend)                                                                     │
 │ qwen3moe · 30.5B params · Q4_K_M · trained ctx 40k · path                                        │
@@ -42,7 +42,7 @@ expression: all
 │ 0                   5                    10                  15                   20    23.5 GiB │
 │ █ weights 16.0  ▓ KV 3.8  ▒ compute 0.2  + headroom 0.8  ░ free 2.8 GiB                          │
 │ host RAM    0.2 GiB for token embeddings and buffers                                             │
-│ speed       128-231 tok/s estimated · b measures it                                              │
+│ speed       96-212 tok/s estimated · b measures it                                               │
 │ ! incomplete download?                                                                           │
 │                                                                                                  │
 │ context     40960 tokens · KV cache f16                                                          │
@@ -58,12 +58,12 @@ expression: all
 │                                                                                                  │
 │                                                                                                  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
- v next view  a add to lock  b bench  c copy command  Esc back  ←→ ctx  ↑↓ other model  ? all keys
+ v next view  a add to lock  b bench  t test  c copy command  Esc back  D remove  ? all keys
 
 140x40
  loadmaster   1 Find  [2 Library]  3 Serve   4 History                                                                            ○ stopped
  pretend RTX 3090 · 23.5 GiB usable                                                                 ←→ ctx auto  r runtime auto  g GPU auto
-╭ [plan] explain  layers  speed  ───────────────────────────────────────────────────────────────────────────────────────────── v next view ╮
+╭ [plan] explain  layers  speed  test  ─────────────────────────────────────────────────────────────────────────────────────── v next view ╮
 │ qwen3-30b-a3b                                                                                                                            │
 │ ✓ Fits on RTX 3090 (pretend)                                                                                                             │
 │ qwen3moe · 30.5B params · Q4_K_M · trained ctx 40k · path                                                                                │
@@ -74,7 +74,7 @@ expression: all
 │ 0           2          4           6          8           10         12          14          16         18          20          23.5 GiB │
 │ █ weights 16.0  ▓ KV 3.8  ▒ compute 0.2  + headroom 0.8  ░ free 2.8 GiB                                                                  │
 │ host RAM    0.2 GiB for token embeddings and buffers                                                                                     │
-│ speed       128-231 tok/s estimated · b measures it                                                                                      │
+│ speed       96-212 tok/s estimated · b measures it                                                                                       │
 │ ! incomplete download?                                                                                                                   │
 │                                                                                                                                          │
 │ context     40960 tokens · KV cache f16                                                                                                  │
@@ -100,4 +100,4 @@ expression: all
 │                                                                                                                                          │
 │                                                                                                                                          │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- v next view  a add to lock  b bench  c copy command  Esc back  ←→ ctx  ↑↓ other model  Q print and quit  ? all keys
+ v next view  a add to lock  b bench  t test  c copy command  Esc back  D remove  i alternatives  ←→ ctx  ↑↓ other model  ? all keys

@@ -15,7 +15,8 @@
 
 mod bench;
 mod charts;
-#[cfg(test)]
+mod compare;
+#[cfg(all(test, unix))]
 mod cuts;
 mod dialog;
 mod get;
@@ -25,9 +26,12 @@ mod jobs;
 mod layers;
 mod live;
 mod models;
+mod remove;
 mod served;
 mod set;
+mod sheet;
 mod upkeep;
+mod usage;
 mod widgets;
 
 use std::io::{IsTerminal, Write};
@@ -184,8 +188,10 @@ fn end_now() -> ! {
     let (tx, done) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         // The UI thread can be in the middle of a long text: each time this makes room for a
-        // part of it, until that thread has written all and stays.
-        for _ in 0..150 {
+        // part of it, until that thread has written all and stays. By the clock and not by
+        // rounds: on Linux a round takes several times longer than on macOS.
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(150) {
             drop_text();
             if UI_STAYS.load(Ordering::SeqCst) {
                 break;
@@ -378,10 +384,17 @@ enum Msg {
     Prepared(u64, Result<Box<super::pull::Download>, String>),
     History(u64, Result<history::Data, String>),
     Benches(Vec<loadmaster_state::bench::Run>),
+    Compared(u64, Result<Box<super::compare::Compared>, String>),
+    /// The stores of the last scan, with the sizes of the models.
+    Disk(Box<usage::Disk>),
+    /// The use and the tests of the local models.
+    Usage(Result<usage::Data, String>),
     /// An action finished: what to tell the user, and whether it went wrong.
     Done(Result<String, String>),
     /// A log line of this program.
     Log(String),
+    /// A signal, or a terminal that closed.
+    #[cfg(unix)]
     Quit,
 }
 
@@ -428,6 +441,7 @@ pub(crate) struct App {
     scanning: Option<Instant>,
     models: models::State,
     set: Option<set::State>,
+    compare: Option<compare::State>,
     served: served::State,
     hub: hub::State,
     get: Option<get::State>,
@@ -481,6 +495,7 @@ impl App {
             scanning: None,
             models: models::State::new(models),
             set: None,
+            compare: None,
             served: served::State::default(),
             hub: hub::State::default(),
             get: None,
@@ -527,7 +542,8 @@ impl App {
         self.scanning = Some(Instant::now());
         let (tx, path, hw) = (self.tx.clone(), self.path.clone(), self.hw.clone());
         std::thread::spawn(move || {
-            let scan = loadmaster_store::scan(&super::roots(path));
+            let roots = super::roots(path);
+            let scan = loadmaster_store::scan(&roots);
             let mut out = Scanned {
                 models: Vec::new(),
                 unreadable: scan
@@ -538,18 +554,20 @@ impl App {
                 snap: super::snapshot(&hw).ok(),
                 select,
             };
-            for e in scan.entries {
-                let source = source_kind(&e);
-                match e.info {
+            for e in &scan.entries {
+                match &e.info {
                     Ok(info) => out.models.push(Model {
-                        name: e.name,
-                        source,
-                        info,
+                        name: e.name.clone(),
+                        source: source_kind(e),
+                        info: info.clone(),
                     }),
                     Err(why) => out.unreadable.push(format!("{}: {why}", e.name)),
                 }
             }
             let _ = tx.send(Msg::Scan(Box::new(out)));
+            // The sizes take longer, and no plan waits for them.
+            let disk = usage::Disk::new(roots, scan);
+            let _ = tx.send(Msg::Disk(Box::new(disk)));
         });
         self.load_benches();
     }
@@ -568,6 +586,7 @@ impl App {
     fn replan(&mut self) {
         self.models_replan();
         self.set_replan();
+        self.compare_again();
         self.get_again();
     }
 
@@ -611,6 +630,9 @@ impl App {
                 Msg::Prepared(id, r) => self.get_prepared(id, r),
                 Msg::History(id, r) => self.history_read(id, r),
                 Msg::Benches(b) => self.benches = b,
+                Msg::Compared(id, r) => self.compare_read(id, r),
+                Msg::Disk(d) => self.usage_disk(*d),
+                Msg::Usage(r) => self.usage_read(r),
                 Msg::Done(Ok(s)) => {
                     self.say(s);
                     self.served_poll_now();
@@ -629,12 +651,14 @@ impl App {
                         bad,
                     });
                 }
+                #[cfg(unix)]
                 Msg::Quit => self.leave_now(),
             }
         }
         self.served_tick();
         self.get_tick();
         self.history_tick();
+        self.usage_tick();
         if self
             .toast
             .as_ref()
@@ -784,6 +808,7 @@ impl App {
             Screen::Find if self.get.is_some() => self.get_key(key),
             Screen::Find => self.hub_key(key),
             Screen::Library if self.set.is_some() => self.set_key(key),
+            Screen::Library if self.compare.is_some() => self.compare_key(key),
             Screen::Library if self.upkeep.open => self.upkeep_key(key),
             Screen::Library => self.models_key(key),
             Screen::Serve => self.served_key(key),
@@ -797,11 +822,12 @@ impl App {
         let closed = match self.screen {
             Screen::Library => {
                 self.set.take().is_some()
+                    || self.compare.take().is_some()
                     || std::mem::take(&mut self.upkeep.open)
                     || self.models.open.take().is_some()
                     || self.models_unfilter()
             }
-            Screen::Find => self.get.take().is_some(),
+            Screen::Find => self.get.take().is_some() || self.hub_leave_instead(),
             Screen::History => self.history_close(),
             _ => false,
         };
@@ -875,7 +901,7 @@ impl App {
             ("↑ ↓", "select; PgUp and PgDn go faster, or scroll"),
             ("Esc", "back; it never quits"),
             ("R", "read the model folders and the hardware again"),
-            ("K", "stop a download, a bench or a search that runs"),
+            ("K", "stop a download, a bench, a test or a search"),
             ("m", "all messages of this session"),
             ("q, Ctrl-C", "quit; it asks first when work is running"),
         ];
@@ -944,6 +970,15 @@ impl App {
                     ("PgUp PgDn", "scroll"),
                 ],
             ),
+            Screen::Library if self.compare.is_some() => (
+                "Library: compare the marked models",
+                &[
+                    ("↑ ↓", "scroll the table"),
+                    ("← →", "context length to compare at (auto, 4k … 1M)"),
+                    ("g", "GPU: auto (all NVIDIA), or one by index"),
+                    ("Esc", "back to the list"),
+                ],
+            ),
             Screen::Library if self.upkeep.open => (
                 "Library: clean up",
                 &[
@@ -962,10 +997,13 @@ impl App {
             Screen::Library if self.models.open.is_some() => (
                 "Library: one model",
                 &[
-                    ("v", "the next view: plan, explain, layers, speed"),
+                    ("v", "next view: plan, explain, layers, speed, test"),
                     ("a", "add to models.lock, with this context and split"),
                     ("c", "copy the launch command"),
                     ("b", "bench: measure the real speed (asks first)"),
+                    ("t", "test: load, speed, tool calls, output (asks first)"),
+                    ("D", "remove the files of the model (asks first)"),
+                    ("i", "find lighter and stronger models than this one"),
                     ("Q", "quit and print the launch command"),
                     ("← →", "context length (auto, 4k … 1M)"),
                     ("r", "runtime: auto, llama.cpp, vLLM, exl3"),
@@ -982,19 +1020,26 @@ impl App {
             Screen::Library => (
                 "Library",
                 &[
-                    ("Enter", "open the model: plan, explain, layers, speed"),
+                    (
+                        "Enter",
+                        "open the model: plan, explain, layers, speed, test",
+                    ),
                     ("a", "add to models.lock at this context"),
                     ("b", "bench: measure the real speed (asks first)"),
+                    ("t", "test: load, speed, tool calls, output (asks first)"),
+                    ("D", "remove the files of the model (asks first)"),
+                    ("i", "find lighter and stronger models than this one"),
                     ("c", "copy the launch command"),
                     ("Q", "quit and print the launch command"),
                     ("e", "the full plan (--explain)"),
                     ("p", "the layer map: where each layer runs"),
-                    ("Space", "mark a model for a set"),
+                    ("Space", "mark a model, to compare or plan it with others"),
+                    ("C", "compare the marked models, with a chart"),
                     ("P", "plan the marked models together"),
                     ("U", "clean up: newer files, identical files"),
                     ("/", "filter by name"),
                     ("s", "sort: fit, name, size, speed"),
-                    ("f", "show: all, runnable, on GPU only"),
+                    ("f", "show: all, runnable, on GPU only, unused"),
                     ("← →", "context length (auto, 4k … 1M)"),
                     ("r", "runtime: auto, llama.cpp, vLLM, exl3"),
                     ("g", "GPU: auto (all NVIDIA), or one by index"),
@@ -1007,7 +1052,7 @@ impl App {
                     ("Enter", "load the model now"),
                     ("o", "unload the model (asks when it is answering)"),
                     ("d", "stop the server (asks first); again: at once"),
-                    ("v", "the next view: activity, memory, entry"),
+                    ("v", "the next view: activity, memory, entry, projects"),
                     ("PgUp PgDn", "older and newer activity; End: the newest"),
                     ("L", "the model's log"),
                     ("x x", "remove from models.lock; the file stays on disk"),
@@ -1019,6 +1064,7 @@ impl App {
                     ("← →", "the last 24 hours, 7, 30 or 90 days"),
                     ("Enter", "one model by hour or day, and its loads"),
                     ("v", "next view: requests, tokens, memory, fingerprint"),
+                    ("p", "by project: who used which model; again: by model"),
                 ],
             ),
         }
@@ -1047,6 +1093,9 @@ impl App {
                 keys
             }
             Screen::Library if self.set.is_some() => self.set_keys(),
+            Screen::Library if self.compare.is_some() => {
+                vec![("←→", "ctx"), ("↑↓", "scroll"), ("Esc", "back")]
+            }
             Screen::Library if self.upkeep.open => self.upkeep_keys(),
             Screen::Library => self.models_keys(),
             Screen::Serve => self.served_keys(),
@@ -1088,6 +1137,7 @@ impl App {
             Screen::Find if self.get.is_some() => self.get_draw(f, body),
             Screen::Find => self.hub_draw(f, body),
             Screen::Library if self.set.is_some() => self.set_draw(f, body),
+            Screen::Library if self.compare.is_some() => self.compare_draw(f, body),
             Screen::Library if self.upkeep.open => self.upkeep_draw(f, body),
             Screen::Library => self.models_draw(f, body),
             Screen::Serve => self.served_draw(f, body),

@@ -53,7 +53,9 @@ fn panels(g: &[Vec<char>]) -> Vec<Panel> {
 
 /// The words of a line with their first and last column.
 fn words(line: &[char]) -> Vec<(usize, usize, String)> {
-    let gap = |c: char| c.is_whitespace() || BORDER.contains(c);
+    // The dots of a chart come next to a name.
+    let dots = |c: char| ('\u{2800}'..='\u{28ff}').contains(&c);
+    let gap = |c: char| c.is_whitespace() || BORDER.contains(c) || dots(c);
     let mut out: Vec<(usize, usize, String)> = Vec::new();
     for (x, &c) in line.iter().enumerate().filter(|(_, c)| !gap(**c)) {
         match out.last_mut() {
@@ -90,7 +92,9 @@ fn cut(g: &[Vec<char>], known: &HashSet<String>) -> Option<String> {
     let lines: Vec<_> = g.iter().map(|l| words(l)).collect();
     for (y, line) in lines.iter().enumerate() {
         for (from, to, word) in line {
-            let text = word.chars().filter(|c| c.is_alphabetic()).count() > 1;
+            // The letters of the models on the lines of the spider chart are no word.
+            let letters = word.chars().all(|c| ('A'..='D').contains(&c));
+            let text = word.chars().filter(|c| c.is_alphabetic()).count() > 1 && !letters;
             if !text || word.contains('…') || known.contains(&plain(word)) {
                 continue;
             }
@@ -132,6 +136,8 @@ pub(super) fn check(name: &str, a: &mut App) {
             known.extend(words(&line).into_iter().map(|(.., word)| plain(&word)));
         }
     }
+    // A short view needs them only when its lines are wrapped.
+    known.extend(["PgUp", "PgDn", "scroll", "of", "lines"].map(plain));
     let cases = Config::default().cases.min(1000) / 4;
     let mut runner = TestRunner::new(Config {
         cases,

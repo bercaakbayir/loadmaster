@@ -250,11 +250,14 @@ fn every_command_and_flag_in_the_docs_is_in_the_help() {
     );
 }
 
-/// The commands that are new in 0.4.0 are in the README's command table and have a guide.
+/// The commands that are new since 0.4.0 are in the README's command table and have a guide.
 #[test]
 fn the_readme_shows_every_new_command() {
     let readme = std::fs::read_to_string(root().join("README.md")).unwrap();
-    for cmd in ["pull", "gc", "outdated", "bench", "history", "status"] {
+    for cmd in [
+        "pull", "gc", "outdated", "bench", "history", "status", "test", "compare", "connect",
+        "disk", "rm",
+    ] {
         assert!(
             readme.contains(&format!("| `loadmaster {cmd} ")),
             "no row for `{cmd}` in the README's command table"
@@ -264,7 +267,17 @@ fn the_readme_shows_every_new_command() {
             "no example of `lm {cmd}` in the README"
         );
     }
-    for guide in ["pull", "lifecycle", "co-residency", "bench", "history"] {
+    for guide in [
+        "pull",
+        "lifecycle",
+        "co-residency",
+        "bench",
+        "history",
+        "suggest",
+        "test",
+        "compare",
+        "tui",
+    ] {
         assert!(
             readme.contains(&format!("(docs/{guide}.md)")),
             "no link to docs/{guide}.md"
@@ -280,7 +293,7 @@ fn words(file: &str) -> String {
 }
 
 /// What `up` shows, how it stops, the split of memory and hard links in `gc`: in the help, the
-/// README, the guides and the changelog of this version.
+/// README, the guides and the changelog of the version that brought them.
 #[test]
 fn the_docs_cover_what_up_shows_and_how_it_stops() {
     let cli = Cli::read();
@@ -290,7 +303,10 @@ fn the_docs_cover_what_up_shows_and_how_it_stops() {
     assert!(help.contains("no line per event, no live status"), "{help}");
 
     let changelog = words("CHANGELOG.md");
-    let release = changelog.split(" ## [").nth(1).unwrap();
+    let release = changelog
+        .split(" ## [")
+        .find(|r| r.starts_with("0.4.0]"))
+        .unwrap();
     for (file, text, wanted) in [
         (
             "README.md",
@@ -336,6 +352,44 @@ fn the_docs_cover_what_up_shows_and_how_it_stops() {
     // The time in the docs is the time in the code.
     assert_eq!(loadmaster_serve::RESPONSE_GRACE.as_secs(), 5);
     assert_eq!(loadmaster_serve::RUNTIME_GRACE.as_secs(), 3);
+}
+
+/// The path of 0.5.0 in the README, its commands in the changelog, and every ADR in the index.
+#[test]
+fn the_docs_cover_the_path_from_find_to_clean() {
+    let readme = words("README.md");
+    for step in ["Find", "Get", "Test", "Serve", "Watch", "Clean"] {
+        assert!(readme.contains(&format!("| {step} | `lm ")), "no {step}");
+    }
+    let changelog = words("CHANGELOG.md");
+    let release = changelog
+        .split(" ## [")
+        .find(|r| r.starts_with("0.5.0]"))
+        .unwrap();
+    for want in [
+        "A score from 0 to 100",
+        "`suggest --instead-of MODEL`",
+        "active parameters",
+        "`loadmaster test <model>`",
+        "`loadmaster compare <model>",
+        "`X-Loadmaster-Project`",
+        "`loadmaster connect ",
+        "`loadmaster history --by project`",
+        "`loadmaster disk`",
+        "`loadmaster rm MODEL...`",
+        "a spider chart",
+        "`gemma4`",
+    ] {
+        assert!(release.contains(want), "0.5.0 does not say `{want}`");
+    }
+    let dir = root().join("docs/decisions");
+    let index = std::fs::read_to_string(dir.join("README.md")).unwrap();
+    for file in std::fs::read_dir(dir).unwrap() {
+        let file = file.unwrap().file_name().into_string().unwrap();
+        if file != "README.md" {
+            assert!(index.contains(&format!("]({file})")), "{file} has no row");
+        }
+    }
 }
 
 /// `up` writes the history to `$LOADMASTER_HOME/state.db`. Under systemd and in the Docker

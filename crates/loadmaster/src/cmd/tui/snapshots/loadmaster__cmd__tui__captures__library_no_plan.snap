@@ -26,7 +26,7 @@ expression: all
 │                                                                              │
 │                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
- Enter open  a add to lock  b bench  c copy command  Space mark  ? all keys
+ Enter open  a add to lock  t test  D remove  Space mark  b bench  ? all keys
 
 100x30
  loadmaster   1 Find  [2 Library]  3 Serve   4 History                                    ○ stopped
@@ -58,7 +58,7 @@ expression: all
 │                                                                                                  │
 │                                                                                                  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
- Enter open  a add to lock  b bench  c copy command  Space mark  U clean up  / filter  ? all keys
+ Enter open  a add to lock  t test  D remove  Space mark  b bench  c copy command  ? all keys
 
 140x40
  loadmaster   1 Find  [2 Library]  3 Serve   4 History                                                                            ○ stopped
@@ -100,4 +100,4 @@ expression: all
 │                                                                               ││                                                         │
 │                                                                               ││                                                         │
 ╰ sizes in GiB ─────────────────────────────────────────────────────────────────╯╰─────────────────────────────────────────────────────────╯
- Enter open  a add to lock  b bench  c copy command  Space mark  U clean up  / filter  Q print and quit  ? all keys
+ Enter open  a add to lock  t test  D remove  Space mark  b bench  c copy command  i alternatives  U clean up  / filter  ? all keys

@@ -11,7 +11,7 @@ expression: all
 │  STATE    NAME                     KIND    TOK/S 1ST TOK REQ WAIT   CPU  GPU │
 │ ▌-        qwen3-30b-a3b-q4_k_m     chat        -       -   -    -     -    - │
 ╰ NAME is the "model" of a request · ▶ live, else the last answer ─────────────╯
-╭ [activity] memory  entry  ────────────────────────────────────── v next view ╮
+╭ [activity] memory  entry  projects  ──────────────────────────── v next view ╮
 │                                                                              │
 │ The server does not run.                                                     │
 │ Press u to start it. Loads, requests and problems then show here, as `lm up` │
@@ -37,7 +37,7 @@ expression: all
 │  STATE    NAME                                         KIND    TOK/S 1ST TOK REQ WAIT   CPU  GPU │
 │ ▌-        qwen3-30b-a3b-q4_k_m                         chat        -       -   -    -     -    - │
 ╰ NAME is the "model" of a request · ▶ live, else the last answer ─────────────────────────────────╯
-╭ [activity] memory  entry  ────────────────────────────────────────────────────────── v next view ╮
+╭ [activity] memory  entry  projects  ──────────────────────────────────────────────── v next view ╮
 │                                                                                                  │
 │ The server does not run.                                                                         │
 │ Press u to start it. Loads, requests and problems then show here, as `lm up` prints them.        │
@@ -93,11 +93,11 @@ expression: all
 │                                                                          ││                                                              │
 │                                                                          ││                                                              │
 │                                                                          ││                                                              │
+╰──────────────────────────────────────────────────────────────────────────╯│                                                              │
+╭ projects ────────────────────────────────────────────────────────────────╮│                                                              │
 │                                                                          ││                                                              │
-│                                                                          ││                                                              │
-│                                                                          ││                                                              │
-│                                                                          ││                                                              │
-│                                                                          ││                                                              │
-│                                                                          ││                                                              │
+│ The server does not run.                                                 ││                                                              │
+│ A client names its project with the header X-Loadmaster-Project, or with ││                                                              │
+│ the API key lm-<project>. Without one its program name counts.           ││                                                              │
 ╰──────────────────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────────╯
  u start the server  c copy curl  v next view  L log  x remove  ↑↓ select  ? all keys

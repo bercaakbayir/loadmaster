@@ -59,6 +59,9 @@ pub struct Args {
     lock: crate::LockArgs,
     #[command(flatten)]
     state: super::StateArgs,
+    /// The one entry to remove, by name and path: the model that a user selected.
+    #[arg(skip)]
+    entry: Option<(String, PathBuf)>,
 }
 
 /// The entries that `query` names: more than one when two revisions in the Hugging Face
@@ -209,6 +212,13 @@ fn job(a: &Args, roots: &Roots, lock: Option<&Lockfile>) -> anyhow::Result<Job> 
                 Some(why) => skipped.push((name.clone(), why)),
             }
         }
+    } else if let Some((name, path)) = &a.entry {
+        let all = scan.entries.iter().enumerate();
+        let same = all.filter(|(_, e)| e.name == *name && e.path == *path);
+        chosen.extend(same.map(|(i, _)| i));
+        if chosen.is_empty() {
+            bail!("{name} is not on this disk any more");
+        }
     } else {
         for query in &a.models {
             for i in find(&scan, query)? {
@@ -325,6 +335,79 @@ impl Job {
             "skipped": skipped,
             "warning": self.warning,
         })
+    }
+}
+
+/// The removal of one selected model, ready for a yes: `rm NAME` for the TUI.
+pub(crate) struct Ready {
+    args: Args,
+    job: Job,
+}
+
+/// What a removal of the TUI did.
+pub(crate) struct Removed {
+    pub(crate) name: String,
+    pub(crate) freed_bytes: u64,
+    /// The files that stay, and why.
+    pub(crate) failed: Vec<String>,
+}
+
+impl Ready {
+    /// What goes with the entry `name` at `path`. An error when it must stay: the model is
+    /// loaded or in the lockfile.
+    pub(crate) fn new(
+        name: String,
+        path: PathBuf,
+        dirs: Vec<PathBuf>,
+        lock: PathBuf,
+    ) -> anyhow::Result<Self> {
+        let args = Args {
+            models: Vec::new(),
+            unused: None,
+            revision: None,
+            path: dirs,
+            dry_run: false,
+            yes: false,
+            force: false,
+            json: false,
+            lock: crate::LockArgs { lock },
+            state: super::StateArgs { state_db: None },
+            entry: Some((name, path)),
+        };
+        let job = args.job()?;
+        Ok(Ready { args, job })
+    }
+
+    pub(crate) fn name(&self) -> &str {
+        self.args.entry.as_ref().map_or("", |e| &e.0)
+    }
+
+    /// Each file that goes or stays with its size, as `rm` prints it.
+    pub(crate) fn text(&self, style: Style) -> String {
+        self.job.text(style)
+    }
+
+    /// Delete the files, if a new look at the disk and the server finds the same.
+    pub(crate) fn apply(self) -> anyhow::Result<Removed> {
+        if self.args.job()?.plan != self.job.plan {
+            bail!("nothing was removed: the files changed; try it again");
+        }
+        let outcomes = remove::apply(&self.job.plan);
+        Ok(Removed {
+            name: self.name().to_owned(),
+            freed_bytes: outcomes.iter().map(|o| o.freed_bytes).sum(),
+            failed: outcomes
+                .iter()
+                .filter_map(|o| Some(format!("{}: {}", o.path.display(), o.error.as_ref()?)))
+                .collect(),
+        })
+    }
+}
+
+impl Args {
+    fn job(&self) -> anyhow::Result<Job> {
+        let lock = local::lockfile(&self.lock.lock)?;
+        job(self, &super::roots(self.path.clone()), lock.as_ref())
     }
 }
 

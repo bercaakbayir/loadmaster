@@ -175,6 +175,139 @@ fn a_new_user_serves_a_model_with_the_keys_on_the_screen() {
     assert!(reqwest::blocking::get(format!("http://{}/health", m.listen)).is_ok());
 }
 
+/// The whole path in one session: find a model by its score, download, test and serve it, see
+/// which project uses it, compare it with a second model, and remove that one, which nobody used.
+#[test]
+fn one_model_is_found_tested_served_and_compared_and_an_unused_one_goes() {
+    let mut fake = hub::Hub::default();
+    let small = "Qwen3.5-0.8B-Q4_K_M.gguf";
+    for (repo, dir, file) in [
+        ("unsloth/Qwen3-8B-GGUF", "qwen3-8b", "Qwen3-8B-Q4_K_M.gguf"),
+        ("unsloth/Qwen3.5-0.8B-GGUF", "qwen3.5-0.8b", small),
+    ] {
+        let repo_of = hub::Repo {
+            files: vec![(file.into(), hub::fixture(&format!("{dir}/{file}")))],
+            tags: vec!["gguf".into()],
+            ..Default::default()
+        };
+        fake.repos.insert(repo.into(), repo_of);
+    }
+    let m = Machine::new(hub::serve(fake).0);
+    let mut card = loadmaster_hw::FakeHw::rtx_4090();
+    card.0.gpus[0].bandwidth_bytes_s = Some(1_008_000_000_000);
+    std::fs::write(
+        m.home().join("hw.json"),
+        serde_json::to_string(&card.0).unwrap(),
+    )
+    .unwrap();
+    let mut t = Tty::start(BIN, &["tui", "--hw-file", "hw.json"], (140, 40), |c| {
+        m.set(c);
+        c.env("LM_TEST_RUNTIME_ARGS", "--speed 2000,120");
+    });
+    t.wait_for("No model on this machine yet");
+    press_shown(&mut t, "Press 1 for Find", "1");
+    // Find: the search with an empty line gives the models that run here, with their scores.
+    t.send("\r");
+    let found = t.wait_for("2 of 2 repos");
+    assert!(
+        found.contains("SCORE") && found.contains("capability") && found.contains("GiB free"),
+        "{found}"
+    );
+    for _ in 0..2 {
+        press_shown(&mut t, "Enter quants", "\r");
+        t.wait_for("← recommended");
+        press_shown(&mut t, "Enter download", "\r");
+        let question = t.wait_for("download it?");
+        assert!(
+            question.contains("GiB free,") && question.contains("after it"),
+            "{question}"
+        );
+        press_shown(&mut t, "y yes", "y");
+        t.wait_for("← recommended, on disk");
+        press_shown(&mut t, "Esc back", "\x1b");
+        t.wait_for("2 of 2 repos");
+        t.send("\x1b[B");
+    }
+
+    // Library: test the larger model, which is the first one.
+    t.send("2");
+    t.wait_for("2 of 2");
+    t.send("\x1b[H");
+    press_shown(&mut t, "t test", "t");
+    t.wait_for("test the model?");
+    press_shown(&mut t, "y yes", "y");
+    let result = t.wait_for("verdict: ");
+    for part in ["load", "speed", "tools   pass", "output  pass"] {
+        assert!(result.contains(part), "{result}");
+    }
+    press_shown(&mut t, "Esc close", "\x1b");
+    t.wait_until("the result is closed", |s| !s.contains("Esc close"));
+
+    // Serve it to two projects.
+    t.send("a");
+    press_shown(&mut t, "press 3 to serve it", "3");
+    press_shown(&mut t, "u starts it", "u");
+    t.wait_for("● serving");
+    let http = reqwest::blocking::Client::new();
+    for project in ["shop", "notes"] {
+        let r = http
+            .post(format!("http://{}/v1/chat/completions", m.listen))
+            .header("X-Loadmaster-Project", project)
+            .json(&serde_json::json!({"model": "qwen3-8b-q4_k_m",
+                "messages": [{"role": "user", "content": "Hi"}]}))
+            .send()
+            .unwrap();
+        assert_eq!(r.status().as_u16(), 200);
+    }
+    t.wait_for("projects notes (1), shop (1)");
+    // The server writes the last of the history when it stops.
+    press_shown(&mut t, "d stop", "d");
+    press_shown(&mut t, "y yes", "y");
+    t.wait_for("○ stopped");
+
+    // History: a row for each project and its model.
+    t.send("4");
+    press_shown(&mut t, "p by project", "p");
+    t.wait_for("history · by project");
+    t.wait_until("a row for each project", |s| {
+        ["shop", "notes"].iter().all(|p| {
+            let mut rows = s.lines().filter(|l| l.contains("qwen3-8b-q4_k_m"));
+            rows.any(|l| l.contains(p))
+        })
+    });
+
+    // Compare: the numbers of the test, a chart, and no number for the model without a test.
+    t.send("2");
+    t.wait_for("2 of 2");
+    t.send("\x1b[H \x1b[B ");
+    press_shown(&mut t, "C compare the marked", "C");
+    let compare = t.wait_for("further out is better");
+    for text in ["compare · 2 models", "pass 7/7", "tool calls", "capability"] {
+        assert!(compare.contains(text), "no {text} in:\n{compare}");
+    }
+    assert!(compare.contains("not tested: tool calls"), "{compare}");
+    press_shown(&mut t, "Esc back", "\x1b");
+
+    // Clean: only the model without a request is in the list of the unused ones, and it goes.
+    press_shown(&mut t, "f show all", "fff");
+    t.wait_for("1 of 2");
+    let file = m
+        .home()
+        .join("hub/models--unsloth--Qwen3.5-0.8B-GGUF/snapshots")
+        .join(hub::COMMIT)
+        .join(small);
+    assert!(file.exists());
+    press_shown(&mut t, "D remove", "D");
+    let question = t.wait_for("remove these files?");
+    assert!(question.contains(small), "{question}");
+    press_shown(&mut t, "y yes", "y");
+    t.wait_for("0 of 1");
+    assert!(!file.exists());
+    t.send("q");
+    let (status, _) = t.ends_within(Duration::from_secs(5));
+    assert!(status.success(), "{status}");
+}
+
 /// Serve tells what a client needs, also of a server that this TUI did not start, and the
 /// line that it copies works in a shell.
 #[test]
@@ -221,6 +354,52 @@ fn a_server_from_another_terminal_shows_and_its_curl_line_works() {
     m.set(&mut down);
     tty::output(down.arg("down"));
     up.wait().unwrap();
+}
+
+/// The Library lists the unused models, and removes one from its store after a question with
+/// each file. A model of `models.lock` stays.
+#[test]
+fn an_unused_model_leaves_the_hugging_face_cache_and_a_locked_one_stays() {
+    let m = Machine::new("http://127.0.0.1:9".into()).with_model();
+    let repo = m.home().join("hub/models--fx--small-GGUF");
+    let (blobs, snapshot) = (repo.join("blobs"), repo.join("snapshots/0123abcd"));
+    for dir in [&blobs, &snapshot, &repo.join("refs")] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let bytes = hub::fixture("qwen3.5-0.8b/Qwen3.5-0.8B-Q4_K_M.gguf");
+    let sha = hub::sha(&bytes);
+    std::fs::write(blobs.join(&sha), bytes).unwrap();
+    std::fs::write(repo.join("refs/main"), "0123abcd").unwrap();
+    let link = snapshot.join("Qwen3.5-0.8B-Q4_K_M.gguf");
+    std::os::unix::fs::symlink(format!("../../blobs/{sha}"), &link).unwrap();
+
+    let mut t = m.tui_of_models(|_| {});
+    t.wait_for("2 of 2");
+    t.wait_for("never through loadmaster");
+    // The larger model is the first one. It goes into models.lock, so it cannot go.
+    t.send("a");
+    t.wait_for("◆ in models.lock");
+    press_shown(&mut t, "D remove", "D");
+    t.wait_for("is in models.lock as");
+    assert!(m.home().join("models/Qwen3-8B-Q4_K_M.gguf").exists());
+
+    press_shown(&mut t, "f show all", "fff");
+    t.wait_for("no request in 30 days");
+    t.send("\x1b[B");
+    t.wait_until("the other model is selected", |s| {
+        s.lines().any(|l| l.contains('▌') && l.contains("0.8B"))
+    });
+    press_shown(&mut t, "D remove", "D");
+    let question = t.wait_for("remove these files?");
+    assert!(question.contains("frees") && question.contains("There is no undo"));
+    assert!(link.exists());
+    press_shown(&mut t, "y yes", "y");
+    t.wait_for("1 of 1");
+    assert!(!link.exists() && !blobs.join(&sha).exists());
+    assert!(m.home().join("models/Qwen3-8B-Q4_K_M.gguf").exists());
+    t.send("q");
+    let (status, _) = t.ends_within(Duration::from_secs(5));
+    assert!(status.success(), "{status}");
 }
 
 /// How the TUI is told to end.

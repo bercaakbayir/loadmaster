@@ -147,6 +147,9 @@ impl App {
         if m.info.format != loadmaster_model::Format::Gguf {
             return self.warn("bench runs llama.cpp, and this is not a GGUF model");
         }
+        if self.job_runs(Kind::Test) {
+            return self.warn("a test runs now, and a bench beside it gives wrong numbers");
+        }
         let mut lines = vec![
             Line::from(m.name.clone()),
             Line::from(format!(

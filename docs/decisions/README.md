@@ -57,18 +57,17 @@ feature, and its row gets a link then. A new decision outside this list starts a
 | [0033](0033-tui.md) | `loadmaster tui`: manage local models in one screen |
 | [0034](0034-events-endpoint.md) | `/loadmaster/events`: what the server does, for a client |
 
-## Reserved for 0.5.0
+## 0.5.0
 
-These numbers are taken by the 0.5.0 work. Each ADR is written by the task that builds the
-feature, and its row gets a link then. A new decision outside this list starts at 0043.
+All of these are written. A new decision starts at 0043.
 
-| ADR | Reserved for |
+| ADR | Decision |
 |---|---|
-| 0035 | Model score |
-| 0036 | Speed from measurements and calibration |
+| [0035](0035-score.md) | Model score: four visible parts (written) |
+| [0036](0036-measured-speed.md) | Speed from measurements and calibration (written) |
 | [0037](0037-project-labels.md) | Requests per project (written) |
 | [0038](0038-disk-and-removal.md) | Disk report and removal (written) |
 | [0039](0039-connect.md) | `connect`: connection details for a project (written) |
 | [0040](0040-test.md) | `test`: one command to test a model (written) |
 | [0041](0041-compare.md) | `compare`: models side by side (written) |
-| [0042](0042-tui-layout.md) | TUI: four screens |
+| [0042](0042-tui-layout.md) | TUI: four screens (written) |

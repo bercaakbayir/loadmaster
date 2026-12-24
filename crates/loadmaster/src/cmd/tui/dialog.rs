@@ -23,6 +23,10 @@ pub(super) enum Act {
     Download,
     /// Measure the model at this position.
     Bench(usize),
+    /// Test the model at this position.
+    Test(usize),
+    /// Delete the files of the model that was asked for.
+    Remove,
     /// Link or delete the copies that are chosen.
     Reclaim(loadmaster_store::gc::Action),
     /// Stop a job.
@@ -114,6 +118,8 @@ impl App {
             Act::Unload(name) => self.served_unload(&name),
             Act::Download => self.get_download(),
             Act::Bench(i) => self.bench_start(i),
+            Act::Test(i) => self.test_start(i),
+            Act::Remove => self.remove_start(),
             Act::Reclaim(a) => self.upkeep_reclaim(a),
             Act::Cancel(id) => self.cancel_job(id),
         }

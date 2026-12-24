@@ -137,7 +137,7 @@ impl Suggestion {
         }
     }
 
-    fn params_cell(&self) -> String {
+    pub(crate) fn params_cell(&self) -> String {
         let total = params_text(self.params);
         match self.params_active {
             Some(a) => format!("{total}, {} active", params_text(Some(a))),
@@ -145,7 +145,7 @@ impl Suggestion {
         }
     }
 
-    fn fit_cell(&self) -> String {
+    pub(crate) fn fit_cell(&self) -> String {
         let est = if self.exact { "" } else { "~" };
         self.disk.cell(
             format!("{est}{}", fit_label(self.fit, self.n_cpu_moe)),
@@ -198,6 +198,13 @@ pub(crate) struct Found {
     disk: Option<String>,
     /// The model of `--instead-of`.
     given: Option<Given>,
+}
+
+impl Found {
+    /// What the model of `--instead-of` costs and is worth.
+    pub(crate) fn given_line(&self) -> Option<String> {
+        self.given.as_ref().map(Given::line)
+    }
 }
 
 pub fn run(a: SuggestArgs) -> anyhow::Result<ExitCode> {

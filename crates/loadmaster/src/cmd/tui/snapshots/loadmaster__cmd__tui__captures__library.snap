@@ -7,7 +7,7 @@ expression: all
  pretend RTX 3090 · 23.5 GiB usable     ←→ ctx auto  r runtime auto  g GPU auto
 ╭ models · 2 of 2 ──────────────────────────────────── s sort fit · f show all ╮
 │  FIT       MODEL                     QUANT      SIZE   CTX   GPU     TOK/S   │
-│ ▌● GPU     qwen3-30b-a3b             Q4_K_M     16.1   40k  20.7   128-231   │
+│ ▌● GPU     qwen3-30b-a3b             Q4_K_M     16.1   40k  20.7    96-212   │
 │  ● GPU     qwen3-8b                  Q4_K_M      4.9   40k  11.3    98-136   │
 │                                                                              │
 ╰ sizes in GiB ────────────────────────────────────────────────────────────────╯
@@ -21,19 +21,19 @@ expression: all
 │ 0               5               10              15                  23.5 GiB │
 │ █ weights 16.0  ▓ KV 3.8  ▒ compute 0.2  + headroom 0.8  ░ free 2.8 GiB      │
 │ host RAM    0.2 GiB for token embeddings and buffers                         │
-│ speed       128-231 tok/s estimated · b measures it                          │
+│ speed       96-212 tok/s estimated · b measures it                           │
 │ ! incomplete download?                                                       │
 │                                                                              │
 │ context     40960 tokens · KV cache f16                                      │
 ╰ 6 more lines · Enter opens it ───────────────────────────────────────────────╯
- Enter open  a add to lock  b bench  c copy command  Space mark  ? all keys
+ Enter open  a add to lock  t test  D remove  Space mark  b bench  ? all keys
 
 100x30
  loadmaster   1 Find  [2 Library]  3 Serve   4 History                                    ○ stopped
  pretend RTX 3090 · 23.5 GiB usable                         ←→ ctx auto  r runtime auto  g GPU auto
 ╭ models · 2 of 2 ──────────────────────────────────────────────────────── s sort fit · f show all ╮
 │  FIT       MODEL                                  KIND   QUANT      SIZE   CTX   GPU     TOK/S   │
-│ ▌● GPU     qwen3-30b-a3b                          chat   Q4_K_M     16.1   40k  20.7   128-231   │
+│ ▌● GPU     qwen3-30b-a3b                          chat   Q4_K_M     16.1   40k  20.7    96-212   │
 │  ● GPU     qwen3-8b                               chat   Q4_K_M      4.9   40k  11.3    98-136   │
 │                                                                                                  │
 ╰ sizes in GiB ────────────────────────────────────────────────────────────────────────────────────╯
@@ -47,7 +47,7 @@ expression: all
 │ 0                   5                    10                  15                   20    23.5 GiB │
 │ █ weights 16.0  ▓ KV 3.8  ▒ compute 0.2  + headroom 0.8  ░ free 2.8 GiB                          │
 │ host RAM    0.2 GiB for token embeddings and buffers                                             │
-│ speed       128-231 tok/s estimated · b measures it                                              │
+│ speed       96-212 tok/s estimated · b measures it                                               │
 │ ! incomplete download?                                                                           │
 │                                                                                                  │
 │ context     40960 tokens · KV cache f16                                                          │
@@ -58,14 +58,14 @@ expression: all
 │ llama-server -m /home/ana/models/Qwen3-30B-A3B-Q4_K_M.gguf -c 40960 -ngl 49 -fa on -np 1 --jinja │
 │                                                                                                  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
- Enter open  a add to lock  b bench  c copy command  Space mark  U clean up  / filter  ? all keys
+ Enter open  a add to lock  t test  D remove  Space mark  b bench  c copy command  ? all keys
 
 140x40
  loadmaster   1 Find  [2 Library]  3 Serve   4 History                                                                            ○ stopped
  pretend RTX 3090 · 23.5 GiB usable                                                                 ←→ ctx auto  r runtime auto  g GPU auto
 ╭ models · 2 of 2 ───────────────────────────────────── s sort fit · f show all ╮╭ qwen3-30b-a3b ──────────────────────────────────────────╮
 │  FIT       MODEL                      QUANT      SIZE   CTX   GPU     TOK/S   ││ ✓ Fits on RTX 3090 (pretend)                            │
-│ ▌● GPU     qwen3-30b-a3b              Q4_K_M     16.1   40k  20.7   128-231   ││ qwen3moe · 30.5B params · Q4_K_M · trained ctx 40k ·    │
+│ ▌● GPU     qwen3-30b-a3b              Q4_K_M     16.1   40k  20.7    96-212   ││ qwen3moe · 30.5B params · Q4_K_M · trained ctx 40k ·    │
 │  ● GPU     qwen3-8b                   Q4_K_M      4.9   40k  11.3    98-136   ││   path                                                  │
 │                                                                               ││ models.lock not there yet: a adds it, then 3 serves it  │
 │                                                                               ││                                                         │
@@ -75,7 +75,7 @@ expression: all
 │                                                                               ││ █ weights 16.0  ▓ KV 3.8  ▒ compute 0.2  + headroom 0.8 │
 │                                                                               ││ ░ free 2.8 GiB                                          │
 │                                                                               ││ host RAM    0.2 GiB for token embeddings and buffers    │
-│                                                                               ││ speed       128-231 tok/s estimated · b measures it     │
+│                                                                               ││ speed       96-212 tok/s estimated · b measures it      │
 │                                                                               ││ ! incomplete download?                                  │
 │                                                                               ││                                                         │
 │                                                                               ││ context     40960 tokens · KV cache f16                 │
@@ -100,4 +100,4 @@ expression: all
 │                                                                               ││                                                         │
 │                                                                               ││                                                         │
 ╰ sizes in GiB ─────────────────────────────────────────────────────────────────╯╰─────────────────────────────────────────────────────────╯
- Enter open  a add to lock  b bench  c copy command  Space mark  U clean up  / filter  Q print and quit  ? all keys
+ Enter open  a add to lock  t test  D remove  Space mark  b bench  c copy command  i alternatives  U clean up  / filter  ? all keys

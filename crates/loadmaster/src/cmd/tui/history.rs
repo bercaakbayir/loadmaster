@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use loadmaster_state::Db;
+use loadmaster_state::clients::{self, ProjectUsage};
 use loadmaster_state::history::{self as store, Summary, TOTAL};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
@@ -19,8 +20,8 @@ use super::widgets::{self, Col, bold, fg, g1, hint_lines, pal};
 use super::{App, Msg, Screen};
 use crate::cmd::StateArgs;
 use crate::cmd::history::{
-    DAY, HOUR, duration, first_token, gib_text, label, minute, of_plan, pair, percent_text, speed,
-    step,
+    DAY, Frequency, HOUR, duration, first_token, gib_text, label, minute, of_plan, pair,
+    percent_text, speed, step,
 };
 
 /// The ranges, and their words. The database keeps 90 days.
@@ -67,6 +68,10 @@ pub(super) struct Data {
     counts: Counts,
     /// The model that was asked for, and its events.
     detail: Option<(String, Vec<store::Event>)>,
+    /// Who used what, in the order of the projects.
+    projects: Vec<ProjectUsage>,
+    /// The oldest thing that the database knows.
+    known_since: Option<i64>,
 }
 
 pub(super) struct State {
@@ -79,6 +84,9 @@ pub(super) struct State {
     table: TableState,
     scroll: usize,
     view: View,
+    /// The projects show in place of the models.
+    by_project: bool,
+    projects: TableState,
     /// When this program started.
     started: i64,
     /// The database had this before the running server counted anything. The server's own
@@ -97,6 +105,8 @@ impl Default for State {
             table: TableState::default().with_selected(Some(0)),
             scroll: 0,
             view: View::Requests,
+            by_project: false,
+            projects: TableState::default().with_selected(Some(0)),
             started: now(),
             base: HashMap::new(),
         }
@@ -156,11 +166,15 @@ fn read(range: i64, model: Option<String>, started: i64) -> anyhow::Result<Data>
         periods: HashMap::new(),
         counts: HashMap::new(),
         detail: None,
+        projects: Vec::new(),
+        known_since: None,
     };
     if let Some(db) = state.open_existing()? {
         out.exists = true;
         out.all = store::summaries(&db, since, until)?;
         out.fill(&db, model)?;
+        out.projects = clients::usage(&db, since, until)?;
+        out.known_since = store::known_since(&db)?;
         let counted = store::summaries(&db, started - DAY, until)?;
         out.counts = counted
             .iter()
@@ -321,7 +335,7 @@ impl App {
         self.history.scroll = 0;
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(super) fn history_open(&self) -> Option<&str> {
         self.history.open.as_deref()
     }
@@ -331,16 +345,20 @@ impl App {
         if open {
             self.history_again();
         }
-        open
+        open || std::mem::take(&mut self.history.by_project)
     }
 
     pub(super) fn history_keys(&self) -> Vec<(&'static str, &'static str)> {
         match self.history.open {
             Some(_) => vec![("Esc", "back"), ("←→", "range"), ("PgUp PgDn", "scroll")],
+            None if self.history.by_project => {
+                vec![("p", "by model"), ("←→", "range"), ("↑↓", "select")]
+            }
             None => vec![
                 ("Enter", "open"),
                 ("←→", "range"),
                 ("v", "next view"),
+                ("p", "by project"),
                 ("↑↓", "select"),
             ],
         }
@@ -352,6 +370,19 @@ impl App {
             .map_or(Vec::new(), |d| d.all.into_iter().map(|s| s.model).collect());
         let n = models.len();
         let h = &mut self.history;
+        if h.by_project && h.open.is_none() {
+            let n = match &h.data {
+                Some(Ok(d)) => d.projects.len(),
+                _ => 0,
+            };
+            if let Some(by) = widgets::steps(key.code) {
+                return widgets::step(&mut h.projects, n, by);
+            }
+            // These are about the models, which do not show.
+            if matches!(key.code, KeyCode::Char('v') | KeyCode::Enter) {
+                return;
+            }
+        }
         if let Some(by) = widgets::steps(key.code) {
             if h.open.is_some() {
                 h.scroll = h.scroll.saturating_add_signed(by);
@@ -369,6 +400,7 @@ impl App {
                 h.range += 1;
                 self.history_again();
             }
+            KeyCode::Char('p') if h.open.is_none() => h.by_project = !h.by_project,
             KeyCode::Char('v') if h.open.is_none() => {
                 let i = VIEWS.iter().position(|(v, _)| *v == h.view).unwrap_or(0);
                 h.view = VIEWS[(i + 1) % VIEWS.len()].0;
@@ -401,6 +433,7 @@ impl App {
                 "history · {}",
                 widgets::cut(m, usize::from(area.width).saturating_sub(40))
             ),
+            None if h.by_project => "history · by project".to_owned(),
             None => "history".to_owned(),
         };
         let block = widgets::panel(title).title_top(range);
@@ -426,6 +459,12 @@ impl App {
             }
             (Some(Ok(_)), Some(d)) => d,
         };
+        if h.by_project && h.open.is_none() && !d.projects.is_empty() {
+            if h.projects.selected().is_none_or(|i| i >= d.projects.len()) {
+                h.projects.select(Some(d.projects.len() - 1));
+            }
+            return draw_projects(f, area, block, d, &mut h.projects);
+        }
         if d.all.is_empty() {
             let path = crate::ui::tilde(&d.path.display().to_string());
             let lines = if d.exists {
@@ -442,6 +481,13 @@ impl App {
                     ],
                 )
             };
+            return f.render_widget(say(lines).block(block), area);
+        }
+        if h.by_project && h.open.is_none() {
+            let lines = hint_lines(
+                &format!("No project sent a request in the {}.", RANGES[h.range].1),
+                &["Press → for a longer range, or p for the models.", LABELS],
+            );
             return f.render_widget(say(lines).block(block), area);
         }
         let block = block.title_bottom(Line::from(Span::styled(
@@ -596,6 +642,68 @@ impl App {
     }
 }
 
+/// How a project gets its name (ADR 0037).
+const LABELS: &str = "A client names its project with the header X-Loadmaster-Project, or with the API key lm-<project>. Without one its program name counts.";
+
+/// `history --by project`: who used which model.
+fn draw_projects(
+    f: &mut Frame,
+    area: Rect,
+    block: ratatui::widgets::Block<'static>,
+    d: &Data,
+    table: &mut TableState,
+) {
+    let wide = area.width >= 100;
+    let often = Frequency::new(d.since, d.until, d.known_since, HashMap::new());
+    let rows = d
+        .projects
+        .iter()
+        .map(|u| {
+            let last = minute(u.last_at);
+            let mut cells = vec![
+                Line::from(Span::styled(u.project.clone(), bold(pal::TEXT))),
+                Line::from(u.model.clone()),
+                Line::from(u.requests.to_string()),
+                Line::from(format!("{:.1}", often.per_day(u.requests))),
+                Line::from(Span::styled(
+                    u.errors.to_string(),
+                    fg(if u.errors > 0 { pal::BAD } else { pal::MUTED }),
+                )),
+                Line::from(u.gen_tokens.to_string()),
+                Line::from(if wide { last } else { last[5..10].to_owned() }),
+            ];
+            if wide {
+                cells.insert(5, Line::from(u.prompt_tokens.to_string()));
+            }
+            cells
+        })
+        .collect();
+    let mut cols = vec![
+        Col::left("PROJECT", if wide { 22 } else { 16 }),
+        Col::rest("MODEL", 12),
+        Col::right("REQ", 6),
+        Col::right("PER DAY", 7),
+        Col::right("ERRORS", 6),
+        Col::right("OUT", 9),
+        Col::right("LAST", if wide { 16 } else { 5 }),
+    ];
+    if wide {
+        cols.insert(5, Col::right("IN", 9));
+    }
+    let [top, note] = Layout::vertical([Constraint::Min(5), Constraint::Length(2)]).areas(area);
+    widgets::table(f, top, block, &cols, rows, table);
+    let line = Line::from(Span::styled(LABELS, fg(pal::MUTED)));
+    let lines = widgets::wrap_all(&[line], usize::from(note.width).saturating_sub(4), 0);
+    let lines: Vec<Line> = lines
+        .into_iter()
+        .map(|mut l| {
+            l.spans.insert(0, Span::raw("  "));
+            l
+        })
+        .collect();
+    f.render_widget(Paragraph::new(lines), note);
+}
+
 impl State {
     /// The panel of the views, with the name of the model that they are about.
     fn panel(&self, s: &Summary, area: Rect, beside: bool) -> ratatui::widgets::Block<'static> {
@@ -724,6 +832,7 @@ pub(super) mod tests {
     use super::*;
 
     /// Four days of two models at fixed times, for the captures. `open` shows one model.
+    #[cfg(unix)]
     pub(in crate::cmd::tui) fn sample(a: &mut App, names: [&str; 2], open: Option<&str>) {
         // 2026-12-22 12:00 UTC.
         const NOW: i64 = 1_797_940_800;
@@ -769,6 +878,18 @@ pub(super) mod tests {
                     }],
                 };
                 record(&mut db, &batch).unwrap();
+                let who = |project: &str, requests| ProjectUsage {
+                    model: model.into(),
+                    project: project.into(),
+                    requests,
+                    errors: i as u64,
+                    prompt_tokens: 1700 * requests,
+                    gen_tokens: 570 * requests,
+                    gen_seconds: 14.0 * requests as f64,
+                    last_at: at,
+                };
+                let used = [who("shop", 5 * n), who("openai", 2 * n)];
+                clients::record(&mut db, at, &used[i..]).unwrap();
             }
         }
         let (since, until) = (NOW - 7 * DAY, NOW);
@@ -782,6 +903,8 @@ pub(super) mod tests {
             periods: HashMap::new(),
             counts: Counts::new(),
             detail: None,
+            projects: clients::usage(&db, since, until).unwrap(),
+            known_since: store::known_since(&db).unwrap(),
         };
         data.fill(&db, open.map(str::to_owned)).unwrap();
         a.history.data = Some(Ok(data));
@@ -798,6 +921,8 @@ pub(super) mod tests {
             periods: HashMap::new(),
             counts: Counts::new(),
             detail: None,
+            projects: Vec::new(),
+            known_since: None,
         }));
     }
 

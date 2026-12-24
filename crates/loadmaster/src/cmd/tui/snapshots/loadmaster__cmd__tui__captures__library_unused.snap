@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable     ←→ ctx auto  r runtime auto  g GPU auto
+╭ models · 1 of 2 ───────────────────────────────── s sort fit · f show unused ╮
+│  FIT       MODEL               QUANT      SIZE   CTX   GPU     TOK/S  USED   │
+│ ▌● GPU     qwen3-8b            Q4_K_M      4.9   40k  11.3    98-136 never   │
+│                                                                              │
+│                                                                              │
+╰ no request in 30 days · 5.0 GiB · sizes in GiB ──────────────────────────────╯
+╭ qwen3-8b ────────────────────────────────────────────────────────────────────╮
+│ ✓ Fits on RTX 3090 (pretend)                                                 │
+│ qwen3 · 8.2B params · Q4_K_M · trained ctx 40k · path                        │
+│ models.lock not there yet: a adds it, then 3 serves it                       │
+│ used        never through loadmaster                                         │
+│ on disk     4.9 GiB · 120.0 GiB free                                         │
+│ tested      not yet · t tests it                                             │
+│                                                                              │
+│ GPU memory  11.3 GiB of 23.5 GiB budget                                      │
+│ ███████████████▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▒++░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│ 0               5               10              15                  23.5 GiB │
+│ █ weights 4.6  ▓ KV 5.6  ▒ compute 0.3  + headroom 0.8  ░ free 12.2 GiB      │
+│ host RAM    0.4 GiB for token embeddings and buffers                         │
+│ speed       98-136 tok/s estimated · b measures it                           │
+╰ 9 more lines · Enter opens it ───────────────────────────────────────────────╯
+ Enter open  a add to lock  t test  D remove  Space mark  b bench  ? all keys
+
+100x30
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                                    ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                         ←→ ctx auto  r runtime auto  g GPU auto
+╭ models · 1 of 2 ───────────────────────────────────────────────────── s sort fit · f show unused ╮
+│  FIT       MODEL                            KIND   QUANT      SIZE   CTX   GPU     TOK/S  USED   │
+│ ▌● GPU     qwen3-8b                         chat   Q4_K_M      4.9   40k  11.3    98-136 never   │
+│                                                                                                  │
+│                                                                                                  │
+╰ no request in 30 days · 5.0 GiB · sizes in GiB ──────────────────────────────────────────────────╯
+╭ qwen3-8b ────────────────────────────────────────────────────────────────────────────────────────╮
+│ ✓ Fits on RTX 3090 (pretend)                                                                     │
+│ qwen3 · 8.2B params · Q4_K_M · trained ctx 40k · path                                            │
+│ models.lock not there yet: a adds it, then 3 serves it                                           │
+│ used        never through loadmaster                                                             │
+│ on disk     4.9 GiB · 120.0 GiB free                                                             │
+│ tested      not yet · t tests it                                                                 │
+│                                                                                                  │
+│ GPU memory  11.3 GiB of 23.5 GiB budget                                                          │
+│ ███████████████████▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▒+++░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│ 0                   5                    10                  15                   20    23.5 GiB │
+│ █ weights 4.6  ▓ KV 5.6  ▒ compute 0.3  + headroom 0.8  ░ free 12.2 GiB                          │
+│ host RAM    0.4 GiB for token embeddings and buffers                                             │
+│ speed       98-136 tok/s estimated · b measures it                                               │
+│ ! incomplete download?                                                                           │
+│                                                                                                  │
+│ context     40960 tokens · KV cache f16                                                          │
+│ layers      all 36 on the GPU                                                                    │
+│ runtime     llama.cpp                                                                            │
+│                                                                                                  │
+╰ 2 more lines · Enter opens it ───────────────────────────────────────────────────────────────────╯
+ Enter open  a add to lock  t test  D remove  Space mark  b bench  c copy command  ? all keys
+
+140x40
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                                                                            ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                                                                 ←→ ctx auto  r runtime auto  g GPU auto
+╭ models · 1 of 2 ────────────────────────────────── s sort fit · f show unused ╮╭ qwen3-8b ───────────────────────────────────────────────╮
+│  FIT       MODEL                QUANT      SIZE   CTX   GPU     TOK/S  USED   ││ ✓ Fits on RTX 3090 (pretend)                            │
+│ ▌● GPU     qwen3-8b             Q4_K_M      4.9   40k  11.3    98-136 never   ││ qwen3 · 8.2B params · Q4_K_M · trained ctx 40k · path   │
+│                                                                               ││ models.lock not there yet: a adds it, then 3 serves it  │
+│                                                                               ││ used        never through loadmaster                    │
+│                                                                               ││ on disk     4.9 GiB · 120.0 GiB free                    │
+│                                                                               ││ tested      not yet · t tests it                        │
+│                                                                               ││                                                         │
+│                                                                               ││ GPU memory  11.3 GiB of 23.5 GiB budget                 │
+│                                                                               ││ ███████████▓▓▓▓▓▓▓▓▓▓▓▓▓▒++░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│                                                                               ││ 0           5          10          15          23.5 GiB │
+│                                                                               ││ █ weights 4.6  ▓ KV 5.6  ▒ compute 0.3  + headroom 0.8  │
+│                                                                               ││ ░ free 12.2 GiB                                         │
+│                                                                               ││ host RAM    0.4 GiB for token embeddings and buffers    │
+│                                                                               ││ speed       98-136 tok/s estimated · b measures it      │
+│                                                                               ││ ! incomplete download?                                  │
+│                                                                               ││                                                         │
+│                                                                               ││ context     40960 tokens · KV cache f16                 │
+│                                                                               ││ layers      all 36 on the GPU                           │
+│                                                                               ││ runtime     llama.cpp                                   │
+│                                                                               ││                                                         │
+│                                                                               ││ launch command · c copies it                            │
+│                                                                               ││ llama-server -m /home/ana/models/Qwen3-8B-Q4_K_M.gguf   │
+│                                                                               ││   -c 40960 -ngl 37 -fa on -np 1 --jinja                 │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+╰ no request in 30 days · 5.0 GiB · sizes in GiB ───────────────────────────────╯╰─────────────────────────────────────────────────────────╯
+ Enter open  a add to lock  t test  D remove  Space mark  b bench  c copy command  i alternatives  U clean up  / filter  ? all keys

@@ -26,7 +26,7 @@ expression: all
 │ │                                                                          │ │
 ╰ │                                                                          │─╯
  ✗╰ Esc close ───────────────────────────────────────────────────────────────╯ll
- Enter open  a add to lock  b bench  c copy command  Space mark  ? all keys
+ Enter open  a add to lock  t test  D remove  Space mark  b bench  ? all keys
 
 100x30
  loadmaster   1 Find  [2 Library]  3 Serve   4 History                                    ○ stopped
@@ -58,7 +58,7 @@ expression: all
 │ │                                                                                              │ │
 ╰─│                                                                                              │─╯
  ✗╰ Esc close ───────────────────────────────────────────────────────────────────────────────────╯ll
- Enter open  a add to lock  b bench  c copy command  Space mark  U clean up  / filter  ? all keys
+ Enter open  a add to lock  t test  D remove  Space mark  b bench  c copy command  ? all keys
 
 140x40
  loadmaster   1 Find  [2 Library]  3 Serve   4 History                                                                            ○ stopped
@@ -75,7 +75,7 @@ expression: all
 │             │                                                                                                              │headroom 0.8 │
 │             │                                                                                                              │             │
 │             │                                                                                                              │d buffers    │
-│             │                                                                                                              │sures it     │
+│             │                                                                                                              │ures it      │
 │             │                                                                                                              │             │
 │             │                                                                                                              │             │
 │             │                                                                                                              │             │
@@ -100,4 +100,4 @@ expression: all
 │             │                                                                                                              │             │
 ╰ sizes in GiB╰ Esc close ───────────────────────────────────────────────────────────────────────────────────────────────────╯─────────────╯
  ✗ the server did not start (exit status: 3); its log is /home/ana/.loadmaster/logs/up.log, and it says that another program has the port
- Enter open  a add to lock  b bench  c copy command  Space mark  U clean up  / filter  Q print and quit  ? all keys
+ Enter open  a add to lock  t test  D remove  Space mark  b bench  c copy command  i alternatives  U clean up  / filter  ? all keys

@@ -62,7 +62,8 @@ fn text(o: &Output) -> (String, String) {
 #[test]
 fn bench_measures_two_context_sizes_and_stores_them() {
     let home = tempfile::tempdir().unwrap();
-    let rt = runtime(home.path(), "");
+    // It takes a time to load that one decimal shows.
+    let rt = runtime(home.path(), "--load-delay 0.2");
     // The memory bandwidth of the card is what `plan` estimates speed from.
     let mut card = FakeHw::rtx_4090();
     card.0.gpus[0].bandwidth_bytes_s = Some(1_008_000_000_000);

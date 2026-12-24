@@ -196,7 +196,7 @@ pub struct Stat {
 impl Stat {
     /// The mean of the samples; `None` when the number was never known.
     pub fn mean(&self) -> Option<f64> {
-        (self.n > 0).then(|| self.sum / self.n as f64)
+        (self.n > 0).then_some(self.sum / self.n as f64)
     }
 }
 
@@ -233,15 +233,15 @@ pub struct Summary {
 impl Summary {
     /// Mean generation speed: tokens over seconds of generation.
     pub fn tok_s(&self) -> Option<f64> {
-        (self.gen_seconds > 0.0).then(|| self.timed_tokens as f64 / self.gen_seconds)
+        (self.gen_seconds > 0.0).then_some(self.timed_tokens as f64 / self.gen_seconds)
     }
 
     pub fn ttft_ms(&self) -> Option<f64> {
-        (self.ttft_count > 0).then(|| self.ttft_seconds / self.ttft_count as f64 * 1000.0)
+        (self.ttft_count > 0).then_some(self.ttft_seconds / self.ttft_count as f64 * 1000.0)
     }
 
     pub fn load_seconds(&self) -> Option<f64> {
-        (self.timed_loads > 0).then(|| self.load_ms as f64 / self.timed_loads as f64 / 1000.0)
+        (self.timed_loads > 0).then_some(self.load_ms as f64 / self.timed_loads as f64 / 1000.0)
     }
 }
 

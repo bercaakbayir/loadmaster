@@ -27,7 +27,7 @@ would need maintaining (a scheduled refresh, reviews) and would always lag new r
 - **Size before headers.** A repo's file list rules out quants bigger than the machine can
   hold; headers (5-15 MB each) are fetched only for the rest, biggest model first, stopping
   once `--limit` models fit on the GPU.
-- **Ranking:** fits on the GPU, then with offload; then parameter count descending (a rough
+- **Ranking** (replaced by the score of ADR 0035)**:** fits on the GPU, then with offload; then parameter count descending (a rough
   proxy for quality); then the Hub's order.
 - **Planning reuses `plan hf://org/repo`** (`plan_repo_quants`), so a suggestion and its
   `exact plan` command agree.

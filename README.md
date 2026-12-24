@@ -78,19 +78,18 @@ can paste any of them without a GPU or a download. The `probe` and `report` outp
 loadmaster's fake runtime, so their numbers are illustrative.
 
 **Not sure what to run?** `suggest` searches the Hugging Face Hub for models that run here,
-best fit first ([docs/suggest.md](docs/suggest.md)):
+best score first ([docs/suggest.md](docs/suggest.md)):
 
 ```console
 $ lm suggest --pretend "rtx 4090" --ctx 32768
 Models for RTX 4090 (pretend), 23.5 GiB usable  ·  llama.cpp  ·  ctx 32768  ·  trending GGUF on Hugging Face
 
-MODEL                                      PARAMS  QUANT            SIZE  FIT      CTX      TOK/S
-unsloth/flint-GGUF                          39.8B  UD-Q3_K_XL   17.2 GiB  ~gpu   32768   ~123-220
-unsloth/Qwen3.6-35B-A3B-GGUF                34.7B  UD-Q4_K_XL   20.8 GiB  ~gpu   32768   ~124-197
-unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF   30.5B  UD-Q5_K_XL   20.2 GiB  ~gpu   32768   ~106-171
-unsloth/Qwen3.8-27B-GGUF                    27.3B  UD-Q6_K      20.5 GiB  ~gpu   32768     ~33-41
+MODEL                                           SCORE  PARAMS  QUANT           SIZE  FIT         CTX     TOK/S  FIT/SPEED/CTX/CAP
+unsloth/gemma-4-26B-A4B-it-GGUF                    72   25.2B  UD-Q5_K_S   17.6 GiB  ~gpu      32768  ~117-162       89/100/80/55
+openbmb/MiniCPM5-15B-A2.5B-GGUF                    70   15.0B  Q8_0        14.9 GiB  ~gpu      32768  ~144-209      100/100/80/49
+unsloth/Qwen3.8-27B-GGUF                           68   27.3B  UD-Q5_K_S   17.5 GiB  ~gpu      32768    ~35-44        90/78/80/56
 ...
-exact plan: loadmaster plan hf://unsloth/flint-GGUF/flint-UD-Q3_K_XL.gguf
+exact plan: loadmaster plan hf://unsloth/gemma-4-26B-A4B-it-GGUF/gemma-4-26B-A4B-it-UD-Q5_K_S.gguf
 ```
 
 Image generation (FLUX, SD3, Wan), speech-to-text and encoder-decoder models are not planned,
@@ -491,7 +490,7 @@ same way tomorrow.
 | `loadmaster plan <model> [--ctx N] [--parallel N\|auto] [--runtime llama.cpp\|vllm\|exl3] [--explain\|--json\|--command]` | Memory budget, the exact launch command, alternatives |
 | `loadmaster plan <model> <model>... [--ctx N] [--offload] [--group NAME]` | Plan models to stay in memory together ([guide](docs/co-residency.md)); `--group` writes them to `models.lock` |
 | `loadmaster plan hf://org/repo[/file.gguf] [--offline]` | The same from Hub headers only; a bare GGUF repo compares every quant |
-| `loadmaster suggest [QUERY] [--kind chat\|vision\|audio\|embed] [--runtime vllm]` | Hub models that run on this machine, best fit first |
+| `loadmaster suggest [QUERY] [--kind chat\|vision\|audio\|embed] [--for speed\|capability] [--runtime vllm]` | Hub models that run on this machine, best score first |
 | `loadmaster pull hf://org/repo[/file.gguf] [--list] [--quant Q] [--yes] [--all-repos]` | The quants of a model with their fit on this machine, then a checked, resumable download into the HF cache ([docs/pull.md](docs/pull.md)) |
 | `loadmaster pull ollama://name[:tag] [--list]` | The same from the Ollama registry, into Ollama's store; no daemon needed |
 | `loadmaster init <names…\|--all>` / `add <model>` | Write `models.lock` with frozen flags and footprints |

@@ -6,19 +6,18 @@
 $ lm suggest --pretend "rtx 4090" --ctx 32768
 Models for RTX 4090 (pretend), 23.5 GiB usable  ·  llama.cpp  ·  ctx 32768  ·  trending GGUF on Hugging Face
 
-MODEL                                        PARAMS  QUANT            SIZE  FIT      CTX      TOK/S
-unsloth/Qwen3.6-35B-A3B-GGUF                  34.7B  UD-Q4_K_XL   20.8 GiB  ~gpu   32768   ~124-196
-openbmb/MiniCPM-V-4.7-35B-A3B-gguf            34.7B  Q4_1         20.3 GiB  ~gpu   32768   ~125-199
-unsloth/Qwen3.8-27B-GGUF                      27.3B  UD-Q5_K_XL   19.4 GiB  ~gpu   32768     ~33-40
-unsloth/gemma-4-26B-A4B-it-GGUF               25.2B  UD-Q5_K_XL   19.8 GiB  ~gpu   32768   ~117-162
-LiquidAI/LFM2.5-24B-A2B-GGUF                  24.0B  Q6_K         18.3 GiB  ~gpu   32768   ~137-231
-JetBrains/Mellum2.1-12B-A2.5B-Thinking-GGUF   12.1B  BF16         22.6 GiB  ~gpu   32768   ~125-173
+MODEL                                           SCORE  PARAMS  QUANT           SIZE  FIT         CTX     TOK/S  FIT/SPEED/CTX/CAP
+unsloth/gemma-4-26B-A4B-it-GGUF                    72   25.2B  UD-Q5_K_S   17.6 GiB  ~gpu      32768  ~117-162       89/100/80/55
+openbmb/MiniCPM5-15B-A2.5B-GGUF                    70   15.0B  Q8_0        14.9 GiB  ~gpu      32768  ~144-209      100/100/80/49
+unsloth/Qwen3.8-27B-GGUF                           68   27.3B  UD-Q5_K_S   17.5 GiB  ~gpu      32768    ~35-44        90/78/80/56
+unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF        67   95.2B  UD-IQ3_XXS  38.6 GiB  ~offload  32768   ~55-104       20/100/80/66
+unsloth/Qwen3.5-9B-GGUF                            66    9.0B  UD-Q8_K_XL  12.1 GiB  ~gpu      32768    ~59-72       100/95/80/43
 
-searched 120 repos · 4 too large · 3 duplicates · 85 by other publishers (--any-publisher) · 1 unreadable · 15 smaller, not needed · 6 gated (set HF_TOKEN)
-exact plan: loadmaster plan hf://unsloth/Qwen3.6-35B-A3B-GGUF/Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf
+searched 120 repos · 1 too large · 2 duplicates · 94 by other publishers (--any-publisher) · 2 unreadable · 7 gated (set HF_TOKEN)
+exact plan: loadmaster plan hf://unsloth/gemma-4-26B-A4B-it-GGUF/gemma-4-26B-A4B-it-UD-Q5_K_S.gguf
 ```
 
-(Captured 2026-10-20; the Hub's list changes daily.)
+(Captured 2026-12-24, cut to five rows; the Hub's list changes daily.)
 
 ## Common uses
 
@@ -26,6 +25,8 @@ exact plan: loadmaster plan hf://unsloth/Qwen3.6-35B-A3B-GGUF/Qwen3.6-35B-A3B-UD
 |---|---|
 | The best models for this machine | `lm suggest` |
 | A family or size | `lm suggest qwen`, `lm suggest 3b`, `lm suggest "gemma 12b"` |
+| Fast models, or the strongest | `lm suggest --for speed`, `lm suggest --for capability` |
+| Why a model has its score | `lm suggest --explain` |
 | Vision, speech-input or embedding models | `lm suggest --kind vision`, `--kind audio`, `--kind embed` |
 | vLLM instead of llama.cpp | `lm suggest --runtime vllm` |
 | A GPU you don't have | `lm suggest --pretend "2x rtx 3090"` |
@@ -34,6 +35,45 @@ exact plan: loadmaster plan hf://unsloth/Qwen3.6-35B-A3B-GGUF/Qwen3.6-35B-A3B-UD
 | Fine-tunes by anyone | `--any-publisher` |
 | No network | `--offline` (reuses the last results) |
 | Scripts | `--json` |
+
+## The score
+
+`SCORE` is one number from 0 to 100 that you can check. It is the weighted mean of four parts,
+which the last column shows in this order:
+
+| Part | 0 | 100 | From |
+|---|---|---|---|
+| FIT | does not fit | all on the GPU, with 15% of the memory free | the plan |
+| SPEED | 5 tok/s | 80 tok/s | the speed estimate at 4k context |
+| CTX | 2,048 tokens | 65,536 tokens | the context of the plan |
+| CAP (capability) | 0.25B parameters | 1,024B parameters | the parameter count and the precision of the quant |
+
+Speed, context and capability count in doublings: from 10 to 20 tok/s is worth as much as from 20
+to 40. With CPU offload, FIT is at most 50.
+
+**CAP is an estimate.** It knows how large a model is and how much its quant loses. It does not
+know how good the answers are, and two models of one size get the same marks. Test a model
+before you depend on it.
+
+`--for` chooses the weights:
+
+| | FIT | SPEED | CTX | CAP |
+|---|---|---|---|---|
+| `balanced` (default) | 15 | 20 | 10 | 55 |
+| `speed` | 15 | 60 | 5 | 20 |
+| `capability` | 10 | 5 | 5 | 80 |
+
+`--explain` prints every input. For `Qwen3.8-27B` above:
+
+- FIT 90, SPEED 78, CTX 80 and CAP 56 give 15% x 90 + 20% x 78 + 10% x 80 + 55% x 56 = 67.9.
+- The score is 68.
+
+A model with no speed estimate (vLLM, embedding models, a GPU with unknown bandwidth) shows `-`
+for SPEED, and the other parts share that weight. A model that does not fit has no score. In
+`--json`, each row has `score`, `score_parts` and `score_inputs`; all three are `null` when it
+does not fit.
+
+The formula and the source of each constant are in [ADR 0035](decisions/0035-score.md).
 
 ## How it works
 
@@ -49,10 +89,12 @@ exact plan: loadmaster plan hf://unsloth/Qwen3.6-35B-A3B-GGUF/Qwen3.6-35B-A3B-UD
    if the smallest is bigger than the GPUs plus free RAM (on a Mac: the RAM free now), the
    repo is skipped without downloading anything else.
 4. **Plan exactly.** The rest are planned from their headers, every quant of a GGUF repo
-   like `lm plan hf://org/repo`, and the best quant kept: the largest that fits entirely on
-   the GPU and still reaches 5 tok/s at 4k context (the fast end of its speed band), else
-   the largest that fits entirely on the GPU, else the smallest that runs with offload.
-   `~gpu` means that quant's size was scaled from another quant's header.
+   like `lm plan hf://org/repo`, and one quant kept: the largest whose score is within 2
+   points of the best score of that repo. The estimates cannot tell quants that close apart,
+   so the more precise one wins. Quants that run entirely on the GPU and reach 5 tok/s at 4k
+   context (the fast end of the speed band) go first, then all that run entirely on the GPU,
+   then those that need offload. `~gpu` means that quant's size was scaled from another
+   quant's header.
 
    The speed floor keeps a quant that fits but crawls from winning: Llama 3.3 70B on
    `192GB-unified@256` fits even at f16, but at under 2 tok/s, so Q4_K_L (about 5 tok/s)
@@ -60,14 +102,13 @@ exact plan: loadmaster plan hf://unsloth/Qwen3.6-35B-A3B-GGUF/Qwen3.6-35B-A3B-UD
    alike, while the weights decide which one crawls. With no bandwidth known (a raw size
    without `@`, or a GPU missing from the catalog) there is no speed, and the largest that
    fits is kept as before. `lm plan hf://org/repo` says when the floor skipped larger quants.
-5. **Rank.** Fits entirely on the GPU first, then with CPU offload; within each, the largest
-   model first, then the Hub's order. Planning goes biggest first and stops once `--limit`
-   models fit on the GPU, since nothing smaller could outrank them.
+5. **Rank.** The best score first. Planning goes biggest first and stops when no model of the
+   next size could score as high as the last row of the table.
 
 ## Cost
 
-- **Network:** a first run downloads roughly 50-150 MB of GGUF headers (a header holds the
-  tokenizer, often 5-15 MB) and takes 10-20 s; vLLM runs read every shard's header and take
+- **Network:** a first run downloads up to 40 GGUF headers (a header holds the
+  tokenizer, often 5-15 MB) and takes about a minute; `--candidates 20` halves that; vLLM runs read every shard's header and take
   longer. Searches are cached for an hour, file lists for a day, headers for good
   (`~/.loadmaster/hf`; delete it to reclaim the space), so repeat runs take seconds.
 - **Rate limits:** anonymous users get 500 Hub API requests per 5 minutes; a run uses about
@@ -76,7 +117,7 @@ exact plan: loadmaster plan hf://unsloth/Qwen3.6-35B-A3B-GGUF/Qwen3.6-35B-A3B-UD
 ## Limits
 
 - **PARAMS is the Hub's count.** For packed formats (NVFP4, some AWQ) it counts packed
-  values, so a 35B model can show as 18B; ranking uses the same number.
+  values, so a 35B model can show as 18B. The score counts the parameters in the header.
 - **Unreadable repos** are counted, not shown: image generation and speech-to-text models
   in GGUF (Whisper, Parakeet), and files using ggml types loadmaster does not know yet (some
   new NVIDIA formats).
@@ -88,4 +129,5 @@ exact plan: loadmaster plan hf://unsloth/Qwen3.6-35B-A3B-GGUF/Qwen3.6-35B-A3B-UD
   so. A search term (`lm suggest 1b`) or `--candidates 100` looks further.
 - exl3 is not searched yet.
 
-Design: [ADR 0014](decisions/0014-suggest-live-search.md).
+Design: [ADR 0014](decisions/0014-suggest-live-search.md), and
+[ADR 0035](decisions/0035-score.md) for the score.

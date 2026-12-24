@@ -12,7 +12,7 @@ use loadmaster_store::quants::quant_in;
 use loadmaster_store::remote_ollama::{Error, MODEL, Manifest, Registry, Remote, Spec};
 
 use super::{
-    Args, Hardware, Listing, Meter, QuantRow, check_fit, hardware, how, pick, reason, size, table,
+    Args, Hardware, Listing, Meter, QuantRow, check_fit, hardware, how, pick, reason, show, size,
     warn_fit,
 };
 use crate::cmd::plan::{RepoRow, best_fit, plan_row};
@@ -50,6 +50,7 @@ pub(super) fn run(args: &Args, spec: &Spec) -> anyhow::Result<ExitCode> {
                 serde_json::to_string_pretty(&serde_json::json!({
                     "repo": format!("ollama://{}", spec.name),
                     "hardware": hw.label,
+                    "for": hw.goal,
                     "quants": listing.rows,
                     "warnings": listing.warnings,
                     "skipped": listing
@@ -60,7 +61,7 @@ pub(super) fn run(args: &Args, spec: &Spec) -> anyhow::Result<ExitCode> {
                 }))?
             );
         } else {
-            crate::ui::print(&table(&listing));
+            show(args, &listing);
         }
         return Ok(ExitCode::SUCCESS);
     }
@@ -224,6 +225,7 @@ pub(super) fn list(registry: &Registry, spec: &Spec, hw: &Hardware) -> anyhow::R
                     tag: tag.clone(),
                 })
             });
+            let score = row.score(hw.goal);
             let shown = QuantRow {
                 repo: spec.name.clone(),
                 revision: m
@@ -241,6 +243,8 @@ pub(super) fn list(registry: &Registry, spec: &Spec, hw: &Hardware) -> anyhow::R
                 recommended: false,
                 on_disk,
                 tags: m.tags.clone(),
+                fields: score.as_ref().into(),
+                score,
             };
             rows.push((row, shown, !completes && remote.unloadable.is_none()));
         }
@@ -252,7 +256,7 @@ pub(super) fn list(registry: &Registry, spec: &Spec, hw: &Hardware) -> anyhow::R
         .filter(|(_, (_, _, eligible))| *eligible)
         .map(|(i, (r, _, _))| (i, r.clone()))
         .unzip();
-    if let Some(best) = best_fit(&candidates) {
+    if let Some(best) = best_fit(&candidates, hw.goal) {
         rows[index[best]].1.recommended = true;
     }
     let rows: Vec<QuantRow> = rows.into_iter().map(|(_, r, _)| r).collect();

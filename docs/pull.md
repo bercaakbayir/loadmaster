@@ -7,10 +7,10 @@ downloads the one you pick.
 $ lm pull hf://unsloth/Qwen3-8B-GGUF --pretend "rtx 4090"
 Qwen3 8B  ·  3 quants  ·  RTX 4090 (pretend), 23.5 GiB usable
 
-#  FILE                       SIZE  FIT                                TOK/S
-1  Qwen3-8B-Q4_K_M.gguf    4.7 GiB  ✓ gpu                             ~65-81
-2  Qwen3-8B-Q8_0.gguf      8.1 GiB  ✓ ~gpu                            ~53-64  ← recommended
-3  Qwen3-8B-BF16.gguf     30.4 GiB  ✗ ~needs 9.2 GiB more GPU memory       -
+#  SCORE  FILE                       SIZE  FIT                                 TOK/S  FIT/SPEED/CTX/CAP
+1     66  Qwen3-8B-Q4_K_M.gguf    4.7 GiB  ✓ gpu                              ~66-83      100/100/86/41
+2     67  Qwen3-8B-Q8_0.gguf      8.1 GiB  ✓ ~gpu                             ~53-65      100/100/86/42  ← recommended
+3      -  Qwen3-8B-BF16.gguf     30.4 GiB  ✗ ~needs 9.2 GiB more GPU memory        -                  -
 
 ~ = planned from the Q4_K_M header, scaled to that file's size
 Download which quant? [1-3, Enter = 2 (recommended), q = quit]:
@@ -41,8 +41,15 @@ Download which quant? [1-3, Enter = 2 (recommended), q = quit]:
   quant) and scales it to the size of each other file. This is the same table that
   `lm plan hf://org/repo` prints.
 - **TOK/S** is the speed estimate of `plan` at the planned context ([speed.md](speed.md)).
-- **`← recommended`** is the quant `plan` calls the best fit: the largest that runs entirely
-  on the GPU at a usable speed.
+- **SCORE** is from 0 to 100, and the last column shows its parts: fit, speed, context and
+  capability. For row 2: 15% x 100 + 20% x 100 + 10% x 86 + 55% x 42 = 66.7, so 67.
+  `--for speed` and `--for capability` change the weights, and `--explain` shows every input.
+  A quant that does not fit has no score. A narrow terminal shows the score without its parts.
+  What each part means: [suggest.md](suggest.md#the-score).
+- **`← recommended`** is the largest quant whose score is within 2 points of the best. The
+  estimates cannot tell quants that close apart. A quant that needs CPU offload, or that is
+  under 5 tok/s, is recommended only when no other quant fits. With `--for balanced` it is the
+  quant that `plan` calls the best fit.
 - **`on disk`** marks a quant that is already in the Hugging Face hub cache.
 - **`--all-repos`** adds the other GGUF repos that quantize the same base model (the 12
   most downloaded). Each repo costs one file list and one header. A repo that cannot be
@@ -82,19 +89,23 @@ run `hf auth login`). Without a token, `pull` says that `HF_TOKEN` is not set.
 {
   "repo": "unsloth/Qwen3-8B-GGUF",
   "hardware": "RTX 4090 (pretend), 23.5 GiB usable",
+  "for": "balanced",
   "quants": [
     {
       "repo": "unsloth/Qwen3-8B-GGUF", "revision": "<commit>",
       "file": "Qwen3-8B-Q4_K_M.gguf", "quant": "Q4_K_M", "size_bytes": 5027783488,
       "fit": "gpu", "exact": true, "tok_s_x10": [650, 810],
-      "recommended": false, "on_disk": true
+      "recommended": false, "on_disk": true,
+      "score": 66,
+      "score_parts": {"fit": 100, "speed": 100, "context": 86, "capability": 41},
+      "score_inputs": {"params": 8190735360, "bits_x100": 489, "...": "..."}
     }
   ],
   "skipped": []
 }
 ```
 
-A quant that does not fit has `"fit": "no"` and a `"reason"`.
+A quant that does not fit has `"fit": "no"`, a `"reason"`, and `null` for the three score fields.
 
 A finished pull prints the result:
 
@@ -146,7 +157,7 @@ llama3.2  ·  63 tags, 60 models  ·  RTX 4090 (pretend), 23.5 GiB usable
   download.
 - **`~`** marks an estimate, as above. `pull` reads one header per group of tags that differ
   only in the quant.
-- **`← recommended`** is the largest that runs on the GPU at a usable speed. A `text` or
+- **`← recommended`** is chosen by score, as above. A `text` or
   `base` tag (it completes text, it does not chat) and a model that only Ollama runs are
   never recommended.
 - A tag with no GGUF file (a cloud model, or Ollama's own format) is named under the table.

@@ -60,7 +60,7 @@ enum Command {
     },
     /// Compute the memory budget and the exact launch command for a model.
     Plan(PlanArgs),
-    /// Search the Hugging Face Hub for models that run on this machine, best fit first.
+    /// Search the Hugging Face Hub for models that run on this machine, best score first.
     Suggest(SuggestArgs),
     /// Scan, plan the chosen models, and write models.lock.
     Init(InitArgs),
@@ -395,6 +395,12 @@ struct SuggestArgs {
     /// Which models the Hub lists first.
     #[arg(long, value_enum, default_value_t = SuggestSort::Trending)]
     sort: SuggestSort,
+    /// What the score favours: the weights of its parts.
+    #[arg(long = "for", value_enum, default_value_t = For::Balanced)]
+    goal: For,
+    /// Show every input of each score.
+    #[arg(long)]
+    explain: bool,
     /// Rows to show.
     #[arg(long, default_value_t = 10)]
     limit: usize,
@@ -423,6 +429,24 @@ enum SuggestKind {
     Vision,
     Audio,
     Embed,
+}
+
+/// What a score favours (`--for`).
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum For {
+    Balanced,
+    Speed,
+    Capability,
+}
+
+impl From<For> for loadmaster_plan::score::Goal {
+    fn from(f: For) -> Self {
+        match f {
+            For::Balanced => Self::Balanced,
+            For::Speed => Self::Speed,
+            For::Capability => Self::Capability,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]

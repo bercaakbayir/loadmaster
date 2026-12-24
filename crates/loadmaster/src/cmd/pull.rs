@@ -7,6 +7,7 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use loadmaster_plan::score::{Fields, Goal, Score};
 use loadmaster_plan::{PlanRequest, explain};
 use loadmaster_store::pull::{self, hf};
 use loadmaster_store::quants::{find_quant, repo_quants};
@@ -14,6 +15,7 @@ use loadmaster_store::remote::{self, Hub, Search, Spec};
 use serde::Serialize;
 
 use super::plan::{RepoRow, best_fit, plan_repo_quants};
+use super::score_table::{self, Column};
 
 #[path = "pull_ollama.rs"]
 mod ollama;
@@ -52,6 +54,12 @@ pub struct Args {
     /// Context length to check the fit at. Default: the largest that fits.
     #[arg(long)]
     ctx: Option<u32>,
+    /// What the score favours: the weights of its parts.
+    #[arg(long = "for", value_enum, default_value_t = crate::For::Balanced)]
+    goal: crate::For,
+    /// Show every input of each score under the list.
+    #[arg(long)]
+    explain: bool,
     #[arg(long)]
     json: bool,
     #[command(flatten)]
@@ -74,6 +82,8 @@ impl Args {
             yes: false,
             gpu,
             ctx,
+            goal: crate::For::Balanced,
+            explain: false,
             json: false,
             hw,
         }
@@ -108,6 +118,10 @@ pub(crate) struct QuantRow {
     /// Ollama: every tag that names this model (`file` is the first).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) tags: Vec<String>,
+    #[serde(flatten)]
+    fields: Fields,
+    #[serde(skip)]
+    pub(crate) score: Option<Score>,
 }
 
 pub(crate) struct Listing {
@@ -149,6 +163,7 @@ impl QuantRow {
 }
 
 struct Hardware {
+    goal: Goal,
     snap: loadmaster_hw::HwSnapshot,
     gpu: loadmaster_hw::Gpu,
     req: PlanRequest,
@@ -170,6 +185,7 @@ fn hardware(args: &Args) -> anyhow::Result<Hardware> {
         ..PlanRequest::default()
     };
     Ok(Hardware {
+        goal: args.goal.into(),
         snap,
         gpu,
         req,
@@ -245,6 +261,7 @@ fn run_hf(args: &Args, hub: &Hub, spec: &Spec) -> anyhow::Result<ExitCode> {
                 serde_json::to_string_pretty(&serde_json::json!({
                     "repo": spec.repo,
                     "hardware": hw.label,
+                    "for": hw.goal,
                     "quants": listing.rows,
                     "skipped": listing
                         .skipped
@@ -254,7 +271,7 @@ fn run_hf(args: &Args, hub: &Hub, spec: &Spec) -> anyhow::Result<ExitCode> {
                 }))?
             );
         } else {
-            crate::ui::print(&table(&listing));
+            show(args, &listing);
         }
         return Ok(ExitCode::SUCCESS);
     }
@@ -284,7 +301,7 @@ fn pick(args: &Args, listing: &Listing, model: &str) -> anyhow::Result<usize> {
             "--json cannot ask which quant to download; add --list, --quant <QUANT> or --yes"
         );
     }
-    crate::ui::print(&table(listing));
+    show(args, listing);
     ask(listing.rows.len(), recommended)
 }
 
@@ -380,6 +397,7 @@ fn list(
             }
         }
         rows.extend(plan.rows.iter().map(|r| {
+            let score = r.score(hw.goal);
             (
                 r.clone(),
                 QuantRow {
@@ -395,6 +413,8 @@ fn list(
                     recommended: false,
                     on_disk: on_disk(cache, repo, &r.file),
                     tags: Vec::new(),
+                    fields: score.as_ref().into(),
+                    score,
                 },
             )
         }));
@@ -404,7 +424,7 @@ fn list(
         (a.size_bytes, &a.repo, &a.file).cmp(&(b.size_bytes, &b.repo, &b.file))
     });
     let (planned, mut rows): (Vec<RepoRow>, Vec<QuantRow>) = rows.into_iter().unzip();
-    if let Some(best) = best_fit(&planned) {
+    if let Some(best) = best_fit(&planned, hw.goal) {
         rows[best].recommended = true;
     }
     let repos = {
@@ -467,51 +487,53 @@ fn on_disk(cache: &Path, repo: &str, file: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn table(l: &Listing) -> String {
+/// Print the list, and with `--explain` how each score was made.
+fn show(args: &Args, l: &Listing) {
+    let mut out = table(l, crate::ui::columns(std::io::stdout()));
+    if args.explain {
+        for (name, r) in l.names.iter().zip(&l.rows) {
+            out.push_str(&score_table::explain(name, r.score.as_ref()));
+        }
+    }
+    crate::ui::print(&out);
+}
+
+/// The list as a table. A terminal of `width` columns that is too narrow for the score parts
+/// gets the total only, and a note.
+fn table(l: &Listing, width: Option<usize>) -> String {
     let style = crate::ui::style();
-    let (fit, tok_s) = (QuantRow::fit_text, QuantRow::speed_text);
-    let width = |cells: &dyn Fn(&QuantRow) -> String, min: usize| {
-        l.rows
-            .iter()
-            .map(|r| cells(r).chars().count())
-            .max()
-            .unwrap_or(0)
-            .max(min)
+    let col = |head: &str, right: bool, cell: &dyn Fn(usize, &QuantRow) -> String| {
+        let cells: Vec<String> = l.rows.iter().enumerate().map(|(i, r)| cell(i, r)).collect();
+        Column::new(head, right, cells)
     };
-    let nw = l
-        .names
-        .iter()
-        .map(|n| n.chars().count())
-        .max()
-        .unwrap_or(0)
-        .max(4);
-    let (fw, tw) = (width(&fit, 3), width(&tok_s, 5));
-    let iw = l.rows.len().to_string().len();
+    let mut cols = vec![
+        col("#", true, &|i, _| (i + 1).to_string()),
+        col("SCORE", true, &|_, r| {
+            score_table::score_cell(r.score.as_ref())
+        }),
+        col(l.column, false, &|i, _| l.names[i].clone()),
+        col("SIZE", true, &|_, r| size(r.size_bytes)),
+        col("FIT", false, &|_, r| r.fit_text()),
+        col("TOK/S", true, &|_, r| r.speed_text()),
+        col(score_table::PARTS, true, &|_, r| {
+            score_table::parts_cell(r.score.as_ref())
+        }),
+        col("", false, &|_, r| {
+            match (r.recommended, r.on_disk) {
+                (true, true) => "← recommended, on disk",
+                (true, false) => "← recommended",
+                (false, true) => "on disk",
+                (false, false) => "",
+            }
+            .to_owned()
+        }),
+    ];
+    let hidden = score_table::drop_parts(&mut cols, width);
     let mut out = format!("{}  ·  {}  ·  {}\n\n", style.bold(&l.title), l.count, l.hw);
-    out.push_str(
-        format!(
-            "{:>iw$}  {:<nw$}  {:>9}  {:<fw$}  {:>tw$}",
-            "#", l.column, "SIZE", "FIT", "TOK/S"
-        )
-        .trim_end(),
-    );
+    out.push_str(&Column::line(&cols, None));
     out.push('\n');
     for (i, r) in l.rows.iter().enumerate() {
-        let line = format!(
-            "{:>iw$}  {:<nw$}  {:>9}  {:<fw$}  {:>tw$}",
-            i + 1,
-            l.names[i],
-            size(r.size_bytes),
-            fit(r),
-            tok_s(r)
-        );
-        let marks = match (r.recommended, r.on_disk) {
-            (true, true) => "  ← recommended, on disk",
-            (true, false) => "  ← recommended",
-            (false, true) => "  on disk",
-            (false, false) => "",
-        };
-        let line = format!("{}{marks}", line.trim_end());
+        let line = Column::line(&cols, Some(i));
         if r.recommended {
             out.push_str(&style.bold(&line));
         } else if r.fit == "no" {
@@ -522,6 +544,10 @@ fn table(l: &Listing) -> String {
         out.push('\n');
     }
     out.push('\n');
+    if let Some(note) = hidden {
+        out.push_str(&style.dim(&note));
+        out.push('\n');
+    }
     if let Some(base) = &l.estimated_from {
         out.push_str(&style.dim(&format!(
             "~ = planned from the {base} header, scaled to that file's size\n"

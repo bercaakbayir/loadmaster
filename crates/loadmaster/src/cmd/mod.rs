@@ -17,6 +17,7 @@ pub mod pull;
 pub mod report;
 pub mod rm;
 pub mod scan;
+mod score_table;
 pub mod serve;
 pub mod status;
 pub mod suggest;

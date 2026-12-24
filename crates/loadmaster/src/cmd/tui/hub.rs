@@ -61,6 +61,8 @@ impl App {
             ctx: self.settings.ctx(),
             gpu: self.settings.gpu().to_owned(),
             sort: crate::SuggestSort::Trending,
+            goal: crate::For::Balanced,
+            explain: false,
             limit: 25,
             candidates: 40,
             all: true,
@@ -212,7 +214,7 @@ impl App {
                 }
                 None => {
                     lines.push(Line::from(Span::styled(
-                        "  Find models on the Hub that run on this machine, best fit first.",
+                        "  Find models on the Hub that run on this machine, best score first.",
                         bold(pal::TEXT),
                     )));
                     lines.push(Line::from(Span::styled(

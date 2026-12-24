@@ -241,6 +241,13 @@ fn the_list_shows_every_quant_with_fit_speed_and_marks_and_downloads_nothing() {
     );
     assert!(out.contains("TOK/S") && q8.contains(" ~"), "{out}");
     assert!(!out.contains("on disk"), "{out}");
+    assert!(
+        out.contains("SCORE") && out.contains("FIT/SPEED/CTX/CAP"),
+        "{out}"
+    );
+    let (_, why, _) = r.run(&[&["pull", QWEN, "--list", "--explain"], &RTX[..]].concat());
+    assert!(why.contains("bits per weight"), "{why}");
+    assert!(why.contains("no score: it does not fit"), "{why}");
 
     let (code, out, err) = r.run(&[&["pull", QWEN, "--list", "--json"], &RTX[..]].concat());
     assert_eq!(code, Some(0), "{out}{err}");
@@ -257,6 +264,17 @@ fn the_list_shows_every_quant_with_fit_speed_and_marks_and_downloads_nothing() {
     assert_eq!(q[1]["recommended"], true);
     assert_eq!(q[2]["fit"], "no");
     assert!(q[2]["reason"].as_str().unwrap().starts_with("needs "));
+    for row in &q[..2] {
+        assert!(row["score"].as_u64().unwrap() <= 100, "{out}");
+        for part in ["fit", "speed", "context", "capability"] {
+            assert!(row["score_parts"][part].as_u64().unwrap() <= 100, "{out}");
+        }
+    }
+    assert!(
+        q[2]["score"].is_null() && q[2]["score_parts"].is_null(),
+        "{out}"
+    );
+    assert_eq!(v["for"], "balanced");
     assert_eq!(q[2]["on_disk"], false);
 
     assert!(downloads(&hub).is_empty(), "{:?}", downloads(&hub));

@@ -1,5 +1,6 @@
 use std::process::ExitCode;
 
+use loadmaster_plan::score::{Goal, Inputs, Score};
 use loadmaster_plan::{Error, PlanRequest, explain, speed::Speed};
 use serde::Serialize;
 
@@ -87,6 +88,15 @@ pub(crate) struct RepoRow {
     /// `gpu` or `host`: the budget that is exceeded when it does not fit.
     #[serde(skip)]
     pub(crate) limit: Option<&'static str>,
+    /// What its score is made from (ADR 0035), when it fits.
+    #[serde(skip)]
+    pub(crate) rated: Option<Inputs>,
+}
+
+impl RepoRow {
+    pub(crate) fn score(&self, goal: Goal) -> Option<Score> {
+        self.rated.as_ref().map(|i| i.score(goal))
+    }
 }
 
 /// Every GGUF quant of a Hub repo planned on this hardware: the base quant (Q4_K_M, else
@@ -104,16 +114,26 @@ pub(crate) struct RepoPlan {
 /// quant crawls.
 pub(crate) const MIN_TOK_S: u32 = 5;
 
-/// The largest quant that runs entirely on the GPU at a usable speed (the fast end of its 4k
-/// band at least [`MIN_TOK_S`]), else the largest on the GPU, else the smallest that runs at
-/// all. A quant with no speed estimate is judged on fit alone. 4k, not the planned context:
-/// a long KV cache slows every quant alike, while the weights decide which one crawls.
-pub(crate) fn best_fit(rows: &[RepoRow]) -> Option<usize> {
+/// Scores this close are the same: the estimates behind them cannot tell two quants of one
+/// model apart, so the larger (more precise) one wins.
+pub(crate) const SAME_SCORE: u32 = 2;
+
+/// The quant to recommend, from rows sorted smallest first: the largest whose score is within
+/// [`SAME_SCORE`] points of the best. Quants that run entirely on the GPU at a usable speed
+/// (the fast end of the 4k band at least [`MIN_TOK_S`]) go first, then all on the GPU, then
+/// all that run. 4k, not the planned context: a long KV cache slows every quant alike, while
+/// the weights decide which one crawls.
+pub(crate) fn best_fit(rows: &[RepoRow], goal: Goal) -> Option<usize> {
     let usable = |r: &RepoRow| r.short_tok_s_x10.is_none_or(|(_, hi)| hi >= MIN_TOK_S * 10);
-    rows.iter()
-        .rposition(|r| r.fit == "gpu" && usable(r))
-        .or_else(|| rows.iter().rposition(|r| r.fit == "gpu"))
-        .or_else(|| rows.iter().position(|r| r.fit != "no"))
+    let scores: Vec<Option<u32>> = rows.iter().map(|r| Some(r.score(goal)?.total)).collect();
+    let pick = |among: &dyn Fn(&RepoRow) -> bool| {
+        let of = |i: usize| scores[i].filter(|_| among(&rows[i]));
+        let top = (0..rows.len()).filter_map(of).max()?;
+        (0..rows.len()).rfind(|&i| of(i).is_some_and(|s| s + SAME_SCORE >= top))
+    };
+    pick(&|r| r.fit == "gpu" && usable(r))
+        .or_else(|| pick(&|r| r.fit == "gpu"))
+        .or_else(|| pick(&|_| true))
 }
 
 /// One row of a quant table: `m` planned on this hardware. Also the plan's warnings, when
@@ -129,7 +149,7 @@ pub(crate) fn plan_row(
     gpu: &loadmaster_hw::Gpu,
     req: &PlanRequest,
 ) -> anyhow::Result<(RepoRow, Option<Vec<loadmaster_plan::Warning>>)> {
-    let row = |fit, ctx, kv, gpu_bytes, short_by, speed: Option<&Speed>, limit| RepoRow {
+    let row = |fit, ctx, kv, gpu_bytes, short_by, speed: Option<&Speed>, limit, rated| RepoRow {
         quant: quant.to_owned(),
         file: file.to_owned(),
         size_bytes,
@@ -142,6 +162,7 @@ pub(crate) fn plan_row(
         tok_s_x10: speed.and_then(|s| s.at.last()).map(|a| a.tok_s_x10),
         short_tok_s_x10: speed.and_then(|s| s.at.first()).map(|a| a.tok_s_x10),
         limit,
+        rated,
     };
     Ok(match loadmaster_plan::plan(m, snap, gpu, req) {
         Ok(p) => (
@@ -157,6 +178,7 @@ pub(crate) fn plan_row(
                 None,
                 p.speed.as_ref(),
                 None,
+                Some(Inputs::new(m, &p)),
             ),
             Some(p.warnings),
         ),
@@ -169,6 +191,7 @@ pub(crate) fn plan_row(
                 Some(n.short_by),
                 None,
                 Some(n.limit),
+                None,
             ),
             None,
         ),
@@ -278,7 +301,7 @@ fn repo_table(
         );
     } else {
         let style = crate::ui::style();
-        let pick = best_fit(&rows);
+        let pick = best_fit(&rows, Goal::Balanced);
         let fit_cell = |r: &RepoRow| {
             let est = if r.exact { "" } else { "~" };
             match r.short_by {
@@ -367,7 +390,9 @@ fn repo_table(
         }
         if let Some(p) = pick
             && let Some(short) = rows[p].short_tok_s_x10
-            && rows[p + 1..].iter().any(|r| r.fit == "gpu")
+            && rows[p + 1..].iter().any(|r| {
+                r.fit == "gpu" && r.short_tok_s_x10.is_some_and(|(_, hi)| hi < MIN_TOK_S * 10)
+            })
         {
             out.push_str(&style.dim(&format!(
                 "best fit: {} at {} with 4k context; larger quants fit but run under {MIN_TOK_S} tok/s\n",
@@ -395,9 +420,9 @@ fn repo_table(
 mod tests {
     use super::*;
 
-    #[test]
-    fn best_fit_skips_quants_that_fit_but_crawl() {
-        let row = |quant: &str, fit, short_tok_s_x10| RepoRow {
+    /// A 70B model's quant with its fit and its speed at 4k context.
+    fn row(quant: &str, bits_x100: u32, fit: &'static str, tok_s: Option<(u32, u32)>) -> RepoRow {
+        RepoRow {
             quant: quant.into(),
             file: format!("{quant}.gguf"),
             size_bytes: 0,
@@ -409,38 +434,68 @@ mod tests {
             exact: false,
             // At the planned context every quant may crawl; only the 4k speed is judged.
             tok_s_x10: Some((10, 20)),
-            short_tok_s_x10,
+            short_tok_s_x10: tok_s,
             limit: None,
-        };
+            rated: (fit != "no").then(|| Inputs {
+                full_gpu: fit == "gpu",
+                gpu_share_pct: if fit == "gpu" { 100 } else { 60 },
+                needed_bytes: 1,
+                budget_bytes: 2,
+                fills_budget: false,
+                tok_s_x10: tok_s,
+                speed_at: Some(4096),
+                ctx: 8192,
+                embedding: false,
+                params: 70_000_000_000,
+                bits_x100,
+            }),
+        }
+    }
+
+    #[test]
+    fn best_fit_skips_quants_that_fit_but_crawl() {
+        let best = |rows: &[RepoRow]| best_fit(rows, Goal::Balanced);
         // Llama-3.3-70B-like on 192 GB at 256 GB/s: f16 fits but crawls.
         let rows = [
-            row("Q4_K_M", "gpu", Some((50, 58))),
-            row("Q6_K", "gpu", Some((37, 43))),
-            row("Q8_0", "gpu", Some((29, 33))),
-            row("F16", "gpu", Some((15, 18))),
+            row("Q4_K_M", 489, "gpu", Some((50, 58))),
+            row("Q6_K", 656, "gpu", Some((37, 43))),
+            row("Q8_0", 850, "gpu", Some((29, 33))),
+            row("F16", 1600, "gpu", Some((15, 18))),
         ];
-        assert_eq!(best_fit(&rows), Some(0));
-        // Nothing reaches the floor: the largest that fits, as before.
-        assert_eq!(best_fit(&rows[1..]), Some(2));
+        assert_eq!(best(&rows), Some(0));
+        // Nothing reaches the floor: the largest that fits.
+        assert_eq!(best(&rows[1..]), Some(2));
         // The fast end decides: 4.0-5.0 tok/s is usable.
         let rows = [
-            row("Q4_K_M", "gpu", Some((60, 70))),
-            row("Q8_0", "gpu", Some((40, 50))),
+            row("Q4_K_M", 489, "gpu", Some((60, 70))),
+            row("Q8_0", 850, "gpu", Some((40, 50))),
         ];
-        assert_eq!(best_fit(&rows), Some(1));
-        // No speed estimate: the largest on the GPU, unchanged.
+        assert_eq!(best(&rows), Some(1));
+        // No speed estimate: the largest on the GPU.
         let rows = [
-            row("Q4_K_M", "gpu", None),
-            row("Q8_0", "gpu", None),
-            row("F16", "offload", None),
+            row("Q4_K_M", 489, "gpu", None),
+            row("Q8_0", 850, "gpu", None),
+            row("F16", 1600, "offload", None),
         ];
-        assert_eq!(best_fit(&rows), Some(1));
-        // Nothing on the GPU: the smallest that runs with offload, whatever its speed.
+        assert_eq!(best(&rows), Some(1));
+        // Nothing on the GPU: what runs with offload, by its score.
         let rows = [
-            row("Q2_K", "no", None),
-            row("Q4_K_M", "offload", Some((10, 20))),
-            row("Q8_0", "offload", Some((60, 70))),
+            row("Q2_K", 335, "no", None),
+            row("Q4_K_M", 489, "offload", Some((200, 220))),
+            row("Q8_0", 850, "offload", Some((60, 70))),
         ];
-        assert_eq!(best_fit(&rows), Some(1));
+        assert_eq!(best(&rows), Some(1));
+        assert_eq!(best(&rows[..1]), None);
+    }
+
+    #[test]
+    fn the_goal_moves_the_pick() {
+        let rows = [
+            row("Q2_K", 335, "gpu", Some((200, 220))),
+            row("Q8_0", 850, "gpu", Some((100, 120))),
+        ];
+        assert_eq!(best_fit(&rows, Goal::Speed), Some(0));
+        assert_eq!(best_fit(&rows, Goal::Balanced), Some(1));
+        assert_eq!(best_fit(&rows, Goal::Capability), Some(1));
     }
 }

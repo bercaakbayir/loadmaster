@@ -631,7 +631,7 @@ fn suggest_ranks_what_fits_and_explains_what_it_skipped() {
     assert_eq!(code, Some(0), "{out}{err}");
     let rows = table_rows(&out);
     assert_eq!(rows.len(), 3, "{out}");
-    // Biggest first: gemma 12B, qwen3 8B, then the 8.0B audio model (the duplicate and the
+    // By score: gemma 12B, qwen3 8B, then the 8.0B audio model (the duplicate and the
     // 500 GB repo gone).
     assert!(
         rows[0].starts_with("google/gemma-3-12b-GGUF") && rows[0].contains("12.2B"),
@@ -655,10 +655,26 @@ fn suggest_ranks_what_fits_and_explains_what_it_skipped() {
         "{out}"
     );
 
-    // Biggest first, and no further once enough fit on the GPU: the 8B is never planned.
+    // The one row of a list of one is the best of the long list.
     let (_, one, _) = suggest(&url, home.path(), &["--limit", "1"]);
-    assert_eq!(table_rows(&one).len(), 1, "{one}");
-    assert!(one.contains("2 smaller, not needed"), "{one}");
+    let one_row = table_rows(&one);
+    assert_eq!(one_row.len(), 1, "{one}");
+    assert!(one_row[0].starts_with("google/gemma-3-12b-GGUF"), "{one}");
+
+    // The score, its parts, and with --explain every input.
+    assert!(
+        out.contains("SCORE") && out.contains("FIT/SPEED/CTX/CAP"),
+        "{out}"
+    );
+    let (_, why, _) = suggest(&url, home.path(), &["--explain"]);
+    for part in ["fit ", "speed ", "context ", "capability ", "score "] {
+        let lines = why.lines().filter(|l| l.trim_start().starts_with(part));
+        assert_eq!(lines.count(), 3, "{part}: {why}");
+    }
+    assert!(
+        why.contains("bits per weight") && why.contains("--for balanced"),
+        "{why}"
+    );
 
     // Anyone's repos on request: the fine-tune joins (a different base model, so no dup).
     let (_, any, _) = suggest(&url, home.path(), &["--any-publisher"]);
@@ -705,6 +721,19 @@ fn suggest_filters_by_kind_and_runtime() {
     let v: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(v["results"][0]["repo"], "google/gemma-3-12b-GGUF");
     assert_eq!(v["results"][0]["kind"], "vision");
+    assert_eq!(v["for"], "balanced");
+    let mut last = 100;
+    for r in v["results"].as_array().unwrap() {
+        let score = r["score"].as_u64().unwrap();
+        assert!(score <= last, "best first: {json}");
+        last = score;
+        for part in ["fit", "speed", "context", "capability"] {
+            assert!(r["score_parts"][part].as_u64().unwrap() <= 100, "{json}");
+        }
+        assert!(r["score_inputs"]["params"].as_u64().unwrap() > 0, "{json}");
+    }
+    // The same inputs, the same bytes.
+    assert_eq!(suggest(&url, home.path(), &["--json"]).1, json);
     assert_eq!(v["skipped"]["duplicates"], 1);
     assert_eq!(v["skipped"]["too_large"], 1);
 }

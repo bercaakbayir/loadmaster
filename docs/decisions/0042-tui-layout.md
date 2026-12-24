@@ -64,6 +64,8 @@ The TUI opens on Library. With no model on the machine, Library says to press `1
 - **Key line: one form.** `Key what it does`, the most important first, `? all keys` last. Names
   of keys are words (`Enter`, `Esc`, `Space`). Each key that works on the screen and does not
   fit is under `?`, where the keys of the open screen come first.
+- **Message line.** A message shows for some seconds on its own line above the key line. It never
+  hides the keys: a new user needs them most after an action.
 - **Views.** A panel that has several views names them in its title, with the open one in
   brackets. `v` goes to the next view. In Library this is the detail of one model: Plan,
   Explain, Layers, Speed. In Serve: activity, memory, entry. In History: requests, tokens,

@@ -1,4 +1,4 @@
-//! `bench` from the Models screen: ask, measure on a thread, and show the measured speed
+//! `bench` from the Library: ask, measure on a thread, and show the measured speed
 //! next to the estimate. The numbers are stored as `loadmaster bench` stores them.
 
 use loadmaster_plan::speed::band_text;
@@ -27,7 +27,7 @@ struct Measured<'a> {
 fn table(rows: &[Measured]) -> Vec<Line<'static>> {
     let mut out = vec![Line::from(Span::styled(
         format!(
-            " {:>7} {:<9} {:>11} {:>8} {:>12}",
+            "{:>7} {:<9} {:>11} {:>8} {:>12}",
             "CTX", "PROMPT", "FIRST TOKEN", "TOK/S", "ESTIMATE"
         ),
         fg(pal::MUTED),
@@ -40,7 +40,7 @@ fn table(rows: &[Measured]) -> Vec<Line<'static>> {
         out.push(Line::from(vec![
             Span::styled(
                 format!(
-                    " {:>7} {:<9} {:>11}",
+                    "{:>7} {:<9} {:>11}",
                     r.ctx,
                     r.prompt,
                     format!("{:.0} ms", r.ttft_ms)
@@ -74,7 +74,7 @@ fn table(rows: &[Measured]) -> Vec<Line<'static>> {
 }
 
 impl App {
-    /// Read the stored runs on a thread, for the Models screen.
+    /// Read the stored runs on a thread, for the speed view.
     pub(super) fn load_benches(&self) {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
@@ -96,7 +96,7 @@ impl App {
             return Vec::new();
         };
         let mut out = vec![Line::from(vec![
-            Span::styled(" measured ", bold(pal::TEXT)),
+            Span::styled("measured ", bold(pal::TEXT)),
             Span::styled(
                 format!(
                     "by bench on {} · {} UTC",
@@ -119,6 +119,21 @@ impl App {
             .collect();
         out.extend(table(&rows));
         out
+    }
+
+    /// The measured speed of the newest run, short: for the line of the estimate.
+    pub(super) fn bench_line(&self, m: &loadmaster_model::ModelInfo) -> Option<String> {
+        let path = m.path.display().to_string();
+        let run = self.benches.iter().find(|r| r.path == path)?;
+        let speeds = run.rows.iter().filter_map(|r| r.gen_tok_s);
+        let (lo, hi) = speeds.fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(x), b.max(x)));
+        (lo <= hi).then(|| {
+            if format!("{lo:.0}") == format!("{hi:.0}") {
+                format!("{lo:.0} tok/s measured")
+            } else {
+                format!("{lo:.0}-{hi:.0} tok/s measured")
+            }
+        })
     }
 
     pub(super) fn bench_ask(&mut self) {
@@ -146,7 +161,7 @@ impl App {
             lines.push(Line::from(Span::styled(
                 format!(
                     "The server has {} loaded. They share the memory and the GPU, so the \
-                     numbers can be too low. Unload them first (2, then o).",
+                     numbers can be too low. Unload them first (3, then o).",
                     loaded.join(", ")
                 ),
                 fg(pal::WARN),
@@ -173,7 +188,7 @@ impl App {
         let mut lines = vec![
             Line::from(vec![
                 Span::styled(
-                    format!(" {} {}", r.model.name, r.model.quant),
+                    format!("{} {}", r.model.name, r.model.quant),
                     bold(pal::TEXT),
                 ),
                 Span::styled(
@@ -200,23 +215,23 @@ impl App {
         lines.push(Line::raw(""));
         for c in &r.contexts {
             lines.push(Line::from(Span::styled(
-                format!(" ctx {} loaded in {:.1} s", c.ctx, c.load_seconds),
+                format!("ctx {} loaded in {:.1} s", c.ctx, c.load_seconds),
                 fg(pal::MUTED),
             )));
         }
         lines.push(Line::from(Span::styled(
-            " below, within, above: where the measured speed is against the estimate of the plan",
+            "below, within, above: where the measured speed is against the estimate of the plan",
             fg(pal::MUTED),
         )));
         if let Some(db) = &r.stored {
             lines.push(Line::from(Span::styled(
-                format!(" stored in {db}; the plan panel shows it from now on"),
+                format!("stored in {db}; the speed view of the model shows it from now on"),
                 fg(pal::MUTED),
             )));
         }
-        if !self.may_open_on(super::Screen::Models) || self.set.is_some() {
+        if !self.may_open_on(super::Screen::Library) || self.set.is_some() {
             return self.say(format!(
-                "bench of {} is done: its plan on Models (1) shows the measured speed",
+                "bench of {} is done: its speed view in Library (2) shows the measured speed",
                 r.model.name
             ));
         }
@@ -233,9 +248,7 @@ impl App {
 mod tests {
     use ratatui::crossterm::event::KeyCode;
 
-    use super::super::tests::{
-        app, at_home, last_said, press, real_app, screen, shows, wait, wait_for,
-    };
+    use super::super::tests::{app, at_home, last_said, press, real_app, shows, wait, wait_for};
 
     #[test]
     fn a_bench_asks_runs_and_stays_next_to_the_estimate() {
@@ -252,11 +265,11 @@ mod tests {
                 shows(&mut a, &["FIRST TOKEN", "ESTIMATE", "41.2", "stored in"]);
                 press(&mut a, KeyCode::Esc);
                 wait(&mut a, "stored runs", |a| !a.benches.is_empty());
-                let s = screen(&mut a);
-                assert!(
-                    s.contains("measured by bench on") && s.contains("41.2"),
-                    "{s}"
-                );
+                shows(&mut a, &["41 tok/s measured"]);
+                press(&mut a, KeyCode::Char('e'));
+                press(&mut a, KeyCode::Char('v'));
+                press(&mut a, KeyCode::Char('v'));
+                shows(&mut a, &["measured by bench on", "41.2"]);
             },
         );
     }
@@ -272,7 +285,7 @@ mod tests {
                 press(&mut a, KeyCode::Char('y'));
                 press(&mut a, KeyCode::Char('/'));
                 wait(&mut a, "end", |a| a.jobs.is_empty());
-                assert!(last_said(&a).contains("Models (1) shows the measured speed"));
+                assert!(last_said(&a).contains("Library (2) shows the measured speed"));
                 press(&mut a, KeyCode::Char('q'));
                 assert!(a.overlay.is_none() && a.models.filtering && a.exit.is_none());
             },

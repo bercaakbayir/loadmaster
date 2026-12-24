@@ -3,50 +3,50 @@ source: crates/loadmaster/src/cmd/tui/captures.rs
 expression: all
 ---
 80x24
-╭ loadmaster ────────────────────────────────────────────────────────── vvvvvv ╮
-│ GPU0 GeForce RTX 3090 … VRAM    ──────────────────  23.5 usable of 24.0 GiB  │
-│ RAM  host memory                ━━━━━─────────────  24.0 free of 32.0 GiB    │
-╰──────────────────────────────────────────── ctx auto  runtime auto  gpu auto ╯
-  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep
-╭ server · /home/ana/desk/models.lock ─────────────────────────────────────────╮
-│ ● running http://127.0.0.1:8080  · 1 model · planned on NVIDIA GeForce RTX 30│
-│ qwen3-30b-a3b-q4_k_m generating · 42 tok/s · 2 requests · 3 waiting          │
-╰─╭ stop the server? ────────────────────────────────────────────────────────╮─╯
-╭ │                                                                          │ ╮
-│ │ 2 answers run now. The server lets the answers finish for some seconds,  │N│
-│▌│   then cuts them.                                                        │0│
-╰─│ 3 requests in the queue gets an error.                                   │─╯
-╭ │ Unloads qwen3-30b-a3b-q4_k_m.                                            │ ╮
+ loadmaster   1 Find   2 Library  [3 Serve]  4 History                ● serving
+╭ endpoints · 1 model ───────────────────────────── /home/ana/desk/models.lock ╮
+│ ● serving   http://127.0.0.1:8080/v1                                         │
+│ now         qwen3-30b-a3b-q4_k_m generating · 42 tok/s · 2 requests · 3 wai… │
+│                                                                              │
+│  STATE    NAME                     KIND    TOK/S 1ST TOK REQ WAIT   CPU  GPU │
+│ ▌● ready  qwen3-30b-a3b-q4_k_m     chat    ▶41.5  312 ms   2    3   87%  64% │
+╰ ▶ live, else the last answer · NAME is the "model" of a request ─────────────╯
+╭ ╭ stop the server? ────────────────────────────────────────────────────────╮ ╮
+│ │                                                                          │ │
+│ │ 2 answers run now. The server lets the answers finish for some seconds,  │ │
+│ │   then cuts them.                                                        │ │
+│ │ 3 requests in the queue gets an error.                                   │ │
+│ │ Unloads qwen3-30b-a3b-q4_k_m.                                            │ │
 │ │                                                                          │ │
 │ ╰ y yes  n / Esc no ───────────────────────────────────────────────────────╯ │
-│ live     CPU 87%  ·  memory 1.0 GiB  ·  GPU memory 5.0 GiB  ·  GPU 64%  ·    │
-│          pid 1                                                               │
+│ restarts 0                                                                   │
 │ command  llama-server -c 40960 -ngl 49 -fa on -np 1 --jinja                  │
 │ source   /home/ana/models/Qwen3-30B-A3B-Q4_K_M.gguf                          │
 │                                                                              │
 │                                                                              │
+│                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
- ⏎ load  o unload  d stop  v other panel  L log  x remove  ↑↓ select  ? keys
+ Enter load  o unload  c copy curl  d stop  v next view  L log  ? all keys
 
 100x30
-╭ loadmaster ────────────────────────────────────────────────────────────────────────────── vvvvvv ╮
-│ GPU0 GeForce RTX 3090 … VRAM    ━─────────────────────────────────────  23.5 usable of 24.0 GiB  │
-│ RAM  host memory                ━━━━━━━━━━────────────────────────────  24.0 free of 32.0 GiB    │
-╰──────────────────────────────────────────────────────────────── ctx auto  runtime auto  gpu auto ╯
-  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep
-╭ server · /home/ana/desk/models.lock ─────────────────────────────────────────────────────────────╮
-│ ● running http://127.0.0.1:8080  · 1 model · planned on NVIDIA GeForce RTX 3090 (pretend)        │
-│ qwen3-30b-a3b-q4_k_m generating · 42 tok/s · 2 requests · 3 waiting · memory 5.0 GiB             │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭ models ───────────────────────────────────────── ▶ live, else the last answer · MEM, PLAN in GiB ╮
-│ STATE    NAME                                       TOK/S 1ST TOK REQ WAIT   CPU  GPU   MEM  PLAN│
-│▌● ╭ stop the server? ────────────────────────────────────────────────────────────────────────╮6.0│
-╰───│                                                                                          │───╯
-╭ en│ 2 answers run now. The server lets the answers finish for some seconds, then cuts them.  │ry ╮
-│ sp│ 3 requests in the queue gets an error.                                                   │   │
-│ li│ Unloads qwen3-30b-a3b-q4_k_m.                                                            │   │
+ loadmaster   1 Find   2 Library  [3 Serve]  4 History                  ● serving on 127.0.0.1:8080
+╭ endpoints · 1 model ───────────────────────────────────────────────── /home/ana/desk/models.lock ╮
+│ ● serving   http://127.0.0.1:8080/v1                                                             │
+│ now         qwen3-30b-a3b-q4_k_m generating · 42 tok/s · 2 requests · 3 waiting                  │
+│                                                                                                  │
+│  STATE    NAME                                         KIND    TOK/S 1ST TOK REQ WAIT   CPU  GPU │
+│ ▌● ready  qwen3-30b-a3b-q4_k_m                         chat    ▶41.5  312 ms   2    3   87%  64% │
+╰ ▶ live, else the last answer · NAME is the "model" of a request ─────────────────────────────────╯
+╭  activity  memory [entry] ────────────────────────────────────────────────────────── v next view ╮
+│ split    █████████████████████████████████████████████████  49/49 slots on GPU                   │
+│ live     CPU 87%  ·  memory 1.0 GiB  ·  GPU memory 5.0 GiB  ·  GPU 64%  ·  pid 1                 │
+│ ru╭ stop the server? ────────────────────────────────────────────────────────────────────────╮   │
 │ co│                                                                                          │   │
-│ so╰ y yes  n / Esc no ───────────────────────────────────────────────────────────────────────╯   │
+│ po│ 2 answers run now. The server lets the answers finish for some seconds, then cuts them.  │   │
+│ re│ 3 requests in the queue gets an error.                                                   │   │
+│ co│ Unloads qwen3-30b-a3b-q4_k_m.                                                            │   │
+│ so│                                                                                          │   │
+│   ╰ y yes  n / Esc no ───────────────────────────────────────────────────────────────────────╯   │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
@@ -58,35 +58,34 @@ expression: all
 │                                                                                                  │
 │                                                                                                  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
- ⏎ load  o unload  d stop  v other panel  L log  x remove  ↑↓ select  ? keys
+ Enter load  o unload  c copy curl  d stop  v next view  L log  x remove  ↑↓ select  ? all keys
 
 140x40
-╭ loadmaster ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── vvvvvv ╮
-│ GPU0 GeForce RTX 3090 (pretend)    VRAM    ━───────────────────────────────────────  23.5 usable of 24.0 GiB · 936 GB/s                  │
-│ RAM  host memory                           ━━━━━━━━━━──────────────────────────────  24.0 free of 32.0 GiB                               │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep                                            ctx auto  runtime auto  gpu auto
-╭ server · /home/ana/desk/models.lock ─────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ ● running http://127.0.0.1:8080  · 1 model · planned on NVIDIA GeForce RTX 3090 (pretend)                                                │
-│ qwen3-30b-a3b-q4_k_m generating · 42 tok/s · 2 requests · 3 waiting · memory qwen3-30b-a3b-q4_k_m 5.0 GiB                                │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭ models ───────────────────────────────────────────────────────────────────────────────── ▶ live, else the last answer · MEM, PLAN in GiB ╮
-│ STATE    NAME                                  TOK/S 1ST TOK REQ WAIT   CPU  GPU   MEM  PLAN RUNTIME     CTX  PORT RESTARTS WARM VERIFY  │
-│▌● ready  qwen3-30b-a3b-q4_k_m                  ▶41.5  312 ms   2    3   87%  64%   5.0   6.0 llama.cpp   40k 41001        0      -       │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ loadmaster   1 Find   2 Library  [3 Serve]  4 History                                                          ● serving on 127.0.0.1:8080
+╭ endpoints · 1 model ───────────────────────────────────────────────────────────────────────────────────────── /home/ana/desk/models.lock ╮
+│ ● serving   http://127.0.0.1:8080/v1                                                                                                     │
+│ now         qwen3-30b-a3b-q4_k_m generating · 42 tok/s · 2 requests · 3 waiting                                                          │
+│                                                                                                                                          │
+│  STATE    NAME                                                                                 KIND    TOK/S 1ST TOK REQ WAIT   CPU  GPU │
+│ ▌● ready  qwen3-30b-a3b-q4_k_m                                                                 chat    ▶41.5  312 ms   2    3   87%  64% │
+╰ ▶ live, else the last answer · NAME is the "model" of a request ─────────────────────────────────────────────────────────────────────────╯
 ╭ activity ────────────────────────────────────────────────────────────────╮╭ memory ──────────────────────────────────────────────────────╮
-│12:00:00  qwen3-30b-a3b-q4_k_m  loading for a request · 6.0 GiB planned   ││MEMORY  24.00 GiB measured · budget 22.00 GiB, 16.00 GiB left │
-│12:00:00  memory                qwen3-30b-a3b-q4_k_m 5.00 GiB · budget    ││  by plan                                                     │
-│          22.00 GiB, 16╭ stop the server? ────────────────────────────────────────────────────────────────────────╮......................]│
-│12:00:00  qwen3-30b-a3b│                                                                                          │1%   planned 6.00 GiB  │
-│12:00:00  qwen3-30b-a3b│ 2 answers run now. The server lets the answers finish for some seconds, then cuts them.  │8%                     │
-│          token 0.31 s │ 3 requests in the queue gets an error.                                                   │1%                     │
-│                       │ Unloads qwen3-30b-a3b-q4_k_m.                                                            │───────────────────────╯
-│                       │                                                                                          │───────────────────────╮
-│                       ╰ y yes  n / Esc no ───────────────────────────────────────────────────────────────────────╯████████████████████   │
-│                                                                          ││          49/49 slots on GPU                                  │
-│                                                                          ││ live     CPU 87%  ·  memory 1.0 GiB  ·  GPU memory 5.0 GiB  ·│
-│                                                                          ││           GPU 64%  ·  pid 1                                  │
+│ 12:00:00  qwen3-30b-a3b-q4_k_m  loading for a request · 6.0 GiB planned  ││ MEMORY  24.00 GiB measured · budget 22.00 GiB, 16.00 GiB     │
+│ 12:00:00  qwen3-30b-a3b-q4_k_m  ready · loaded in 3.2 s                  ││   left by plan                                               │
+│ 12:00:00  qwen3-30b-a3b-q4_k_m  finished · 256 tokens · 41.2 tok/s ·     ││   [############:::::.......................................] │
+│           first token 0.31 s · 6.8 s total                               ││   # qwen3-30b-a3b-q4_k_m   5.00 GiB   21%   planned 6.00 GiB │
+│                                                                          ││   : other                  2.00 GiB    8%                    │
+│                                                                          ││   . free                  17.00 GiB   71%                    │
+│                                                                          │╰──────────────────────────────────────────────────────────────╯
+│                       ╭ stop the server? ────────────────────────────────────────────────────────────────────────╮───────────────────────╮
+│                       │                                                                                          │████████████████████   │
+│                       │ 2 answers run now. The server lets the answers finish for some seconds, then cuts them.  │                       │
+│                       │ 3 requests in the queue gets an error.                                                   │  GPU memory 5.0 GiB   │
+│                       │ Unloads qwen3-30b-a3b-q4_k_m.                                                            │                       │
+│                       │                                                                                          │                       │
+│                       ╰ y yes  n / Esc no ───────────────────────────────────────────────────────────────────────╯                       │
+│                                                                          ││ port     41001, only for the server                          │
+│                                                                          ││ restarts 0                                                   │
 │                                                                          ││ command  llama-server -c 40960 -ngl 49 -fa on -np 1 --jinja  │
 │                                                                          ││ source   /home/ana/models/Qwen3-30B-A3B-Q4_K_M.gguf          │
 │                                                                          ││                                                              │
@@ -99,5 +98,6 @@ expression: all
 │                                                                          ││                                                              │
 │                                                                          ││                                                              │
 │                                                                          ││                                                              │
+│                                                                          ││                                                              │
 ╰──────────────────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────────╯
- ⏎ load  o unload  d stop  v other panel  L log  x remove  ↑↓ select  ? keys
+ Enter load  o unload  c copy curl  d stop  v next view  L log  x remove  ↑↓ select  ? all keys

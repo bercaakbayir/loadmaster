@@ -3,20 +3,20 @@ source: crates/loadmaster/src/cmd/tui/captures.rs
 expression: all
 ---
 80x24
-╭ loadmaster ────────────────────────────────────────────────────────── vvvvvv ╮
-│ GPU0 GeForce RTX 3090 … VRAM    ──────────────────  23.5 usable of 24.0 GiB  │
-│ RAM  host memory                ━━━━━─────────────  24.0 free of 32.0 GiB    │
-╰──────────────────────────────────────────── ctx auto  runtime auto  gpu auto ╯
-  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep
-╭ updates ───────────────────────────────────────────────────── o checks again ╮
-│ ╭ delete these files? ─────────────────────────────────────────────────────╮_│
-│ │                                                                          │b│
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                ○ stopped
+╭ newer files ───────────────────────────────────────────────── n checks again ╮
+│  ↑ template changed qwen3-8b       hf://bartowski/qwen3-8b-GGUF/qwen3-8b-Q4… │
+│  ✓ unchanged        qwen3-30b-a3b  hf://bartowski/qwen3-30b-a3b-GGUF/qwen3-… │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭ ╭ delete these files? ─────────────────────────────────────────────────────╮─╮
+│ │                                                                          │ │
 │ │ Deletes 1 file and frees 5.0 GiB. The stores they are in lose the model. │ │
-╰─│                                                                          │─╯
-╭ │ stays  5.0 GiB · hf · /home/ana/.cache/huggingface/hub/models--bartowski │─╮
+│ │                                                                          │ │
+│ │ stays  5.0 GiB · hf · /home/ana/.cache/huggingface/hub/models--bartowski │ │
 │ │   --Qwen3-8B-GGUF/snapshots/0123456789abcdef0123456789abcdef01234567/Qwe │ │
 │ │   n3-8B-Q4_K_M.gguf                                                      │ │
-│▌│ delete 5.0 GiB · lmstudio ·                                              │ │
+│ │ delete 5.0 GiB · lmstudio ·                                              │ │
 │ │   /home/ana/.lmstudio/models/bartowski/Qwen3-8B-GGUF/Qwen3-8B-Q4_K_M.ggu │ │
 │ │   f                                                                      │ │
 │ │                                                                          │ │
@@ -25,24 +25,24 @@ expression: all
 │                                                                              │
 │                                                                              │
 │                                                                              │
-╰ 1 chosen, 5.0 GiB · L links · D deletes ─────────────────────────────────────╯
- o check updates  d find duplicates  Space choose  L link  D delete  ? keys
+╰ 1 chosen, 5.0 GiB · H links · D deletes ─────────────────────────────────────╯
+ Space choose  A all  H hard links  D delete  n newer files  ? all keys
 
 100x30
-╭ loadmaster ────────────────────────────────────────────────────────────────────────────── vvvvvv ╮
-│ GPU0 GeForce RTX 3090 … VRAM    ━─────────────────────────────────────  23.5 usable of 24.0 GiB  │
-│ RAM  host memory                ━━━━━━━━━━────────────────────────────  24.0 free of 32.0 GiB    │
-╰──────────────────────────────────────────────────────────────── ctx auto  runtime auto  gpu auto ╯
-  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep
-╭ updates ───────────────────────────────────────────────────────────────────────── o checks again ╮
-│ ↑ template changed qwen3-8b       hf://bartowski/qwen3-8b-GGUF/qwen3-8b-Q4_K_M.gguf              │
-│ ✓ unchanged        qwen3-30b-a3b  hf://bartowski/qwen3-30b-a3b-GGUF/qwen3-30b-a3b-Q4_K_M.gguf    │
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                                    ○ stopped
+╭ newer files ───────────────────────────────────────────────────────────────────── n checks again ╮
+│  ↑ template changed qwen3-8b       hf://bartowski/qwen3-8b-GGUF/qwen3-8b-Q4_K_M.gguf             │
+│  ✓ unchanged        qwen3-30b-a3b  hf://bartowski/qwen3-30b-a3b-GGUF/qwen3-30b-a3b-Q4_K_M.gguf   │
 │                                                                                                  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭ du╭ delete these files? ─────────────────────────────────────────────────────────────────────╮───╮
-│ qw│                                                                                          │   │
-│  s│ Deletes 1 file and frees 5.0 GiB. The stores they are in lose the model.                 │uf │
-│▌  │                                                                                          │   │
+╭ identical files · 5.0 GiB wasted ────────────────────────────────────────────────────────────────╮
+│ qwen3-8b · 5.0 GiB each · 5.0 GiB wasted                                                         │
+│   stays hf       …-GGUF/snapshots/0123456789abcdef0123456789abcdef01234567/Qwen3-8B-Q4_K_M.gguf  │
+│ ▌  [x]  lmstudio /home/ana/.lmstudio/models/bartowski/Qwen3-8B-GGUF/Qwen3-8B-Q4_K_M.gguf         │
+│   ╭ delete these files? ─────────────────────────────────────────────────────────────────────╮   │
+│   │                                                                                          │   │
+│   │ Deletes 1 file and frees 5.0 GiB. The stores they are in lose the model.                 │   │
+│   │                                                                                          │   │
 │   │ stays  5.0 GiB · hf · /home/ana/.cache/huggingface/hub/models--bartowski--Qwen3-8B-GGUF/ │   │
 │   │   snapshots/0123456789abcdef0123456789abcdef01234567/Qwen3-8B-Q4_K_M.gguf                │   │
 │   │ delete 5.0 GiB · lmstudio · /home/ana/.lmstudio/models/bartowski/Qwen3-8B-GGUF/Qwen3-8B- │   │
@@ -57,24 +57,24 @@ expression: all
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
-╰ 1 chosen, 5.0 GiB · L links · D deletes ─────────────────────────────────────────────────────────╯
- o check updates  d find duplicates  Space choose  L link  D delete  ⏎ get update  ? keys
+╰ 1 chosen, 5.0 GiB · H links · D deletes ─────────────────────────────────────────────────────────╯
+ Space choose  A all  H hard links  D delete  n newer files  i identical files  ? all keys
 
 140x40
-╭ loadmaster ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── vvvvvv ╮
-│ GPU0 GeForce RTX 3090 (pretend)    VRAM    ━───────────────────────────────────────  23.5 usable of 24.0 GiB · 936 GB/s                  │
-│ RAM  host memory                           ━━━━━━━━━━──────────────────────────────  24.0 free of 32.0 GiB                               │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep                                            ctx auto  runtime auto  gpu auto
-╭ updates ───────────────────────────────────────────────────────────────────────────────────────────────────────────────── o checks again ╮
-│ ↑ template changed qwen3-8b       hf://bartowski/qwen3-8b-GGUF/qwen3-8b-Q4_K_M.gguf                                                      │
-│ ✓ unchanged        qwen3-30b-a3b  hf://bartowski/qwen3-30b-a3b-GGUF/qwen3-30b-a3b-Q4_K_M.gguf                                            │
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                                                                            ○ stopped
+╭ newer files ───────────────────────────────────────────────────────────────────────────────────────────────────────────── n checks again ╮
+│  ↑ template changed qwen3-8b       hf://bartowski/qwen3-8b-GGUF/qwen3-8b-Q4_K_M.gguf                                                     │
+│  ✓ unchanged        qwen3-30b-a3b  hf://bartowski/qwen3-30b-a3b-GGUF/qwen3-30b-a3b-Q4_K_M.gguf                                           │
 │                                                                                                                                          │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭ duplicates · 5.0 GiB wasted ─────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ identical files · 5.0 GiB wasted ────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ qwen3-8b · 5.0 GiB each · 5.0 GiB wasted                                                                                                 │
-│  stays hf       …uggingface/hub/models--bartowski--Qwen3-8B-GGUF/snapshots/0123456789abcdef0123456789abcdef01234567/Qwen3-8B-Q4_K_M.gguf │
-│▌  [x]  lmstudio /home/ana/.lmstudio/models/bartowski/Qwen3-8B-GGUF/Qwen3-8B-Q4_K_M.gguf                                                  │
+│   stays hf       …gingface/hub/models--bartowski--Qwen3-8B-GGUF/snapshots/0123456789abcdef0123456789abcdef01234567/Qwen3-8B-Q4_K_M.gguf  │
+│ ▌  [x]  lmstudio /home/ana/.lmstudio/models/bartowski/Qwen3-8B-GGUF/Qwen3-8B-Q4_K_M.gguf                                                 │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
 │                                                                                                                                          │
 │                       ╭ delete these files? ─────────────────────────────────────────────────────────────────────╮                       │
 │                       │                                                                                          │                       │
@@ -99,5 +99,5 @@ expression: all
 │                                                                                                                                          │
 │                                                                                                                                          │
 │                                                                                                                                          │
-╰ 1 chosen, 5.0 GiB · L links · D deletes ─────────────────────────────────────────────────────────────────────────────────────────────────╯
- o check updates  d find duplicates  Space choose  L link  D delete  ⏎ get update  e details  ? keys
+╰ 1 chosen, 5.0 GiB · H links · D deletes ─────────────────────────────────────────────────────────────────────────────────────────────────╯
+ Space choose  A all  H hard links  D delete  n newer files  i identical files  Esc back  ? all keys

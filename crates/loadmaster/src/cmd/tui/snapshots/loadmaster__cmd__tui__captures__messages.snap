@@ -3,17 +3,14 @@ source: crates/loadmaster/src/cmd/tui/captures.rs
 expression: all
 ---
 80x24
-╭ loadmaster ────────────────────────────────────────────────────────── vvvvvv ╮
-│ ╭ messages ────────────────────────────────────────────────────────────────╮ │
-│ │12:00:00  ✗ the server did not start (exit status: 3); its log is         │ │
-╰─│    /home/ana/.loadmaster/logs/up.log, and it says that another program   │ ╯
-  │    has the port                                                          │
-╭ │12:00:00  ✓ added qwen3-8b (ctx 40960, 9.2 GiB) to                        │ ╮
-│ │    /home/ana/desk/models.lock                                            │ │
-│▌│                                                                          │ │
-│ │                                                                          │ │
-│ │                                                                          │ │
-╰─│                                                                          │─╯
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                ○ stopped
+ p╭ messages ────────────────────────────────────────────────────────────────╮o
+╭ │ 12:00:00  ✗ the server did not start (exit status: 3); its log is        │ ╮
+│ │     /home/ana/.loadmaster/logs/up.log, and it says that another program  │ │
+│ │     has the port                                                         │ │
+│ │ 12:00:00  ✓ added to models.lock; press 3 to serve it: qwen3-8b (ctx     │ │
+│ │     40960, 9.2 GiB)                                                      │ │
+╰ │                                                                          │─╯
 ╭ │                                                                          │─╮
 │ │                                                                          │ │
 │ │                                                                          │ │
@@ -25,21 +22,21 @@ expression: all
 │ │                                                                          │ │
 │ │                                                                          │ │
 │ │                                                                          │ │
-╰─╰ Esc close ───────────────────────────────────────────────────────────────╯─╯
- ✗ the server did not start (exit status: 3); its log is /home… · m shows it all
+│ │                                                                          │ │
+│ │                                                                          │ │
+╰ │                                                                          │─╯
+ ✗╰ Esc close ───────────────────────────────────────────────────────────────╯ll
+ Enter open  a add to lock  b bench  c copy command  Space mark  ? all keys
 
 100x30
-╭ loadmaster ────────────────────────────────────────────────────────────────────────────── vvvvvv ╮
-│ GPU0 GeForce RTX 3090 … VRAM    ━─────────────────────────────────────  23.5 usable of 24.0 GiB  │
-│ ╭ messages ────────────────────────────────────────────────────────────────────────────────────╮ │
-╰─│12:00:00  ✗ the server did not start (exit status: 3); its log is                             │ ╯
-  │    /home/ana/.loadmaster/logs/up.log, and it says that another program has the port          │
-╭ │12:00:00  ✓ added qwen3-8b (ctx 40960, 9.2 GiB) to /home/ana/desk/models.lock                 │ ╮
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                                    ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                         ←→ ctx auto  r runtime auto  g GPU auto
+╭ ╭ messages ────────────────────────────────────────────────────────────────────────────────────╮ ╮
+│ │ 12:00:00  ✗ the server did not start (exit status: 3); its log is                            │ │
+│ │     /home/ana/.loadmaster/logs/up.log, and it says that another program has the port         │ │
+│ │ 12:00:00  ✓ added to models.lock; press 3 to serve it: qwen3-8b (ctx 40960, 9.2 GiB)         │ │
 │ │                                                                                              │ │
-│▌│                                                                                              │ │
-│ │                                                                                              │ │
-│ │                                                                                              │ │
-╰─│                                                                                              │─╯
+╰ │                                                                                              │─╯
 ╭ │                                                                                              │─╮
 │ │                                                                                              │ │
 │ │                                                                                              │ │
@@ -57,26 +54,36 @@ expression: all
 │ │                                                                                              │ │
 │ │                                                                                              │ │
 │ │                                                                                              │ │
-╰─╰ Esc close ───────────────────────────────────────────────────────────────────────────────────╯─╯
- ✗ the server did not start (exit status: 3); its log is /home/ana/.loadmaster/log… · m shows it all
+│ │                                                                                              │ │
+│ │                                                                                              │ │
+╰─│                                                                                              │─╯
+ ✗╰ Esc close ───────────────────────────────────────────────────────────────────────────────────╯ll
+ Enter open  a add to lock  b bench  c copy command  Space mark  U clean up  / filter  ? all keys
 
 140x40
-╭ loadmaster ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── vvvvvv ╮
-│ GPU0 GeForce RTX 3090 (pretend)    VRAM    ━───────────────────────────────────────  23.5 usable of 24.0 GiB · 936 GB/s                  │
-│ RAM  host me╭ messages ────────────────────────────────────────────────────────────────────────────────────────────────────╮             │
-╰─────────────│12:00:00  ✗ the server did not start (exit status: 3); its log is /home/ana/.loadmaster/logs/up.log, and it   │─────────────╯
-  1 Models   2│    says that another program has the port                                                                    │uto  gpu auto
-╭ models · 2 o│12:00:00  ✓ added qwen3-8b (ctx 40960, 9.2 GiB) to /home/ana/desk/models.lock                                 │─────────────╮
-│ FIT       MO│                                                                                                              │ctx 40k ·    │
-│▌● GPU     qw│                                                                                                              │             │
-│ ● GPU     qw│                                                                                                              │             │
-│             │                                                                                                              │             │
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                                                                            ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                                                                 ←→ ctx auto  r runtime auto  g GPU auto
+╭ models · 2 o╭ messages ────────────────────────────────────────────────────────────────────────────────────────────────────╮─────────────╮
+│  FIT       M│ 12:00:00  ✗ the server did not start (exit status: 3); its log is /home/ana/.loadmaster/logs/up.log, and it  │             │
+│ ▌● GPU     q│     says that another program has the port                                                                   │ctx 40k ·    │
+│  ● GPU     q│ 12:00:00  ✓ added to models.lock; press 3 to serve it: qwen3-8b (ctx 40960, 9.2 GiB)                         │             │
+│             │                                                                                                              │3 serves it  │
 │             │                                                                                                              │             │
 │             │                                                                                                              │             │
 │             │                                                                                                              │▓▓▓▒++░░░░░░ │
 │             │                                                                                                              │             │
 │             │                                                                                                              │ee 2.8 GiB   │
-│             │                                                                                                              │ffers)       │
+│             │                                                                                                              │d buffers    │
+│             │                                                                                                              │sures it     │
+│             │                                                                                                              │             │
+│             │                                                                                                              │             │
+│             │                                                                                                              │             │
+│             │                                                                                                              │             │
+│             │                                                                                                              │             │
+│             │                                                                                                              │             │
+│             │                                                                                                              │             │
+│             │                                                                                                              │             │
+│             │                                                                                                              │A3B-Q4_K_M.g │
 │             │                                                                                                              │             │
 │             │                                                                                                              │             │
 │             │                                                                                                              │             │
@@ -86,18 +93,11 @@ expression: all
 │             │                                                                                                              │             │
 │             │                                                                                                              │             │
 │             │                                                                                                              │             │
-│             │                                                                                                              │A3B-Q4_K_M.gg│
 │             │                                                                                                              │             │
 │             │                                                                                                              │             │
 │             │                                                                                                              │             │
 │             │                                                                                                              │             │
 │             │                                                                                                              │             │
-│             │                                                                                                              │             │
-│             │                                                                                                              │             │
-│             │                                                                                                              │             │
-│             │                                                                                                              │             │
-│             │                                                                                                              │             │
-│             │                                                                                                              │             │
-│             ╰ Esc close ───────────────────────────────────────────────────────────────────────────────────────────────────╯             │
-╰───────────────────────────────────────────────────────────────────────────────╯╰─────────────────────────────────────────────────────────╯
+╰ sizes in GiB╰ Esc close ───────────────────────────────────────────────────────────────────────────────────────────────────╯─────────────╯
  ✗ the server did not start (exit status: 3); its log is /home/ana/.loadmaster/logs/up.log, and it says that another program has the port
+ Enter open  a add to lock  b bench  c copy command  Space mark  U clean up  / filter  Q print and quit  ? all keys

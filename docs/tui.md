@@ -1,7 +1,7 @@
 # One screen for everything: `loadmaster tui`
 
-`loadmaster tui` (`lm tui`) manages the models on this machine: what fits, what runs, what to
-download, and what to clean up. It shows the numbers of the other commands, from the same
+`loadmaster tui` (`lm tui`) manages the models on this machine: what to download, what fits,
+what runs, and what each model used. It shows the numbers of the other commands, from the same
 code, and writes only what those commands write.
 
 ```bash
@@ -15,127 +15,162 @@ It needs a terminal of 60x16 or more, and reads well from 80x24. A terminal that
 columns wide or more shows its panels side by side. Without a terminal it exits with 3: for
 scripts use `scan`, `plan`, `status` and `history` with `--json`.
 
+There are four screens, in the order of the work: **1 Find** a model, keep it in the
+**2 Library**, **3 Serve** it, and look at its **4 History**.
+
 ## The first minutes
 
-1. The **Models** screen lists every model file that `scan` finds. Select one.
-2. Press `a`. The model goes into `models.lock`, with its context and flags frozen.
-3. Press `2` for **Served**, then `u`. The server starts on one OpenAI-compatible port.
-4. Send a request, or press `Enter` to load the selected model now.
-5. Press `d`, then `y`, to stop the server.
+Each screen says which key comes next, so you do not need this list.
+
+1. The TUI starts on **Library**. With no model file here it says so: press `1` for **Find**.
+2. Press `Enter` for popular models that fit, or `/` and type a name. `Enter` on a model shows its
+   quants. `Enter` on a quant asks, and `y` downloads it.
+3. Press `2` for **Library**. Select the model and press `a`. It goes into `models.lock`, with its
+   context and flags frozen.
+4. Press `3` for **Serve**, then `u`. The server starts on one OpenAI-compatible port.
+5. Press `c`. It copies a `curl` line that asks the selected model. `Enter` loads the model now;
+   a request loads it too.
+6. Press `d`, then `y`, to stop the server.
 
 The server is a process of its own. It goes on after you quit the TUI, and the TUI says so.
 
-## Everywhere
+## Every screen
+
+- The **first line** has the four screens and what the server does, also when you look at another
+  screen.
+- The **second line**, in Find and Library, has the hardware that plans use and the settings of
+  the plans, with their keys. It starts with `pretend` when `--pretend` is on.
+- The **last line** has the keys of the open screen, the important ones first. `?` shows all of them.
+- A panel with several **views** has their names in its title, the open one in brackets. `v` goes to
+  the next one.
 
 | Key | Does |
 |---|---|
-| `1` to `6`, `Tab` | Models, Served, Hub, Layers, History, Upkeep |
-| `←` `→` | The context length to plan with: auto, 4k to 1M |
-| `r`, `g` | The runtime; the GPUs |
+| `1` to `4`, `Tab`, `Shift-Tab` | Find, Library, Serve, History |
+| `↑` `↓` `PgUp` `PgDn` | Select, or scroll |
+| `Enter` | One step further: open, download, load. It never quits |
+| `Esc` | Back. It never quits |
+| `←` `→` | Find, Library: the context length to plan with, auto or 4k to 1M |
+| `r`, `g` | Find, Library: the runtime; the GPUs |
 | `R` | Read the model folders and the hardware again |
 | `K` | Stop a download, a bench or a search |
 | `m` | All messages of this session |
-| `?` | All keys |
-| `Esc` | Back. It never quits |
+| `?` | All keys, the ones of the open screen first |
 | `q`, `Ctrl-C` | Quit |
 
 - Long work runs in the background: downloads, `bench`, hashing, checks. A line above the keys
   says what it does, how far it is and how to stop it. The screens stay usable.
-- `RAM` in the header is the free memory now. Plans use the hardware as it was at the last
-  scan, so they do not change by themselves; `R` reads it again.
+- Plans use the hardware as it was at the last scan, so they do not change by themselves; `R`
+  reads it again. The memory in use now is in the memory view of Serve.
 - When you quit during such work, the TUI asks first and says what is lost. A download
   keeps its part on disk and resumes.
 - Nothing is stopped, downloaded, linked or deleted on one key press. These actions ask a
   question, and only `y` is a yes. `Enter` is not.
 
-## Models
+## 1 Find
 
-Every local model, planned at the current context, runtime and GPUs. The panel shows the
-memory footprint against the budget, the estimated speed, and the launch command.
+`/` searches the Hugging Face Hub for models that run on this machine, as
+[`suggest`](suggest.md). `Enter` with no search shows popular models. To open the quants of a model
+without a search, type `hf://org/repo` or `ollama://name` after `/`.
+
+`Enter` on a result opens its quants, as `pull --list`: size, fit or `✗` with the reason,
+estimated speed, the recommended one, and what is on disk.
+
+`Enter` on a quant reads its size and header, then asks. The question names the files, the
+bytes to download, the destination and the free disk space. After a yes the download runs in
+the background, and each file's sha256 is checked ([pull](pull.md)). Then the model is in the
+Library. To resume a download that was stopped, choose the same quant again.
 
 | Key | Does |
 |---|---|
-| `a` | Add to `models.lock` at this context |
-| `e` | The full plan, as `plan --explain` |
-| `c`, `Enter` | Copy the launch command; quit and print it |
-| `p` | The Layers screen for this model |
-| `s`, `f`, `/` | Sort, show only what fits, filter by name |
+| `/` | Search, or a name |
+| `Enter` | Popular models; the quants of a model; download a quant |
+| `c` | Copy the pull command |
+| `C` | Copy the `loadmaster plan` command |
+
+`loadmaster` downloads GGUF files. For a safetensors repo, `c` copies the `hf download` command.
+
+## 2 Library
+
+Every local model, planned at the context, runtime and GPUs of the second line. The panel shows
+the plan of the selected model: the memory against the budget, the estimated speed, and whether it
+is in `models.lock`. `◆` marks the models that are there.
+
+| Key | Does |
+|---|---|
+| `Enter` | Open the model |
+| `a` | Add to `models.lock` at this context, and with a split that you set by hand |
 | `b` | Measure the real speed, as [`bench`](bench.md) |
+| `c`, `Q` | Copy the launch command; quit and print it |
+| `s`, `f`, `/` | Sort, show only what fits, filter by name |
 | `Space`, then `P` | Mark models, and plan the marked ones together |
+| `U` | Clean up |
 
-After a `bench`, the panel shows the measured speed next to the estimate, also in the next
-session.
+### One model
 
-`P` shows the combined budget, as [`plan A B`](co-residency.md). `o` lets a model move layers to
-the CPU to make room. `w` writes the set to `models.lock` as a group. A model that is new
-there is hashed first, which reads the whole file.
+`Enter` opens the selected model. `v` goes to its next view, and `↑` `↓` to another model.
 
-## Served
+- **plan**: the verdict, the memory, the settings and the launch command.
+- **explain** (`e` from the list): the full plan, as `plan --explain`.
+- **layers** (`p` from the list): where each layer runs. `+` and `−` move one layer to the GPU or the CPU,
+  `[` and `]` move the experts of an MoE layer, `>` and `<` move everything, and `0` goes back to the
+  planner's split. Memory, speed and command follow. `a` adds the model with this split.
+- **speed**: the estimate, and what the last `bench` measured.
 
-The entries of `models.lock`, and the server, live:
+### Several models together
 
-- One line says what the server does now, as the live line of `up`.
-- For each model: its state, tok/s (`▶` while it answers, else of the last answer), time to
-  first token, requests at the model (`REQ`) and in the queue (`WAIT`), CPU and GPU use, and
-  memory measured (`MEM`) and planned (`PLAN`). A `-` is a number that is not known: a request
-  without `"stream": true` has no live speed and no time to first token.
+`P` shows the combined budget of the marked models, as [`plan A B`](co-residency.md). `O` lets a
+model move layers to the CPU to make room. `w` writes the set to `models.lock` as a group. A model
+that is new there is hashed first, which reads the whole file.
+
+### Clean up
+
+- `n` compares the models in `models.lock` with their source, as [`outdated`](lockfile.md#outdated).
+  `Enter` on a changed model opens its quants, to download the new file, and `e` shows what
+  changed. Then run `loadmaster plan --update NAME`, which takes the new file into `models.lock`.
+- `i` looks for model files that are on disk more than once, as [`gc`](lifecycle.md). It hashes
+  files of equal size and changes nothing.
+- `Space` chooses an extra copy, `A` all of them. `H` replaces the chosen copies with hard
+  links. `D` deletes them. Both first show each file with its size and what stays. The copy
+  that stays cannot be chosen, and a file that changed since the search is left alone.
+
+## 3 Serve
+
+The panel **endpoints** has what a client needs: the base URL, and for each model of
+`models.lock` the name to send as `"model"`, its kind (`chat`, `embed`, `vision`) and its state.
+The line `now` says what the server does, as the live line of `up`. For each model there is also
+tok/s (`▶` while it answers, else of the last answer), time to first token, requests at the model
+(`REQ`) and in the queue (`WAIT`), and CPU and GPU use. A `-` is a number that is not known: a
+request without `"stream": true` has no live speed and no time to first token.
+
+Below it are three views, side by side on a wide terminal:
+
 - **activity**: the events that `up` prints, in the same words.
-- **memory**: the `MEMORY` bar of `status`: each model, other programs, free, and the budget.
-- **entry**: the command, the groups, and the CPU/GPU split of the selected model.
+- **memory**: each model, other programs, free, and the budget. Without a server it is the
+  memory of the GPUs and the RAM now.
+- **entry**: the selected model: its error if it failed, its split, context, port, groups and command.
 
 | Key | Does |
 |---|---|
 | `u` | Start the server. With groups in `models.lock` it asks which one to load |
+| `c` | Copy a `curl` line that asks the selected model |
 | `Enter` | Load the selected model |
 | `o` | Unload it. It asks first when the model is answering |
 | `d` | Stop the server, after a yes. Running answers may finish first ([how it stops](stop.md)) |
 | `d` again | Stop at once, after a yes. This works for a server that this TUI started |
-| `v` | The next panel, on a small terminal |
-| `PgUp` `PgDn` | Older and newer activity |
+| `v` | The next view |
+| `PgUp` `PgDn` `End` | Older and newer activity |
 | `L` | The model's log |
 | `x` `x` | Remove the entry from `models.lock`. The model file stays |
 
 The TUI also shows a server that you started in another terminal. When a server does not
 start, its output opens. It is also in `~/.loadmaster/logs/up.log`.
 
-## Hub
-
-`/` searches the Hugging Face Hub for models that run on this machine, as
-[`suggest`](suggest.md). `Enter` with no search shows trending models.
-
-`Enter` on a result opens its quants, as `pull --list`: size, fit or `✗` with the reason,
-estimated speed, the recommended one, and what is on disk. To open a list without a
-search, type `hf://org/repo` or `ollama://name` after `/`.
-
-`Enter` on a quant reads its size and header, then asks. The question names the files, the
-bytes to download, the destination and the free disk space. After a yes the download runs in
-the background, and each file's sha256 is checked ([pull](pull.md)). Then the model is in the
-Models table. To resume a download that was stopped, choose the same quant again.
-
-`loadmaster` downloads GGUF files. For a safetensors repo, `c` copies the `hf download` command.
-
-## Layers
-
-Where each layer of the selected model runs. `+` and `−` move one layer to the GPU or the CPU,
-`[` and `]` move the experts of an MoE layer, `G` and `C` move everything, and `0` goes back to the
-planner's split. Memory, speed and command follow. `a` adds the model with this split.
-
-## History
+## 4 History
 
 What each model served and used, as [`history`](history.md). `←` and `→` choose the last 24 hours,
 7, 30 or 90 days. The panel shows the fingerprint of the selected model against its plan.
 `Enter` shows one model by hour or by day, and its loads and unloads.
-
-## Upkeep
-
-- `o` compares the models in `models.lock` with their source, as [`outdated`](lockfile.md#outdated).
-  `Enter` on a changed model opens its quants, to download the new file. Then run
-  `loadmaster plan --update NAME`, which takes the new file into `models.lock`.
-- `d` looks for model files that are on disk more than once, as [`gc`](lifecycle.md). It hashes
-  files of equal size and changes nothing.
-- `Space` chooses an extra copy, `A` all of them. `L` replaces the chosen copies with hard
-  links. `D` deletes them. Both first show each file with its size and what stays. The copy
-  that stays cannot be chosen, and a file that changed since the search is left alone.
 
 ## Only on the command line
 
@@ -147,3 +182,71 @@ against a real load, for an issue) are not in the TUI.
 `NO_COLOR` and `--color never` work. Bars, meters and the layer map use a character per part, and
 the selected row is shown in reverse. On a terminal that does not announce 24-bit colour
 (`COLORTERM=truecolor`), the TUI uses the 256-colour palette.
+
+## From the six old screens
+
+Before 0.5.0 the TUI had six screens: Models, Served, Hub, Layers, History, Upkeep. This is where
+each key went ([ADR 0042](decisions/0042-tui-layout.md)).
+
+| Old screen | Old key | Feature | New place | New key |
+|---|---|---|---|---|
+| All | `1` to `6` | Go to a screen | All | `1` to `4` |
+| All | `Tab`, `Shift-Tab` | Next, previous screen | All | `Tab`, `Shift-Tab` |
+| All | `←` `→` | Context length | Find, Library | `←` `→` |
+| All | `r` | Runtime | Find, Library | `r` |
+| All | `g` | GPU | Find, Library | `g` |
+| All | `R` | Read the folders and the hardware again | All | `R` |
+| All | `K` | Stop work in the background | All | `K` |
+| All | `m` | Messages | All | `m` |
+| All | `?` | Keys | All | `?` |
+| All | `Esc` | Back | All | `Esc` |
+| All | `q`, `Ctrl-C` | Quit | All | `q`, `Ctrl-C` |
+| All | header | Memory of the GPUs and the RAM | Serve, memory view | `v` |
+| Models | `↑` `↓` `PgUp` `PgDn` `Home` `End` | Select | Library | `↑` `↓` `PgUp` `PgDn` `Home` `End` |
+| Models | `s` | Sort | Library | `s` |
+| Models | `f` | Show all, runnable, on GPU | Library | `f` |
+| Models | `/` | Filter by name | Library | `/` |
+| Models | `e` | The full plan | Library, Explain view | `e` |
+| Models | `a` | Add to `models.lock` | Library, list and detail | `a` |
+| Models | `c` | Copy the launch command | Library, list and detail | `c` |
+| Models | `p` | Layer map | Library, Layers view | `p` |
+| Models | `b` | Bench | Library, list and detail | `b` |
+| Models | `Space` | Mark a model | Library | `Space` |
+| Models | `P` | Plan the marked models together | Library | `P` |
+| Models | `Enter` | Quit and print the launch command | Library | `Q` |
+| Models | plan panel | Verdict, memory, facts, launch command, warnings | Library, Plan view | `Enter` |
+| Models | plan panel | The measured speed next to the estimate | Library, Speed view | `v` |
+| Set | `o` | CPU offload | Library, set | `O` |
+| Set | `w` | Write a group | Library, set | `w` |
+| Layers | `+` `−` | Move one layer | Library, Layers view | `+` `−` |
+| Layers | `[` `]` | Move experts | Library, Layers view | `[` `]` |
+| Layers | `G` | Everything on the GPU | Library, Layers view | `>` |
+| Layers | `C` | Everything on the CPU | Library, Layers view | `<` |
+| Layers | `0` | The split of the planner | Library, Layers view | `0` |
+| Layers | `a`, `c`, `e` | Add, copy, explain, with this split | Library, detail | `a`, `c`, `e` |
+| Upkeep | `6` | Open the clean-up | Library, clean-up | `U` |
+| Upkeep | `o` | Look for newer files | Library, clean-up | `n` |
+| Upkeep | `d` | Look for identical files | Library, clean-up | `i` |
+| Upkeep | `Space`, `A` | Choose copies | Library, clean-up | `Space`, `A` |
+| Upkeep | `L` | Replace by hard links | Library, clean-up | `H` |
+| Upkeep | `D` | Delete copies | Library, clean-up | `D` |
+| Upkeep | `Enter` | The quants of a changed model | Library, clean-up | `Enter` |
+| Upkeep | `e` | The details of a changed model | Library, clean-up | `e` |
+| Hub | `/` | Search, or a `hf://` or `ollama://` name | Find | `/` |
+| Hub | `Enter` | Popular models, quants, download | Find | `Enter` |
+| Hub | `c` | Copy the pull command | Find | `c` |
+| Hub | `p` | Copy the plan command | Find | `C` |
+| Served | `u` | Start the server, with a group | Serve | `u` |
+| Served | `Enter` | Load the model | Serve | `Enter` |
+| Served | `o` | Unload the model | Serve | `o` |
+| Served | `d` | Stop the server; again: at once | Serve | `d` |
+| Served | `v` | Next panel | Serve | `v` |
+| Served | `PgUp` `PgDn` `End` | Older and newer activity | Serve | `PgUp` `PgDn` `End` |
+| Served | `L` | The log of the model | Serve | `L` |
+| Served | `x` `x` | Remove from `models.lock` | Serve | `x` `x` |
+| Served | table | State, speed, first token, requests, queue, CPU, GPU | Serve, endpoints | on the screen |
+| Served | table | Memory measured and planned | Serve, memory view | `v` |
+| Served | table | Runtime, context, port, restarts, warm, verify | Serve, entry view | `v` |
+| History | `←` `→` | Range | History | `←` `→` |
+| History | `Enter` | One model by hour or day, and its loads | History | `Enter` |
+| History | fingerprint | Memory, CPU, GPU, load time against the plan | History, fingerprint view | `v` |

@@ -227,8 +227,9 @@ pub(super) fn real_app(home: &Path) -> App {
 #[test]
 fn header_shows_hardware_and_settings() {
     let mut a = app("rtx 3090");
-    shows(&mut a, &["GPU0", "RTX 3090", "RAM", "1 Models", "6 Upkeep"]);
-    shows(&mut a, &["ctx auto"]);
+    let all = ["RTX 3090", "1 Find", "[2 Library]", "3 Serve", "4 History"];
+    shows(&mut a, &all);
+    shows(&mut a, &["ctx auto", "○ stopped"]);
     press(&mut a, KeyCode::Right);
     press(&mut a, KeyCode::Char('r'));
     shows(&mut a, &["ctx 4k", "runtime llama.cpp"]);
@@ -238,13 +239,13 @@ fn header_shows_hardware_and_settings() {
 fn tabs_switch_screens_and_escape_goes_back_without_quitting() {
     let mut a = app("rtx 3090");
     press(&mut a, KeyCode::Tab);
-    assert_eq!(a.screen, Screen::Served);
+    assert_eq!(a.screen, Screen::Serve);
+    press(&mut a, KeyCode::BackTab);
     for (key, want) in [
-        ('3', Screen::Hub),
-        ('4', Screen::Layers),
-        ('5', Screen::History),
-        ('6', Screen::Upkeep),
-        ('1', Screen::Models),
+        ('1', Screen::Find),
+        ('3', Screen::Serve),
+        ('4', Screen::History),
+        ('2', Screen::Library),
     ] {
         press(&mut a, KeyCode::Char(key));
         assert_eq!(a.screen, want);
@@ -256,41 +257,47 @@ fn tabs_switch_screens_and_escape_goes_back_without_quitting() {
 }
 
 #[test]
-fn help_lists_every_key_and_what_stays_on_the_command_line() {
+fn help_has_the_keys_of_the_open_screen_first() {
+    let help = |a: &mut App| {
+        press(a, KeyCode::Char('?'));
+        let mut all = String::new();
+        for _ in 0..12 {
+            all.push_str(&small(a));
+            for _ in 0..4 {
+                press(a, KeyCode::Down);
+            }
+        }
+        press(a, KeyCode::Esc);
+        assert!(a.overlay.is_none());
+        all
+    };
     let mut a = app("rtx 3090");
-    press(&mut a, KeyCode::Char('?'));
-    let mut all = String::new();
-    for _ in 0..30 {
-        all.push_str(&small(&mut a));
-        press(&mut a, KeyCode::Down);
-        press(&mut a, KeyCode::Down);
-        press(&mut a, KeyCode::Down);
-    }
-    for want in [
-        "stop a download",
-        "remove from models.lock",
-        "unload the model",
-        "Upkeep",
-        "delete the chosen copies",
-        "lm import",
-        "lm probe",
-        "lm report",
-    ] {
-        assert!(all.contains(want), "no `{want}`");
-    }
-    press(&mut a, KeyCode::Esc);
-    assert!(a.overlay.is_none());
+    let of = |a: &mut App, words: &[&str]| {
+        let all = help(a);
+        for want in words.iter().chain(&[
+            "stop a download",
+            "lm import",
+            "lm probe",
+            "lm report",
+            "Every screen",
+        ]) {
+            assert!(all.contains(want), "no `{want}`");
+        }
+    };
+    of(&mut a, &["clean up", "filter by name"]);
+    press(&mut a, KeyCode::Char('U'));
+    of(&mut a, &["delete the chosen copies"]);
+    press(&mut a, KeyCode::Char('3'));
+    of(&mut a, &["remove from models.lock", "unload the model"]);
 }
 
 #[test]
 fn a_small_terminal_says_what_it_needs() {
     let mut a = app("rtx 3090");
     assert!(screen_at(&mut a, 40, 10).contains("This terminal is 40x10"));
-    // Eight GPUs leave room for the screen itself.
+    // Eight GPUs take one line.
     let mut a = app("8x rtx 3090");
-    let s = small(&mut a);
-    assert!(s.contains("RAM") && s.contains("+ 4 more GPUs"), "{s}");
-    assert!(s.contains("qwen3-8b"), "{s}");
+    shows(&mut a, &["8x RTX 3090", "qwen3-8b"]);
 }
 
 #[test]
@@ -341,7 +348,7 @@ fn quitting_asks_first_while_a_job_runs() {
     press(&mut a, KeyCode::Esc);
     assert_eq!(a.exit, None);
     // Printing the launch command quits too, so it asks too, and then still prints it.
-    press(&mut a, KeyCode::Enter);
+    press(&mut a, KeyCode::Char('Q'));
     press(&mut a, KeyCode::Char('y'));
     let printed = a.exit.take().flatten().unwrap();
     assert!(printed.starts_with("llama-server"), "{printed}");
@@ -392,7 +399,7 @@ fn without_colour_the_selection_and_the_open_tab_still_show() {
         .filter(|c| c.modifier.contains(Modifier::REVERSED))
         .map(|c| c.symbol())
         .collect();
-    assert!(reversed.contains("1 Models") && reversed.contains("▌"));
+    assert!(reversed.contains("2 Library") && reversed.contains("▌"));
     a.colors = Colors::Indexed;
     let buf = buffer(&mut a, 80, 24);
     assert!(
@@ -451,5 +458,5 @@ fn the_first_scan_says_what_it_does() {
     a.scanning = Some(Instant::now());
     shows(&mut a, &["reading the model folders", "Ollama"]);
     a.scanning = None;
-    shows(&mut a, &["No local models found", "Press 3"]);
+    shows(&mut a, &["No model on this machine yet", "Press 1"]);
 }

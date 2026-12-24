@@ -295,7 +295,7 @@ impl App {
         match done {
             Outcome::Downloaded { name, scan_name } => {
                 self.say(format!(
-                    "{} is on disk; it is in the Models table (1) now",
+                    "downloaded; press 2 for Library to use it: {}",
                     short(&name)
                 ));
                 self.rescan(Some(scan_name));
@@ -370,7 +370,7 @@ impl App {
     }
 
     /// The strip above the footer: a line per job, or the job that failed last.
-    pub(super) fn job_lines(&self) -> Vec<Line<'static>> {
+    pub(super) fn job_lines(&self, width: usize) -> Vec<Line<'static>> {
         let mut out: Vec<Line> = self.jobs.iter().map(Job::line).collect();
         if out.is_empty()
             && let Some(what) = &self.failed_job
@@ -381,6 +381,8 @@ impl App {
                 Span::styled(" · m shows why · Esc hides this", fg(pal::MUTED)),
             ]));
         }
-        out
+        out.into_iter()
+            .map(|l| widgets::cut_line(l, width))
+            .collect()
     }
 }

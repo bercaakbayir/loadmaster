@@ -7,11 +7,11 @@ use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState};
+use ratatui::widgets::{Paragraph, TableState};
 
 use super::dialog::{Act, Dialog};
 use super::jobs::{Kind, Outcome};
-use super::widgets::{self, bold, fg, hint_lines, pal};
+use super::widgets::{self, Col, bold, fg, hint_lines, pal};
 use super::{App, Msg, Screen};
 use crate::cmd::pull::{self, Download, Listing};
 use crate::ui;
@@ -36,9 +36,9 @@ pub(super) struct State {
 }
 
 impl App {
-    /// Open the quant list of `model` on the Hub screen.
+    /// Open the quant list of `model` on the Find screen.
     pub(super) fn get_open(&mut self, model: String) {
-        self.screen = Screen::Hub;
+        self.screen = Screen::Find;
         self.get = Some(State {
             model,
             asked: None,
@@ -121,21 +121,11 @@ impl App {
 
     pub(super) fn get_key(&mut self, key: KeyEvent) {
         let Some(g) = &mut self.get else { return };
-        let n = g.list.as_ref().map_or(0, |l| l.rows.len()) as isize;
-        let mut mv = |by: isize| {
-            if n > 0 {
-                let cur = g.table.selected().unwrap_or(0) as isize;
-                g.table
-                    .select(Some((cur.saturating_add(by)).clamp(0, n - 1) as usize));
-            }
-        };
+        if let Some(by) = widgets::steps(key.code) {
+            let n = g.list.as_ref().map_or(0, |l| l.rows.len());
+            return widgets::step(&mut g.table, n, by);
+        }
         match key.code {
-            KeyCode::Up | KeyCode::Char('k') => mv(-1),
-            KeyCode::Down | KeyCode::Char('j') => mv(1),
-            KeyCode::PageUp => mv(-10),
-            KeyCode::PageDown => mv(10),
-            KeyCode::Home => mv(isize::MIN / 2),
-            KeyCode::End => mv(isize::MAX / 2),
             KeyCode::Enter if g.error.is_some() && g.asked.is_none() => self.get_ask(),
             KeyCode::Enter => self.get_prepare(),
             KeyCode::Char('/') => {
@@ -192,7 +182,7 @@ impl App {
     }
 
     pub(super) fn get_prepared(&mut self, id: u64, r: Result<Box<Download>, String>) {
-        let may_ask = self.may_open_on(Screen::Hub);
+        let may_ask = self.may_open_on(Screen::Find);
         let Some(g) = &mut self.get else { return };
         if g.preparing.as_ref().map(|p| p.0) != Some(id) {
             return;
@@ -203,7 +193,10 @@ impl App {
             Err(e) => return self.warn(e),
         };
         if !may_ask {
-            let ready = format!("{} can be downloaded: press Enter on it in Hub (3)", d.name);
+            let ready = format!(
+                "{} can be downloaded: press Enter on it in Find (1)",
+                d.name
+            );
             return self.say(ready);
         }
         let (total, have) = (d.total_bytes(), d.have_bytes());
@@ -212,7 +205,10 @@ impl App {
             .selected()
             .and_then(|i| g.list.as_ref()?.rows.get(i));
         if have >= total && row.is_some_and(|r| r.on_disk) {
-            return self.say(format!("{} is on disk already: press 1 for Models", d.name));
+            return self.say(format!(
+                "{} is on disk already: press 2 for Library",
+                d.name
+            ));
         }
         let fact = |k: &str, v: String| {
             Line::from(vec![
@@ -312,15 +308,16 @@ impl App {
 
     pub(super) fn get_draw(&mut self, f: &mut Frame, area: Rect) {
         let Some(g) = &mut self.get else { return };
-        let width = usize::from(area.width.saturating_sub(2));
-        let mut block = widgets::panel(match &g.list {
+        let width = widgets::inside(area);
+        let title = match &g.list {
             Some(l) => format!("{} · {}", g.model, l.count),
             None => g.model.clone(),
-        });
+        };
+        let mut block = widgets::panel(widgets::cut(&title, width));
         let mut notes: Vec<Line> = Vec::new();
         if let Some((_, name, t)) = &g.preparing {
             notes.push(Line::from(vec![
-                Span::styled(format!(" {} ", widgets::spinner(*t)), bold(pal::ACCENT)),
+                Span::styled(format!("{} ", widgets::spinner(*t)), bold(pal::ACCENT)),
                 Span::styled(
                     format!("reading the sizes and the header of {name}…"),
                     fg(pal::TEXT),
@@ -328,7 +325,7 @@ impl App {
             ]));
         } else if let (Some((_, t)), Some(_)) = (g.asked, &g.list) {
             notes.push(Line::from(vec![
-                Span::styled(format!(" {} ", widgets::spinner(t)), bold(pal::ACCENT)),
+                Span::styled(format!("{} ", widgets::spinner(t)), bold(pal::ACCENT)),
                 Span::styled("planning again with the new settings…", fg(pal::TEXT)),
             ]));
         }
@@ -348,43 +345,40 @@ impl App {
                 (Some(e), None) => {
                     let mut lines = hint_lines("The list cannot be made.", &[e]);
                     lines.push(Line::from(Span::styled(
-                        "  Enter tries again · / types another name · Esc goes back",
+                        "Enter tries again · / types another name · Esc goes back",
                         fg(pal::MUTED),
                     )));
                     lines
                 }
                 (None, None) => Vec::new(),
             };
-            let lines: Vec<Line> = lines
-                .iter()
-                .flat_map(|l| widgets::wrap(l, width, 2))
-                .collect();
+            let lines = widgets::wrap_all(&lines, width, 0);
             f.render_widget(Paragraph::new(lines).block(block), area);
             return;
         };
 
         if let Some(base) = &l.estimated_from {
             notes.push(Line::from(Span::styled(
-                format!(" ~ planned from the {base} header, scaled to that file's size"),
+                format!("~ planned from the {base} header, scaled to that file's size"),
                 fg(pal::MUTED),
             )));
         }
         for w in &l.warnings {
-            notes.push(Line::from(Span::styled(format!(" ! {w}"), fg(pal::WARN))));
+            notes.push(Line::from(Span::styled(format!("! {w}"), fg(pal::WARN))));
         }
         for (repo, why) in &l.skipped {
             notes.push(Line::from(Span::styled(
-                format!(" ! skipped {repo}: {why}"),
+                format!("! skipped {repo}: {why}"),
                 fg(pal::WARN),
             )));
         }
         let mut notes: Vec<Line> = notes
             .iter()
-            .flat_map(|l| widgets::wrap(l, width, 3))
+            .flat_map(|l| widgets::wrap(l, width, 2))
             .collect();
         notes.truncate(usize::from(area.height / 3));
         block = block.title_bottom(Line::from(Span::styled(
-            format!(" {} ", l.hw),
+            format!(" {} ", widgets::cut(&l.hw, width)),
             fg(pal::MUTED),
         )));
         let inner = block.inner(area);
@@ -403,51 +397,50 @@ impl App {
             &mut l.rows.iter().map(|r| r.speed_text().chars().count()),
             5,
         );
-        let rows = l.rows.iter().zip(&l.names).map(|(r, name)| {
-            let c = match r.fit {
-                "gpu" => pal::OK,
-                "offload" => pal::WARN,
-                _ => pal::BAD,
-            };
-            let mark = match (r.recommended, r.on_disk) {
-                (true, true) => "← recommended, on disk",
-                (true, false) => "← recommended",
-                (false, true) => "on disk",
-                (false, false) => "",
-            };
-            let name = if r.tags.len() > 1 {
-                format!("{name} (+{} tags)", r.tags.len() - 1)
-            } else {
-                name.clone()
-            };
-            Row::new(vec![
-                Cell::from(Span::styled(name, bold(pal::TEXT))),
-                Cell::from(Line::from(pull::size(r.size_bytes)).right_aligned()),
-                Cell::from(Span::styled(r.fit_text(), fg(c))),
-                Cell::from(Line::from(Span::styled(r.speed_text(), fg(pal::OK))).right_aligned()),
-                Cell::from(Span::styled(mark, bold(pal::ACCENT))),
-            ])
-        });
-        let table = Table::new(
-            rows,
-            [
-                Constraint::Min(12),
-                Constraint::Length(9),
-                Constraint::Length(fit_w as u16),
-                Constraint::Length(speed_w as u16),
-                Constraint::Length(if area.width < 100 { 13 } else { 22 }),
-            ],
-        )
-        .header(Row::new([l.column, "SIZE", "FIT", "TOK/S", ""].map(|h| {
-            let h = Span::styled(h, bold(pal::MUTED));
-            Cell::from(match h.content.as_ref() {
-                "SIZE" | "TOK/S" => Line::from(h).right_aligned(),
-                _ => Line::from(h),
+        let mark_w = if area.width < 100 { 13 } else { 22 };
+        let rows = l
+            .rows
+            .iter()
+            .zip(&l.names)
+            .map(|(r, name)| {
+                let c = match r.fit {
+                    "gpu" => pal::OK,
+                    "offload" => pal::WARN,
+                    _ => pal::BAD,
+                };
+                let mark = match (r.recommended, r.on_disk) {
+                    // Room for one of the two: what is here needs no download.
+                    (true, true) if mark_w < 22 => "on disk",
+                    (true, true) => "← recommended, on disk",
+                    (true, false) => "← recommended",
+                    (false, true) => "on disk",
+                    (false, false) => "",
+                };
+                let name = if r.tags.len() > 1 {
+                    format!("{name} (+{} tags)", r.tags.len() - 1)
+                } else {
+                    name.clone()
+                };
+                vec![
+                    Line::from(Span::styled(name, bold(pal::TEXT))),
+                    Line::from(pull::size(r.size_bytes)),
+                    Line::from(Span::styled(r.fit_text(), fg(c))),
+                    Line::from(Span::styled(r.speed_text(), fg(pal::OK))),
+                    Line::from(Span::styled(mark, bold(pal::ACCENT))),
+                ]
             })
-        })))
-        .row_highlight_style(ratatui::style::Style::default().bg(pal::SEL_BG))
-        .highlight_symbol(Span::styled("▌", fg(pal::ACCENT)));
-        f.render_stateful_widget(table, body, &mut g.table);
+            .collect();
+        // A long reason why a quant does not fit leaves room for its name.
+        let fit_w = fit_w.min(width.saturating_sub(12 + 9 + speed_w + mark_w + 5));
+        let cols = [
+            Col::rest(l.column, 12),
+            Col::right("SIZE", 9),
+            Col::left("FIT", fit_w as u16),
+            Col::right("TOK/S", speed_w as u16),
+            Col::left("", mark_w as u16),
+        ];
+        let block = ratatui::widgets::Block::default();
+        widgets::table(f, body, block, &cols, rows, &mut g.table);
     }
 }
 
@@ -467,7 +460,7 @@ mod tests {
     }
 
     fn open(a: &mut App, name: &str) {
-        press(a, KeyCode::Char('3'));
+        press(a, KeyCode::Char('1'));
         press(a, KeyCode::Char('/'));
         keys(a, name);
         press(a, KeyCode::Enter);
@@ -528,7 +521,7 @@ mod tests {
             wait(&mut a, "answer", |a| {
                 last_said(a).contains("on disk already")
             });
-            press(&mut a, KeyCode::Char('1'));
+            press(&mut a, KeyCode::Char('2'));
             assert!(small(&mut a).contains("Qwen3-8B-Q4_K_M"));
         });
     }
@@ -564,7 +557,7 @@ mod tests {
             wait_for(&mut a, "The list cannot be made");
             shows(&mut a, &["Enter tries again", "fx/nothing"]);
             press(&mut a, KeyCode::Esc);
-            assert!(screen(&mut a).contains("Find models on the Hub"));
+            assert!(screen(&mut a).contains("Find models that run"));
         });
     }
 }

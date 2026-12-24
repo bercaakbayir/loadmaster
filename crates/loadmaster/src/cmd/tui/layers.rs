@@ -1,15 +1,11 @@
-//! The Layers screen: where each layer of the selected model lives (each GPU or the CPU),
-//! and keys to move layers and MoE experts by hand. Each change is re-planned with the
+//! The layers view of a model: where each layer lives (each GPU or the CPU), and keys to move layers and MoE experts by hand. Each change is re-planned with the
 //! planner's footprint and speed rules (`PlanRequest::placement`).
 
 use loadmaster_plan::explain::gib1;
 use loadmaster_plan::{Placement, Plan, Runtime};
-use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
-use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
 
 use super::App;
 use super::widgets::{self, bold, fg, pal};
@@ -82,17 +78,15 @@ impl App {
         self.models_select_model(i);
     }
 
-    pub(super) fn layers_key(&mut self, key: KeyEvent) {
+    /// Whether the key was one of this view.
+    pub(super) fn layers_key(&mut self, key: KeyEvent) -> bool {
         let Some(i) = self.models.selected() else {
-            return;
+            return false;
         };
         let m = &self.models.models[i].info;
         let (n, moe) = (m.n_layer, m.is_moe());
         let mut pl = self.layers_placement(i);
         match key.code {
-            KeyCode::Up | KeyCode::Char('k') | KeyCode::Down | KeyCode::Char('j') => {
-                return self.models_key(key);
-            }
             KeyCode::Char('+') | KeyCode::Char('=') => {
                 pl.n_gpu_layers = (pl.n_gpu_layers + 1).min(n + 1);
             }
@@ -103,10 +97,10 @@ impl App {
             KeyCode::Char('[') if moe => pl.n_cpu_moe = pl.n_cpu_moe.saturating_sub(1),
             KeyCode::Char('[') | KeyCode::Char(']') => {
                 self.warn("not a mixture-of-experts model: there are no experts to move");
-                return;
+                return true;
             }
-            KeyCode::Char('G') => pl = Placement::full(n),
-            KeyCode::Char('C') => {
+            KeyCode::Char('>') => pl = Placement::full(n),
+            KeyCode::Char('<') => {
                 pl = Placement {
                     n_gpu_layers: 0,
                     n_cpu_moe: 0,
@@ -115,54 +109,26 @@ impl App {
             KeyCode::Char('0') => {
                 self.layers_set(i, None);
                 self.say("back to the planner's split");
-                return;
+                return true;
             }
-            KeyCode::Char('a') | KeyCode::Char('c') | KeyCode::Enter | KeyCode::Char('e') => {
-                return self.models_key(key);
-            }
-            _ => return,
+            _ => return false,
         }
         self.layers_set(i, Some(pl));
+        true
     }
 
-    pub(super) fn layers_draw(&self, f: &mut Frame, area: Rect) {
-        let Some(i) = self.models.selected() else {
-            f.render_widget(
-                Paragraph::new(Span::styled(
-                    "  pick a model on the Models screen (1)",
-                    fg(pal::MUTED),
-                ))
-                .block(widgets::panel("layers")),
-                area,
-            );
-            return;
-        };
+    /// The view of model `i`, for a panel with room for `width` columns.
+    pub(super) fn layers_lines(&self, i: usize, width: usize) -> Vec<Line<'static>> {
         let model = &self.models.models[i];
         let m = &model.info;
         let manual = self.models.placements.contains_key(&i);
-        let block = widgets::panel(format!("layers · {}", model.name)).title_top(
-            Line::from(if manual {
-                Span::styled(" split set by hand · 0 resets ", bold(pal::WARN))
-            } else {
-                Span::styled(" split chosen by the planner ", fg(pal::MUTED))
-            })
-            .right_aligned(),
-        );
-        let inner = block.inner(area);
-        f.render_widget(block, area);
-
-        let runtime = self.settings.runtime_for(m);
         let mut lines: Vec<Line> = Vec::new();
-        if runtime == Runtime::Vllm {
+        if self.settings.runtime_for(m) == Runtime::Vllm {
             lines.push(Line::from(Span::styled(
-                " vLLM keeps every layer on the GPU (tensor parallel across GPUs); the split here is for llama.cpp. Press r for llama.cpp.",
+                "vLLM keeps every layer on the GPU (tensor parallel across GPUs); the split here is for llama.cpp. Press r for llama.cpp.",
                 fg(pal::MUTED),
             )));
-            f.render_widget(
-                Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: false }),
-                inner,
-            );
-            return;
+            return lines;
         }
 
         let pl = self.layers_placement(i);
@@ -186,7 +152,7 @@ impl App {
                 } else {
                     ("◐ split between GPU and CPU", pal::WARN)
                 };
-                let mut spans = vec![Span::styled(format!(" {txt}"), bold(c))];
+                let mut spans = vec![Span::styled(txt.to_owned(), bold(c))];
                 if let Some(s) = &p.speed {
                     spans.push(Span::styled("   speed ", fg(pal::MUTED)));
                     spans.push(Span::styled(s.headline(), bold(pal::OK)));
@@ -210,13 +176,14 @@ impl App {
                 lines.push(Line::from(spans));
             }
             Err(e) => {
-                for l in widgets::ansi_text(&e.text).lines.into_iter().take(3) {
-                    let mut spans = vec![Span::raw(" ")];
-                    spans.extend(l.spans);
-                    lines.push(Line::from(spans));
-                }
+                lines.extend(widgets::ansi_text(&e.text).lines.into_iter().take(3));
             }
         }
+        lines.push(Line::from(if manual {
+            Span::styled("split set by hand · 0 resets it", bold(pal::WARN))
+        } else {
+            Span::styled("split chosen by the planner", fg(pal::MUTED))
+        }));
         lines.push(Line::raw(""));
 
         // One memory bar per GPU, then host RAM.
@@ -235,8 +202,8 @@ impl App {
                 .filter(|&&x| x == d)
                 .count()
         };
-        let bar_w = inner.width.saturating_sub(76).clamp(8, 50);
-        let name_w = if inner.width < 96 { 18 } else { 24 };
+        let bar_w = (width as u16).saturating_sub(74).clamp(8, 50);
+        let name_w = if width < 96 { 18 } else { 24 };
         for (gi, g) in gpus.iter().enumerate() {
             let (used, cap) = match plan {
                 Ok(p) if !p.footprint.per_device.is_empty() => (
@@ -248,7 +215,7 @@ impl App {
             };
             let head = devs[m.n_layer as usize] == Dev::Gpu(gi);
             let mut spans = vec![
-                Span::styled(" ■ ", bold(dev_color(Dev::Gpu(gi)))),
+                Span::styled("■ ", bold(dev_color(Dev::Gpu(gi)))),
                 Span::styled(
                     format!(
                         "GPU{} {:<name_w$}",
@@ -277,7 +244,7 @@ impl App {
         };
         let experts = experts_cpu.iter().filter(|&&e| e).count();
         let mut spans = vec![
-            Span::styled(" ■ ", bold(CPU)),
+            Span::styled("■ ", bold(CPU)),
             Span::styled(format!("CPU  {:<name_w$}", "host RAM"), bold(pal::TEXT)),
         ];
         spans.extend(widgets::meter(
@@ -303,15 +270,15 @@ impl App {
 
         // The layer map.
         lines.push(Line::from(vec![
-            Span::styled(" layer map ", bold(pal::TEXT)),
+            Span::styled("layer map ", bold(pal::TEXT)),
             Span::styled(
                 "first layer top-left · the last layers go to the GPU first",
                 fg(pal::MUTED),
             ),
         ]));
-        let per_row = ((inner.width.saturating_sub(8)) / 3).clamp(8, 32) as usize;
+        let per_row = (width.saturating_sub(5) / 3).clamp(8, 32);
         for start in (0..m.n_layer as usize).step_by(per_row) {
-            let mut spans = vec![Span::styled(format!(" {start:>4} "), fg(pal::MUTED))];
+            let mut spans = vec![Span::styled(format!("{start:>4} "), fg(pal::MUTED))];
             for il in start..(start + per_row).min(m.n_layer as usize) {
                 let c = dev_color(devs[il]);
                 if experts_cpu[il] && devs[il] != Dev::Cpu {
@@ -329,14 +296,14 @@ impl App {
         }
         let head = devs[m.n_layer as usize];
         lines.push(Line::from(vec![
-            Span::styled("  out ", fg(pal::MUTED)),
+            Span::styled(" out ", fg(pal::MUTED)),
             Span::styled(
                 if head == Dev::Cpu { "░░" } else { "██" },
                 fg(dev_color(head)),
             ),
             Span::styled(" output head", fg(pal::MUTED)),
         ]));
-        let mut legend = vec![Span::raw("      ")];
+        let mut legend = vec![Span::raw("     ")];
         for gi in 0..gpus.len() {
             legend.push(Span::styled("■ ", fg(dev_color(Dev::Gpu(gi)))));
             legend.push(Span::styled(format!("GPU{gi}  "), fg(pal::TEXT)));
@@ -355,7 +322,7 @@ impl App {
 
         // The command for this split.
         lines.push(Line::from(vec![
-            Span::styled(" -ngl ", fg(pal::MUTED)),
+            Span::styled("-ngl ", fg(pal::MUTED)),
             Span::styled(
                 pl.n_gpu_layers.min(m.n_layer + 1).to_string(),
                 bold(pal::TEXT),
@@ -375,47 +342,12 @@ impl App {
             },
         ]));
         if let Ok(p) = plan {
-            lines.push(Line::from(vec![
-                Span::raw(" "),
-                Span::styled(loadmaster_plan::emit::command(p), fg(pal::ACCENT)),
-            ]));
+            lines.push(Line::from(Span::styled(
+                loadmaster_plan::emit::command(p),
+                fg(pal::ACCENT),
+            )));
         }
-
-        let [body, keys] =
-            Layout::vertical([Constraint::Min(4), Constraint::Length(2)]).areas(inner);
-        let lines: Vec<Line> = lines
-            .iter()
-            .flat_map(|l| widgets::wrap(l, body.width.into(), 3))
-            .collect();
-        f.render_widget(Paragraph::new(lines), body);
-        let mut k = vec![
-            ("+ −", "layer to GPU / CPU"),
-            ("G", "all on GPU"),
-            ("C", "all on CPU"),
-        ];
-        if m.is_moe() {
-            k.push(("[ ]", "experts back to GPU / to CPU"));
-        }
-        k.extend([
-            ("0", "planner's split"),
-            ("a", "add to models.lock"),
-            ("c", "copy"),
-        ]);
-        // On as many lines as they need, the last lines of the panel.
-        let mut rows = vec![Line::raw("")];
-        for (key, what) in k {
-            let wide = key.chars().count() + what.chars().count() + 4;
-            if rows
-                .last()
-                .is_some_and(|r| r.width() + wide > keys.width.into())
-            {
-                rows.push(Line::raw(""));
-            }
-            let Some(row) = rows.last_mut() else { continue };
-            row.push_span(Span::styled(format!(" {key} "), bold(pal::ACCENT)));
-            row.push_span(Span::styled(format!("{what}  "), fg(pal::MUTED)));
-        }
-        f.render_widget(Paragraph::new(rows), keys);
+        lines
     }
 }
 
@@ -462,7 +394,7 @@ mod tests {
     #[test]
     fn moving_layers_replans_memory_speed_and_command() {
         let mut a = app("rtx 3090");
-        press(&mut a, KeyCode::Char('4'));
+        press(&mut a, KeyCode::Char('p'));
         let s = screen(&mut a);
         assert!(
             s.contains("layer map") && s.contains("chosen by the planner"),
@@ -483,16 +415,23 @@ mod tests {
             s.contains("set by hand") && s.contains("vs the planner"),
             "{s}"
         );
-        // The Models table follows.
+        // The table follows.
         assert_eq!(a.models.fits[i], super::super::models::Fit::Offload);
         press(&mut a, KeyCode::Char('0'));
+        assert!(a.models.plans[i].as_ref().unwrap().placement.is_full(n));
+        press(&mut a, KeyCode::Char('<'));
+        assert_eq!(
+            a.models.plans[i].as_ref().unwrap().placement.n_gpu_layers,
+            0
+        );
+        press(&mut a, KeyCode::Char('>'));
         assert!(a.models.plans[i].as_ref().unwrap().placement.is_full(n));
     }
 
     #[test]
     fn experts_move_only_on_moe_models() {
         let mut a = app("rtx 3090");
-        press(&mut a, KeyCode::Char('4'));
+        press(&mut a, KeyCode::Char('p'));
         let i = a.models.selected().unwrap();
         assert!(
             a.models.models[i].info.is_moe(),

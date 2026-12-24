@@ -7,7 +7,7 @@ use super::*;
 fn with_model(dir: &Path) -> (App, String) {
     let mut a = app_in("rtx 3090", dir.join("models.lock"));
     press(&mut a, KeyCode::Char('a'));
-    press(&mut a, KeyCode::Char('2'));
+    press(&mut a, KeyCode::Char('3'));
     a.toast = None;
     let name = a.served_names()[0].clone();
     (a, name)
@@ -90,7 +90,7 @@ pub(in crate::cmd::tui) fn answered(a: &mut App, name: &str) {
 fn without_a_lockfile_it_says_how_to_start() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = app_in("rtx 3090", dir.path().join("models.lock"));
-    press(&mut a, KeyCode::Char('2'));
+    press(&mut a, KeyCode::Char('3'));
     shows(&mut a, &["press a to add it", "press u to start"]);
     std::fs::write(dir.path().join("models.lock"), "version = ").unwrap();
     a.served_reload();
@@ -101,7 +101,7 @@ fn without_a_lockfile_it_says_how_to_start() {
 fn a_stopped_server_says_which_key_starts_it() {
     let dir = tempfile::tempdir().unwrap();
     let (mut a, name) = with_model(dir.path());
-    shows(&mut a, &["checking", "asking http://", &name]);
+    shows(&mut a, &["checking", "asking if a server runs", &name]);
     a.served_status(Err("refused".into()));
     shows(&mut a, &["○ stopped", "Press u", "start the server"]);
     // Actions say why they do nothing.
@@ -122,14 +122,13 @@ fn a_busy_model_shows_its_live_numbers() {
     shows(
         &mut a,
         &[
-            "● running",
+            "● serving",
             "● ready",
             "▶41.5",
             "312 ms",
             "87%",
             "64%",
-            "5.0",
-            "generating · 42 tok/s · 2 requests · 3 waiting",
+            "generating · 42 tok/s · 2 requests",
             "Nothing happened yet",
         ],
     );
@@ -274,7 +273,7 @@ mod server {
             models: lock.models.iter().map(|m| m.name.clone()).collect(),
         });
         lock.save(&path, true).unwrap();
-        press(&mut a, KeyCode::Char('2'));
+        press(&mut a, KeyCode::Char('3'));
         (a, name)
     }
 

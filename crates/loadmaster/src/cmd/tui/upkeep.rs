@@ -1,4 +1,4 @@
-//! The Upkeep screen: `outdated` and `gc`. A copy is linked or deleted only when the user
+//! The clean-up of the Library: `outdated` and `gc`. A copy is linked or deleted only when the user
 //! chose it and said yes to its name, under the rules of `gc` (ADR 0024, 0025).
 
 use std::collections::HashSet;
@@ -23,6 +23,8 @@ use crate::ui::tilde;
 
 #[derive(Default)]
 pub(super) struct State {
+    /// The clean-up shows in place of the models.
+    pub(super) open: bool,
     /// The last check; `None` before the first.
     updates: Option<Vec<outdated::Row>>,
     copies: Option<Report>,
@@ -83,7 +85,7 @@ impl App {
             Ok(l) => l,
             Err(_) if !self.lock_path.exists() => {
                 return self.warn(
-                    "no models.lock yet: only its models are checked. Add one on Models with a",
+                    "no models.lock yet: only its models are checked. Esc goes back, and a adds one",
                 );
             }
             Err(e) => return self.warn(e.to_string()),
@@ -189,20 +191,39 @@ impl App {
         self.rescan(None);
     }
 
+    pub(super) fn upkeep_keys(&self) -> Vec<(&'static str, &'static str)> {
+        let u = &self.upkeep;
+        let mut keys = Vec::new();
+        match u.selected() {
+            Some(Item::Update(_)) => keys.extend([("Enter", "its quants"), ("e", "details")]),
+            Some(Item::Copy(..)) => keys.extend([("Space", "choose"), ("A", "all")]),
+            None => {}
+        }
+        if !u.chosen.is_empty() {
+            keys.extend([("H", "hard links"), ("D", "delete")]);
+        }
+        keys.extend([
+            ("n", "newer files"),
+            ("i", "identical files"),
+            ("Esc", "back"),
+        ]);
+        keys
+    }
+
     pub(super) fn upkeep_key(&mut self, key: KeyEvent) {
         let u = &mut self.upkeep;
         let items = u.items();
         let last = items.len().saturating_sub(1);
         match key.code {
-            KeyCode::Up | KeyCode::Char('k') => u.at = u.at.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => u.at = (u.at + 1).min(last),
-            KeyCode::PageUp => u.at = u.at.saturating_sub(10),
-            KeyCode::PageDown => u.at = (u.at + 10).min(last),
-            KeyCode::Char('o') => self.upkeep_check(),
-            KeyCode::Char('d') => self.upkeep_find(),
+            code if widgets::steps(code).is_some() => {
+                let by = widgets::steps(code).unwrap_or(0);
+                u.at = u.at.saturating_add_signed(by).min(last);
+            }
+            KeyCode::Char('n') => self.upkeep_check(),
+            KeyCode::Char('i') => self.upkeep_find(),
             KeyCode::Char(' ') => {
                 let (Some(Item::Copy(g, c)), Some(r)) = (u.selected(), &u.copies) else {
-                    return self.warn("Space chooses an extra copy; d finds the copies");
+                    return self.warn("Space chooses an extra copy; i finds the copies");
                 };
                 let copy = &r.duplicates[g].copies[c];
                 if copy.keep {
@@ -229,7 +250,7 @@ impl App {
                     extra
                 };
             }
-            KeyCode::Char('L') => self.upkeep_ask(Action::Link),
+            KeyCode::Char('H') => self.upkeep_ask(Action::Link),
             KeyCode::Char('D') => self.upkeep_ask(Action::Delete),
             KeyCode::Enter => match u.selected() {
                 Some(Item::Update(i)) => {
@@ -272,7 +293,7 @@ impl App {
         let groups = self.upkeep.chosen_groups();
         if groups.is_empty() {
             return self.warn(if self.upkeep.copies.is_none() {
-                "find the duplicates first with d"
+                "find the identical files first with i"
             } else {
                 "choose extra copies first: Space for one, A for all"
             });
@@ -370,7 +391,7 @@ impl App {
     pub(super) fn upkeep_draw(&mut self, f: &mut Frame, area: Rect) {
         let u = &self.upkeep;
         let selected = u.selected();
-        let width = usize::from(area.width.saturating_sub(2));
+        let width = widgets::inside(area);
         let mark = |here: bool, spans: Vec<Span<'static>>| {
             let mut all = vec![if here {
                 Span::styled("▌", fg(pal::ACCENT))
@@ -393,7 +414,7 @@ impl App {
             None => {
                 lines = hint_lines(
                     "Is there a newer file of the models in models.lock?",
-                    &["Press o to compare them with their source. It downloads no model."],
+                    &["Press n to compare them with their source. It downloads no model."],
                 )
             }
             Some(rows) => {
@@ -413,22 +434,26 @@ impl App {
                     if here {
                         at = Some(lines.len());
                     }
-                    lines.push(mark(
+                    let line = mark(
                         here,
                         vec![
                             Span::styled(format!("{icon} {:<16} ", r.status.text()), bold(c)),
                             Span::styled(format!("{:<w$}  ", r.name), bold(pal::TEXT)),
                             Span::styled(r.source.clone(), fg(pal::MUTED)),
                         ],
-                    ));
+                    );
+                    lines.push(widgets::cut_line(line, width));
                     if here {
                         let details = r.details();
                         let more = details.len().saturating_sub(3);
                         let shown = details.into_iter().take(3).map(|d| format!("     {d}"));
-                        lines.extend(shown.map(|d| Line::from(Span::styled(d, fg(pal::TEXT)))));
+                        lines.extend(shown.map(|d| {
+                            let d = widgets::cut(&d, width);
+                            Line::from(Span::styled(d, fg(pal::TEXT)))
+                        }));
                         let next = match r.status {
                             Status::FileChanged | Status::TemplateChanged => {
-                                "Enter: download the new file; then `loadmaster plan --update` takes it"
+                                "Enter: its quants; then `loadmaster plan --update` takes the new file"
                             }
                             _ => "",
                         };
@@ -441,7 +466,7 @@ impl App {
                             [next, &e].into_iter().filter(|s| !s.is_empty()).collect();
                         if !hint.is_empty() {
                             lines.push(Line::from(Span::styled(
-                                format!("     {}", hint.join(" · ")),
+                                widgets::cut(&format!("     {}", hint.join(" · ")), width),
                                 fg(pal::ACCENT),
                             )));
                         }
@@ -449,15 +474,18 @@ impl App {
                 }
             }
         }
+        if u.updates.is_none() {
+            lines = widgets::wrap_all(&lines, width, 0);
+        }
         let room = area.height.saturating_sub(6).max(3);
         let height = (lines.len() as u16 + 2).clamp(5, (room / 2 + 2).max(5));
         let [top, below] =
             Layout::vertical([Constraint::Length(height), Constraint::Min(5)]).areas(area);
         let lines = window(lines, at, usize::from(top.height.saturating_sub(2)));
-        let mut block = widgets::panel("updates");
+        let mut block = widgets::panel("newer files");
         if u.updates.is_some() {
             block = block.title_top(
-                Line::from(Span::styled(" o checks again ", fg(pal::MUTED))).right_aligned(),
+                Line::from(Span::styled(" n checks again ", fg(pal::MUTED))).right_aligned(),
             );
         }
         f.render_widget(Paragraph::new(lines).block(block), top);
@@ -465,13 +493,13 @@ impl App {
         // The files that are there more than once.
         let mut lines = Vec::new();
         let mut at = None;
-        let mut title = "duplicates".to_owned();
+        let mut title = "identical files".to_owned();
         match &u.copies {
             None => {
                 lines = hint_lines(
                     "Is a model file on disk twice, in two stores?",
                     &[
-                        "Press d to find out. It hashes the files of equal size, which takes a while.",
+                        "Press i to find out. It hashes the files of equal size, which takes a while.",
                         "It changes nothing: you choose what to link or delete after that.",
                     ],
                 )
@@ -479,14 +507,14 @@ impl App {
             Some(r) if r.duplicates.is_empty() => {
                 lines = hint_lines(
                     "No model file is on disk twice.",
-                    &["There is nothing to clean up. d searches again."],
+                    &["There is nothing to clean up. i searches again."],
                 )
             }
             Some(r) => {
-                title = format!("duplicates · {} wasted", size(r.wasted_bytes));
+                title = format!("identical files · {} wasted", size(r.wasted_bytes));
                 for (gi, g) in r.duplicates.iter().enumerate() {
-                    lines.push(Line::from(vec![
-                        Span::styled(format!(" {}", g.copies[0].model), bold(pal::TEXT)),
+                    let line = Line::from(vec![
+                        Span::styled(g.copies[0].model.clone(), bold(pal::TEXT)),
                         Span::styled(
                             format!(
                                 " · {} each · {} wasted",
@@ -495,7 +523,8 @@ impl App {
                             ),
                             fg(pal::MUTED),
                         ),
-                    ]));
+                    ]);
+                    lines.push(widgets::cut_line(line, width));
                     for (ci, c) in g.copies.iter().enumerate() {
                         let here = selected == Some(Item::Copy(gi, ci));
                         if here {
@@ -528,21 +557,16 @@ impl App {
                 .sum();
             block = block.title_bottom(Line::from(Span::styled(
                 format!(
-                    " {} chosen, {} · L links · D deletes ",
+                    " {} chosen, {} · H links · D deletes ",
                     u.chosen.len(),
                     size(bytes)
                 ),
                 bold(pal::WARN),
             )));
         }
-        let lines: Vec<Line> = if at.is_none() && u.copies.is_none() {
-            lines
-                .iter()
-                .flat_map(|l| widgets::wrap(l, width, 2))
-                .collect()
-        } else {
-            lines
-        };
+        if at.is_none() {
+            lines = widgets::wrap_all(&lines, width, 0);
+        }
         let lines = window(lines, at, usize::from(below.height.saturating_sub(2)));
         f.render_widget(Paragraph::new(lines).block(block), below);
     }
@@ -560,11 +584,11 @@ mod tests {
     #[test]
     fn an_empty_screen_says_what_each_key_does() {
         let mut a = app("rtx 3090");
-        press(&mut a, KeyCode::Char('6'));
-        shows(&mut a, &["Press o", "Press d", "It changes nothing"]);
+        press(&mut a, KeyCode::Char('U'));
+        shows(&mut a, &["Press n", "Press i", "It changes nothing"]);
         press(&mut a, KeyCode::Char('D'));
-        assert!(a.dialog.is_none() && last_said(&a).contains("first with d"));
-        press(&mut a, KeyCode::Char('o'));
+        assert!(a.dialog.is_none() && last_said(&a).contains("first with i"));
+        press(&mut a, KeyCode::Char('n'));
         assert!(last_said(&a).contains("no models.lock yet"));
         a.upkeep_duplicates(Report::default());
         shows(&mut a, &["No model file is on disk twice"]);
@@ -596,8 +620,8 @@ mod tests {
                 let files = copies(home);
                 let mut a = app("rtx 3090");
                 a.path = vec![home.join("loose")];
-                press(&mut a, KeyCode::Char('6'));
-                press(&mut a, KeyCode::Char('d'));
+                press(&mut a, KeyCode::Char('U'));
+                press(&mut a, KeyCode::Char('i'));
                 wait_for(&mut a, "wasted");
                 a.toast = None;
                 shows(&mut a, &["stays", "[ ]", "one.gguf", "two.gguf"]);
@@ -633,7 +657,7 @@ mod tests {
 
                 // The rest as links: all of them with A.
                 press(&mut a, KeyCode::Char('A'));
-                press(&mut a, KeyCode::Char('L'));
+                press(&mut a, KeyCode::Char('H'));
                 shows(&mut a, &["hard links?", "two.gguf"]);
                 press(&mut a, KeyCode::Char('y'));
                 wait(&mut a, "end", |a| a.jobs.is_empty());
@@ -670,14 +694,14 @@ mod tests {
             lock.models[0].source = "hf://fx/q/Qwen3-8B-Q4_K_M.gguf".into();
             lock.models[0].sha256 = Some("0".repeat(64));
             lock.save(&path, true).unwrap();
-            press(&mut a, KeyCode::Char('6'));
-            press(&mut a, KeyCode::Char('o'));
+            press(&mut a, KeyCode::Char('U'));
+            press(&mut a, KeyCode::Char('n'));
             wait(&mut a, "check", |a| a.jobs.is_empty());
             assert_eq!(last_said(&a), "1 of 1 changed upstream");
             a.toast = None;
             shows(
                 &mut a,
-                &["changed", "file: sha256 000000000000", "Enter: download"],
+                &["changed", "file: sha256 000000000000", "Enter: its quants"],
             );
             press(&mut a, KeyCode::Char('e'));
             shows(&mut a, &["hf://fx/q/"]);

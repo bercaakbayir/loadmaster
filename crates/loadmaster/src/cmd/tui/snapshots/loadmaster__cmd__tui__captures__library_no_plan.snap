@@ -3,17 +3,14 @@ source: crates/loadmaster/src/cmd/tui/captures.rs
 expression: all
 ---
 80x24
-╭ loadmaster ────────────────────────────────────────────────────────── vvvvvv ╮
-│ GPU0 GeForce RTX 3090 … VRAM    ──────────────────  23.5 usable of 24.0 GiB  │
-│ RAM  host memory                ━━━━━─────────────  24.0 free of 32.0 GiB    │
-╰──────────────────────────────────────────── ctx 256k  runtime auto  gpu auto ╯
-  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep
-╭ models · 2 of 2 ──────────────────────────────────────── sort fit · show all ╮
-│ FIT       MODEL                       QUANT      SIZE   CTX   GPU     TOK/S  │
-│▌· n/a     qwen3-30b-a3b               Q4_K_M     16.1     -     -         -  │
-│ · n/a     qwen3-8b                    Q4_K_M      4.9     -     -         -  │
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable     ←→ ctx 256k  r runtime auto  g GPU auto
+╭ models · 2 of 2 ──────────────────────────────────── s sort fit · f show all ╮
+│  FIT       MODEL                     QUANT      SIZE   CTX   GPU     TOK/S   │
+│ ▌· n/a     qwen3-30b-a3b             Q4_K_M     16.1     -     -         -   │
+│  · n/a     qwen3-8b                  Q4_K_M      4.9     -     -         -   │
 │                                                                              │
-╰──────────────────────────────────────────────────────────────────────────────╯
+╰ sizes in GiB ────────────────────────────────────────────────────────────────╯
 ╭ qwen3-30b-a3b ───────────────────────────────────────────────────────────────╮
 │ qwen3moe · 30.5B params · Q4_K_M · trained ctx 40k · path                    │
 │                                                                              │
@@ -25,21 +22,21 @@ expression: all
 │                                                                              │
 │                                                                              │
 │                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
- a add to lock  e explain  ←→ ctx  b bench  Space mark  P plan set  ? keys
+ Enter open  a add to lock  b bench  c copy command  Space mark  ? all keys
 
 100x30
-╭ loadmaster ────────────────────────────────────────────────────────────────────────────── vvvvvv ╮
-│ GPU0 GeForce RTX 3090 … VRAM    ━─────────────────────────────────────  23.5 usable of 24.0 GiB  │
-│ RAM  host memory                ━━━━━━━━━━────────────────────────────  24.0 free of 32.0 GiB    │
-╰──────────────────────────────────────────────────────────────── ctx 256k  runtime auto  gpu auto ╯
-  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep
-╭ models · 2 of 2 ──────────────────────────────────────────────────────────── sort fit · show all ╮
-│ FIT       MODEL                                    KIND   QUANT      SIZE   CTX   GPU     TOK/S  │
-│▌· n/a     qwen3-30b-a3b                            chat   Q4_K_M     16.1     -     -         -  │
-│ · n/a     qwen3-8b                                 chat   Q4_K_M      4.9     -     -         -  │
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                                    ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                         ←→ ctx 256k  r runtime auto  g GPU auto
+╭ models · 2 of 2 ──────────────────────────────────────────────────────── s sort fit · f show all ╮
+│  FIT       MODEL                                  KIND   QUANT      SIZE   CTX   GPU     TOK/S   │
+│ ▌· n/a     qwen3-30b-a3b                          chat   Q4_K_M     16.1     -     -         -   │
+│  · n/a     qwen3-8b                               chat   Q4_K_M      4.9     -     -         -   │
 │                                                                                                  │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╰ sizes in GiB ────────────────────────────────────────────────────────────────────────────────────╯
 ╭ qwen3-30b-a3b ───────────────────────────────────────────────────────────────────────────────────╮
 │ qwen3moe · 30.5B params · Q4_K_M · trained ctx 40k · path                                        │
 │                                                                                                  │
@@ -57,19 +54,19 @@ expression: all
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
- a add to lock  e explain  ←→ ctx  b bench  Space mark  P plan set  / filter  p layers  ? keys
+ Enter open  a add to lock  b bench  c copy command  Space mark  U clean up  / filter  ? all keys
 
 140x40
-╭ loadmaster ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── vvvvvv ╮
-│ GPU0 GeForce RTX 3090 (pretend)    VRAM    ━───────────────────────────────────────  23.5 usable of 24.0 GiB · 936 GB/s                  │
-│ RAM  host memory                           ━━━━━━━━━━──────────────────────────────  24.0 free of 32.0 GiB                               │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep                                            ctx 256k  runtime auto  gpu auto
-╭ models · 2 of 2 ───────────────────────────────────────── sort fit · show all ╮╭ qwen3-30b-a3b ──────────────────────────────────────────╮
-│ FIT       MODEL                        QUANT      SIZE   CTX   GPU     TOK/S  ││ qwen3moe · 30.5B params · Q4_K_M · trained ctx 40k ·    │
-│▌· n/a     qwen3-30b-a3b                Q4_K_M     16.1     -     -         -  ││   path                                                  │
-│ · n/a     qwen3-8b                     Q4_K_M      4.9     -     -         -  ││                                                         │
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                                                                            ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                                                                 ←→ ctx 256k  r runtime auto  g GPU auto
+╭ models · 2 of 2 ───────────────────────────────────── s sort fit · f show all ╮╭ qwen3-30b-a3b ──────────────────────────────────────────╮
+│  FIT       MODEL                      QUANT      SIZE   CTX   GPU     TOK/S   ││ qwen3moe · 30.5B params · Q4_K_M · trained ctx 40k ·    │
+│ ▌· n/a     qwen3-30b-a3b              Q4_K_M     16.1     -     -         -   ││   path                                                  │
+│  · n/a     qwen3-8b                   Q4_K_M      4.9     -     -         -   ││                                                         │
 │                                                                               ││ Trained for 40960 tokens of context; pick a shorter one │
 │                                                                               ││   with ←.                                               │
 │                                                                               ││                                                         │
@@ -99,5 +96,8 @@ expression: all
 │                                                                               ││                                                         │
 │                                                                               ││                                                         │
 │                                                                               ││                                                         │
-╰───────────────────────────────────────────────────────────────────────────────╯╰─────────────────────────────────────────────────────────╯
- a add to lock  e explain  ←→ ctx  b bench  Space mark  P plan set  / filter  ⏎ print & quit  p layers  c copy cmd  s sort  f show  ? keys
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+╰ sizes in GiB ─────────────────────────────────────────────────────────────────╯╰─────────────────────────────────────────────────────────╯
+ Enter open  a add to lock  b bench  c copy command  Space mark  U clean up  / filter  Q print and quit  ? all keys

@@ -126,6 +126,11 @@ impl App {
         self.history.scroll = 0;
     }
 
+    #[cfg(test)]
+    pub(super) fn history_open(&self) -> Option<&str> {
+        self.history.open.as_deref()
+    }
+
     pub(super) fn history_close(&mut self) -> bool {
         let open = self.history.open.take().is_some();
         if open {
@@ -134,26 +139,28 @@ impl App {
         open
     }
 
+    pub(super) fn history_keys(&self) -> Vec<(&'static str, &'static str)> {
+        match self.history.open {
+            Some(_) => vec![("Esc", "back"), ("←→", "range"), ("PgUp PgDn", "scroll")],
+            None => vec![("Enter", "open"), ("←→", "range"), ("↑↓", "select")],
+        }
+    }
+
     pub(super) fn history_key(&mut self, key: KeyEvent) {
         let h = &mut self.history;
         let n = match &h.data {
             Some(Ok(d)) => d.all.len(),
             _ => 0,
         };
-        let by = |h: &mut State, by: isize| {
+        if let Some(by) = widgets::steps(key.code) {
             if h.open.is_some() {
                 h.scroll = h.scroll.saturating_add_signed(by);
-            } else if n > 0 {
-                let cur = h.table.selected().unwrap_or(0) as isize;
-                h.table
-                    .select(Some((cur + by).clamp(0, n as isize - 1) as usize));
+            } else {
+                widgets::step(&mut h.table, n, by);
             }
-        };
+            return;
+        }
         match key.code {
-            KeyCode::Up | KeyCode::Char('k') => by(h, -1),
-            KeyCode::Down | KeyCode::Char('j') => by(h, 1),
-            KeyCode::PageUp => by(h, -10),
-            KeyCode::PageDown => by(h, 10),
             KeyCode::Left | KeyCode::Char('h') if h.range > 0 => {
                 h.range -= 1;
                 self.history_again();
@@ -190,11 +197,11 @@ impl App {
             None => "history".to_owned(),
         };
         let block = widgets::panel(title).title_top(range);
-        let width = usize::from(area.width.saturating_sub(2));
+        let width = widgets::inside(area);
         let say = |lines: Vec<Line<'static>>| {
             let lines: Vec<Line> = lines
                 .iter()
-                .flat_map(|l| widgets::wrap(l, width, 2))
+                .flat_map(|l| widgets::wrap(l, width, 0))
                 .collect();
             Paragraph::new(lines)
         };
@@ -224,7 +231,7 @@ impl App {
                     "Nothing was recorded yet.",
                     &[
                         &format!("The server records what each model uses into {path}."),
-                        "Press 2 for Served and u to start it, then send some requests.",
+                        "Press 3 for Serve and u to start it, then send some requests.",
                     ],
                 )
             };
@@ -499,10 +506,10 @@ pub(super) mod tests {
             |_| Vec::new(),
             |_| {
                 let mut a = app("rtx 3090");
-                press(&mut a, KeyCode::Char('5'));
+                press(&mut a, KeyCode::Char('4'));
                 shows(&mut a, &["Reading the state database"]);
                 wait_for(&mut a, "Nothing was recorded yet");
-                shows(&mut a, &["Press 2 for Served", "state.db"]);
+                shows(&mut a, &["Press 3 for Serve", "state.db"]);
 
                 let now = SystemTime::now()
                     .duration_since(UNIX_EPOCH)

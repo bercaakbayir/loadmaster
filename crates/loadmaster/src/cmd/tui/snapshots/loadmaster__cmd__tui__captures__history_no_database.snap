@@ -3,16 +3,16 @@ source: crates/loadmaster/src/cmd/tui/captures.rs
 expression: all
 ---
 80x24
-╭ loadmaster ────────────────────────────────────────────────────────── vvvvvv ╮
-│ GPU0 GeForce RTX 3090 … VRAM    ──────────────────  23.5 usable of 24.0 GiB  │
-│ RAM  host memory                ━━━━━─────────────  24.0 free of 32.0 GiB    │
-╰──────────────────────────────────────────── ctx auto  runtime auto  gpu auto ╯
-  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep
+ loadmaster   1 Find   2 Library   3 Serve  [4 History]               ○ stopped
 ╭ history ──────────────────────────────────────────────────── ← last 7 days → ╮
 │                                                                              │
-│  Nothing was recorded yet.                                                   │
-│  The server records what each model uses into /home/ana/.loadmaster/state.db.│
-│  Press 2 for Served and u to start it, then send some requests.              │
+│ Nothing was recorded yet.                                                    │
+│ The server records what each model uses into /home/ana/.loadmaster/state.db. │
+│ Press 3 for Serve and u to start it, then send some requests.                │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
 │                                                                              │
 │                                                                              │
 │                                                                              │
@@ -26,19 +26,19 @@ expression: all
 │                                                                              │
 │                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
- ←→ range  ⏎ one model  ↑↓ select  Esc back  ? keys
+ Enter open  ←→ range  ↑↓ select  ? all keys
 
 100x30
-╭ loadmaster ────────────────────────────────────────────────────────────────────────────── vvvvvv ╮
-│ GPU0 GeForce RTX 3090 … VRAM    ━─────────────────────────────────────  23.5 usable of 24.0 GiB  │
-│ RAM  host memory                ━━━━━━━━━━────────────────────────────  24.0 free of 32.0 GiB    │
-╰──────────────────────────────────────────────────────────────── ctx auto  runtime auto  gpu auto ╯
-  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep
+ loadmaster   1 Find   2 Library   3 Serve  [4 History]                                   ○ stopped
 ╭ history ──────────────────────────────────────────────────────────────────────── ← last 7 days → ╮
 │                                                                                                  │
-│  Nothing was recorded yet.                                                                       │
-│  The server records what each model uses into /home/ana/.loadmaster/state.db.                    │
-│  Press 2 for Served and u to start it, then send some requests.                                  │
+│ Nothing was recorded yet.                                                                        │
+│ The server records what each model uses into /home/ana/.loadmaster/state.db.                     │
+│ Press 3 for Serve and u to start it, then send some requests.                                    │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
@@ -58,19 +58,19 @@ expression: all
 │                                                                                                  │
 │                                                                                                  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
- ←→ range  ⏎ one model  ↑↓ select  Esc back  ? keys
+ Enter open  ←→ range  ↑↓ select  ? all keys
 
 140x40
-╭ loadmaster ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── vvvvvv ╮
-│ GPU0 GeForce RTX 3090 (pretend)    VRAM    ━───────────────────────────────────────  23.5 usable of 24.0 GiB · 936 GB/s                  │
-│ RAM  host memory                           ━━━━━━━━━━──────────────────────────────  24.0 free of 32.0 GiB                               │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep                                            ctx auto  runtime auto  gpu auto
+ loadmaster   1 Find   2 Library   3 Serve  [4 History]                                                                           ○ stopped
 ╭ history ──────────────────────────────────────────────────────────────────────────────────────────────────────────────── ← last 7 days → ╮
 │                                                                                                                                          │
-│  Nothing was recorded yet.                                                                                                               │
-│  The server records what each model uses into /home/ana/.loadmaster/state.db.                                                            │
-│  Press 2 for Served and u to start it, then send some requests.                                                                          │
+│ Nothing was recorded yet.                                                                                                                │
+│ The server records what each model uses into /home/ana/.loadmaster/state.db.                                                             │
+│ Press 3 for Serve and u to start it, then send some requests.                                                                            │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
 │                                                                                                                                          │
 │                                                                                                                                          │
 │                                                                                                                                          │
@@ -100,4 +100,4 @@ expression: all
 │                                                                                                                                          │
 │                                                                                                                                          │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- ←→ range  ⏎ one model  ↑↓ select  Esc back  ? keys
+ Enter open  ←→ range  ↑↓ select  ? all keys

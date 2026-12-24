@@ -107,8 +107,13 @@ pub fn start_line(s: &Start) -> String {
 fn try_it(s: &Start) -> Option<String> {
     let chat = s.models.iter().find(|m| !m.embedding);
     let m = chat.or(s.models.first())?;
-    let name = serde_json::Value::from(m.name.as_str());
-    let (path, input) = if m.embedding {
+    Some(curl(&s.listen, &m.name, m.embedding))
+}
+
+/// One line that a shell runs as it is: a request to this model.
+pub fn curl(listen: &str, model: &str, embedding: bool) -> String {
+    let name = serde_json::Value::from(model);
+    let (path, input) = if embedding {
         ("embeddings", r#""input":"Hello""#)
     } else {
         (
@@ -117,11 +122,11 @@ fn try_it(s: &Start) -> Option<String> {
         )
     };
     let body = format!("{{\"model\":{name},{input}}}");
-    Some(format!(
+    format!(
         "curl {}/v1/{path} -H 'Content-Type: application/json' -d '{}'",
-        url(&s.listen),
+        url(listen),
         body.replace('\'', r"'\''")
-    ))
+    )
 }
 
 /// What `up` prints when it starts to serve.

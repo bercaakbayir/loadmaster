@@ -3,15 +3,15 @@ source: crates/loadmaster/src/cmd/tui/captures.rs
 expression: all
 ---
 80x24
-╭ loadmaster ────────────────────────────────────────────────────────── vvvvvv ╮
-│ GPU0 GeForce RTX 3090 … VRAM    ──────────────────  23.5 usable of 24.0 GiB  │
-│ RAM  host memory                ━━━━━─────────────  24.0 free of 32.0 GiB    │
-╰──────────────────────────────────────────── ctx auto  runtime auto  gpu auto ╯
-  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep
+ loadmaster   1 Find   2 Library   3 Serve  [4 History]               ○ stopped
 ╭ history ──────────────────────────────────────────────────── ← last 7 days → ╮
 │                                                                              │
-│  No model was used in the last 7 days.                                       │
-│  Press → for a longer range.                                                 │
+│ No model was used in the last 7 days.                                        │
+│ Press → for a longer range.                                                  │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
 │                                                                              │
 │                                                                              │
 │                                                                              │
@@ -26,18 +26,18 @@ expression: all
 │                                                                              │
 │                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
- ←→ range  ⏎ one model  ↑↓ select  Esc back  ? keys
+ Enter open  ←→ range  ↑↓ select  ? all keys
 
 100x30
-╭ loadmaster ────────────────────────────────────────────────────────────────────────────── vvvvvv ╮
-│ GPU0 GeForce RTX 3090 … VRAM    ━─────────────────────────────────────  23.5 usable of 24.0 GiB  │
-│ RAM  host memory                ━━━━━━━━━━────────────────────────────  24.0 free of 32.0 GiB    │
-╰──────────────────────────────────────────────────────────────── ctx auto  runtime auto  gpu auto ╯
-  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep
+ loadmaster   1 Find   2 Library   3 Serve  [4 History]                                   ○ stopped
 ╭ history ──────────────────────────────────────────────────────────────────────── ← last 7 days → ╮
 │                                                                                                  │
-│  No model was used in the last 7 days.                                                           │
-│  Press → for a longer range.                                                                     │
+│ No model was used in the last 7 days.                                                            │
+│ Press → for a longer range.                                                                      │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
@@ -58,18 +58,18 @@ expression: all
 │                                                                                                  │
 │                                                                                                  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
- ←→ range  ⏎ one model  ↑↓ select  Esc back  ? keys
+ Enter open  ←→ range  ↑↓ select  ? all keys
 
 140x40
-╭ loadmaster ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── vvvvvv ╮
-│ GPU0 GeForce RTX 3090 (pretend)    VRAM    ━───────────────────────────────────────  23.5 usable of 24.0 GiB · 936 GB/s                  │
-│ RAM  host memory                           ━━━━━━━━━━──────────────────────────────  24.0 free of 32.0 GiB                               │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep                                            ctx auto  runtime auto  gpu auto
+ loadmaster   1 Find   2 Library   3 Serve  [4 History]                                                                           ○ stopped
 ╭ history ──────────────────────────────────────────────────────────────────────────────────────────────────────────────── ← last 7 days → ╮
 │                                                                                                                                          │
-│  No model was used in the last 7 days.                                                                                                   │
-│  Press → for a longer range.                                                                                                             │
+│ No model was used in the last 7 days.                                                                                                    │
+│ Press → for a longer range.                                                                                                              │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
 │                                                                                                                                          │
 │                                                                                                                                          │
 │                                                                                                                                          │
@@ -100,4 +100,4 @@ expression: all
 │                                                                                                                                          │
 │                                                                                                                                          │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- ←→ range  ⏎ one model  ↑↓ select  Esc back  ? keys
+ Enter open  ←→ range  ↑↓ select  ? all keys

@@ -3,21 +3,21 @@ source: crates/loadmaster/src/cmd/tui/captures.rs
 expression: all
 ---
 80x24
-╭ loadmaster ────────────────────────────────────────────────────────── vvvvvv ╮
-│ GPU0 GeForce RTX 3090 … VRAM    ──────────────────  23.5 usable of 24.0 GiB  │
-│ RAM  host memory                ━━━━━─────────────  24.0 free of 32.0 GiB    │
-╰──────────────────────────────────────────── ctx auto  runtime auto  gpu auto ╯
-  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep
-╭ hub search ──────────────────────────────────────────────────────────────────╮
+ loadmaster  [1 Find]  2 Library   3 Serve   4 History                ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable     ←→ ctx auto  r runtime auto  g GPU auto
+╭ search the Hub ──────────────────────────────────────────────────────────────╮
 │ / press / and type a name, hf://org/repo or ollama://name                    │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-╭ results ─────────────────────────────────────────────────────────────────────╮
+╭ models that run here ────────────────────────────────────────────────────────╮
 │                                                                              │
-│  Find models on the Hub that run on this machine, best fit first.            │
-│  Each repo is planned from its header (a few MB), at the context, runtime and│
-│  GPUs set above.                                                             │
-│  Press Enter for trending models, or / to search by name.                    │
-│  A name like ollama://llama3.2 opens the tags of an Ollama model.            │
+│ Find models that run on this machine.                                        │
+│ Enter shows popular models that fit, the best fit first.                     │
+│ / searches by name. A name like ollama://llama3.2 opens an Ollama model.     │
+│ Then Enter on a model shows its quants, and Enter on a quant downloads it.   │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
 │                                                                              │
 │                                                                              │
 │                                                                              │
@@ -26,23 +26,23 @@ expression: all
 │                                                                              │
 │                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
- / search  ⏎ trending  ↑↓ select  c copy pull cmd  p copy plan cmd  ? keys
+ Enter popular models  / search  ? all keys
 
 100x30
-╭ loadmaster ────────────────────────────────────────────────────────────────────────────── vvvvvv ╮
-│ GPU0 GeForce RTX 3090 … VRAM    ━─────────────────────────────────────  23.5 usable of 24.0 GiB  │
-│ RAM  host memory                ━━━━━━━━━━────────────────────────────  24.0 free of 32.0 GiB    │
-╰──────────────────────────────────────────────────────────────── ctx auto  runtime auto  gpu auto ╯
-  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep
-╭ hub search ──────────────────────────────────────────────────────────────────────────────────────╮
+ loadmaster  [1 Find]  2 Library   3 Serve   4 History                                    ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                         ←→ ctx auto  r runtime auto  g GPU auto
+╭ search the Hub ──────────────────────────────────────────────────────────────────────────────────╮
 │ / press / and type a name, hf://org/repo or ollama://name                                        │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭ results ─────────────────────────────────────────────────────────────────────────────────────────╮
+╭ models that run here ────────────────────────────────────────────────────────────────────────────╮
 │                                                                                                  │
-│  Find models on the Hub that run on this machine, best fit first.                                │
-│  Each repo is planned from its header (a few MB), at the context, runtime and GPUs set above.    │
-│  Press Enter for trending models, or / to search by name.                                        │
-│  A name like ollama://llama3.2 opens the tags of an Ollama model.                                │
+│ Find models that run on this machine.                                                            │
+│ Enter shows popular models that fit, the best fit first.                                         │
+│ / searches by name. A name like ollama://llama3.2 opens an Ollama model.                         │
+│ Then Enter on a model shows its quants, and Enter on a quant downloads it.                       │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
@@ -58,23 +58,23 @@ expression: all
 │                                                                                                  │
 │                                                                                                  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
- / search  ⏎ trending  ↑↓ select  c copy pull cmd  p copy plan cmd  ? keys
+ Enter popular models  / search  ? all keys
 
 140x40
-╭ loadmaster ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── vvvvvv ╮
-│ GPU0 GeForce RTX 3090 (pretend)    VRAM    ━───────────────────────────────────────  23.5 usable of 24.0 GiB · 936 GB/s                  │
-│ RAM  host memory                           ━━━━━━━━━━──────────────────────────────  24.0 free of 32.0 GiB                               │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep                                            ctx auto  runtime auto  gpu auto
-╭ hub search ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ loadmaster  [1 Find]  2 Library   3 Serve   4 History                                                                            ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                                                                 ←→ ctx auto  r runtime auto  g GPU auto
+╭ search the Hub ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ / press / and type a name, hf://org/repo or ollama://name                                                                                │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭ results ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭ models that run here ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │                                                                                                                                          │
-│  Find models on the Hub that run on this machine, best fit first.                                                                        │
-│  Each repo is planned from its header (a few MB), at the context, runtime and GPUs set above.                                            │
-│  Press Enter for trending models, or / to search by name.                                                                                │
-│  A name like ollama://llama3.2 opens the tags of an Ollama model.                                                                        │
+│ Find models that run on this machine.                                                                                                    │
+│ Enter shows popular models that fit, the best fit first.                                                                                 │
+│ / searches by name. A name like ollama://llama3.2 opens an Ollama model.                                                                 │
+│ Then Enter on a model shows its quants, and Enter on a quant downloads it.                                                               │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
 │                                                                                                                                          │
 │                                                                                                                                          │
 │                                                                                                                                          │
@@ -100,4 +100,4 @@ expression: all
 │                                                                                                                                          │
 │                                                                                                                                          │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- / search  ⏎ trending  ↑↓ select  c copy pull cmd  p copy plan cmd  ? keys
+ Enter popular models  / search  ? all keys

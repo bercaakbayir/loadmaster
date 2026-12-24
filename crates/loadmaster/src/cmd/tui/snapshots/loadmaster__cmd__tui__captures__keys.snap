@@ -3,101 +3,101 @@ source: crates/loadmaster/src/cmd/tui/captures.rs
 expression: all
 ---
 80x24
-╭ loadmaster ────────────────────────────────────────────────────────── vvvvvv ╮
-│ ╭ keys ────────────────────────────────────────────────────────────────────╮ │
-│ │Everywhere                                                                │ │
-╰─│  1 … 6, Tab  Models, Served, Hub, Layers, History, Upkeep                │ ╯
-  │  ← →         context length (auto, 4k … 1M)                              │
-╭ │  r           runtime: auto, llama.cpp, vLLM, exl3                        │ ╮
-│ │  g           GPU: auto (all NVIDIA), or one by index                     │ │
-│▌│  R           read the model folders and the hardware again               │ │
-│ │  K           stop a download, a bench or a search that runs              │ │
-│ │  m           all messages of this session                                │ │
-╰─│  Esc         back                                                        │─╯
-╭ │  q, Ctrl-C   quit; it asks first when work is running                    │─╮
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                ○ stopped
+ p╭ keys ────────────────────────────────────────────────────────────────────╮o
+╭ │ Library                                                                  │ ╮
+│ │   Enter       open the model: plan, explain, layers, speed               │ │
+│ │   a           add to models.lock at this context                         │ │
+│ │   b           bench: measure the real speed (asks first)                 │ │
+│ │   c           copy the launch command                                    │ │
+╰ │   Q           quit and print the launch command                          │─╯
+╭ │   e           the full plan (--explain)                                  │─╮
+│ │   p           the layer map: where each layer runs                       │ │
+│ │   Space       mark a model for a set                                     │ │
+│ │   P           plan the marked models together                            │ │
+│ │   U           clean up: newer files, identical files                     │ │
+│ │   /           filter by name                                             │ │
+│ │   s           sort: fit, name, size, speed                               │ │
+│ │   f           show: all, runnable, on GPU only                           │ │
+│ │   ← →         context length (auto, 4k … 1M)                             │ │
+│ │   r           runtime: auto, llama.cpp, vLLM, exl3                       │ │
+│ │   g           GPU: auto (all NVIDIA), or one by index                    │ │
 │ │                                                                          │ │
-│ │Models                                                                    │ │
-│ │  ↑ ↓         select                                                      │ │
-│ │  s           sort: fit, name, size, speed                                │ │
-│ │  f           show: all, runnable, on GPU only                            │ │
-│ │  /           filter by name                                              │ │
-│ │  e           the full plan (--explain)                                   │ │
-│ │  a           add to models.lock at this context                          │ │
-│ │  c           copy the launch command                                     │ │
-│ │  p           the layer map: where each layer runs                        │ │
-╰─╰ 20 of 69 lines · ↑↓ PgDn · Esc close ────────────────────────────────────╯─╯
- a add to lock  e explain  ←→ ctx  b bench  Space mark  P plan set  ? keys
+│ │ Every screen                                                             │ │
+│ │   1 … 4, Tab  Find, Library, Serve, History                              │ │
+╰ ╰ 20 of 31 lines · ↑↓ PgDn scroll · Esc close ─────────────────────────────╯─╯
+ Enter open  a add to lock  b bench  c copy command  Space mark  ? all keys
 
 100x30
-╭ loadmaster ────────────────────────────────────────────────────────────────────────────── vvvvvv ╮
-│ GPU0 GeForce RTX 3090 … VRAM    ━─────────────────────────────────────  23.5 usable of 24.0 GiB  │
-│ ╭ keys ────────────────────────────────────────────────────────────────────────────────────────╮ │
-╰─│Everywhere                                                                                    │ ╯
-  │  1 … 6, Tab  Models, Served, Hub, Layers, History, Upkeep                                    │
-╭ │  ← →         context length (auto, 4k … 1M)                                                  │ ╮
-│ │  r           runtime: auto, llama.cpp, vLLM, exl3                                            │ │
-│▌│  g           GPU: auto (all NVIDIA), or one by index                                         │ │
-│ │  R           read the model folders and the hardware again                                   │ │
-│ │  K           stop a download, a bench or a search that runs                                  │ │
-╰─│  m           all messages of this session                                                    │─╯
-╭ │  Esc         back                                                                            │─╮
-│ │  q, Ctrl-C   quit; it asks first when work is running                                        │ │
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                                    ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                         ←→ ctx auto  r runtime auto  g GPU auto
+╭ ╭ keys ────────────────────────────────────────────────────────────────────────────────────────╮ ╮
+│ │ Library                                                                                      │ │
+│ │   Enter       open the model: plan, explain, layers, speed                                   │ │
+│ │   a           add to models.lock at this context                                             │ │
+│ │   b           bench: measure the real speed (asks first)                                     │ │
+╰ │   c           copy the launch command                                                        │─╯
+╭ │   Q           quit and print the launch command                                              │─╮
+│ │   e           the full plan (--explain)                                                      │ │
+│ │   p           the layer map: where each layer runs                                           │ │
+│ │   Space       mark a model for a set                                                         │ │
+│ │   P           plan the marked models together                                                │ │
+│ │   U           clean up: newer files, identical files                                         │ │
+│ │   /           filter by name                                                                 │ │
+│ │   s           sort: fit, name, size, speed                                                   │ │
+│ │   f           show: all, runnable, on GPU only                                               │ │
+│ │   ← →         context length (auto, 4k … 1M)                                                 │ │
+│ │   r           runtime: auto, llama.cpp, vLLM, exl3                                           │ │
+│ │   g           GPU: auto (all NVIDIA), or one by index                                        │ │
 │ │                                                                                              │ │
-│ │Models                                                                                        │ │
-│ │  ↑ ↓         select                                                                          │ │
-│ │  s           sort: fit, name, size, speed                                                    │ │
-│ │  f           show: all, runnable, on GPU only                                                │ │
-│ │  /           filter by name                                                                  │ │
-│ │  e           the full plan (--explain)                                                       │ │
-│ │  a           add to models.lock at this context                                              │ │
-│ │  c           copy the launch command                                                         │ │
-│ │  p           the layer map: where each layer runs                                            │ │
-│ │  b           bench: measure the real speed (asks first)                                      │ │
-│ │  Space       mark a model for a set                                                          │ │
-│ │  P           plan the marked models together                                                 │ │
-│ │  Enter       quit and print the launch command                                               │ │
-│ │                                                                                              │ │
-╰─╰ 25 of 69 lines · ↑↓ PgDn · Esc close ────────────────────────────────────────────────────────╯─╯
- a add to lock  e explain  ←→ ctx  b bench  Space mark  P plan set  / filter  p layers  ? keys
+│ │ Every screen                                                                                 │ │
+│ │   1 … 4, Tab  Find, Library, Serve, History                                                  │ │
+│ │   ↑ ↓         select; PgUp and PgDn go faster, or scroll                                     │ │
+│ │   Esc         back; it never quits                                                           │ │
+│ │   R           read the model folders and the hardware again                                  │ │
+│ │   K           stop a download, a bench or a search that runs                                 │ │
+│ │   m           all messages of this session                                                   │ │
+╰─╰ 25 of 31 lines · ↑↓ PgDn scroll · Esc close ─────────────────────────────────────────────────╯─╯
+ Enter open  a add to lock  b bench  c copy command  Space mark  U clean up  / filter  ? all keys
 
 140x40
-╭ loadmaster ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── vvvvvv ╮
-│ GPU0 GeForce RTX 3090 (pretend)    VRAM    ━───────────────────────────────────────  23.5 usable of 24.0 GiB · 936 GB/s                  │
-│ RAM  host me╭ keys ────────────────────────────────────────────────────────────────────────────────────────────────────────╮             │
-╰─────────────│Everywhere                                                                                                    │─────────────╯
-  1 Models   2│  1 … 6, Tab  Models, Served, Hub, Layers, History, Upkeep                                                    │uto  gpu auto
-╭ models · 2 o│  ← →         context length (auto, 4k … 1M)                                                                  │─────────────╮
-│ FIT       MO│  r           runtime: auto, llama.cpp, vLLM, exl3                                                            │ctx 40k ·    │
-│▌● GPU     qw│  g           GPU: auto (all NVIDIA), or one by index                                                         │             │
-│ ● GPU     qw│  R           read the model folders and the hardware again                                                   │             │
-│             │  K           stop a download, a bench or a search that runs                                                  │             │
-│             │  m           all messages of this session                                                                    │             │
-│             │  Esc         back                                                                                            │             │
-│             │  q, Ctrl-C   quit; it asks first when work is running                                                        │▓▓▓▒++░░░░░░ │
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                                                                            ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                                                                 ←→ ctx auto  r runtime auto  g GPU auto
+╭ models · 2 o╭ keys ────────────────────────────────────────────────────────────────────────────────────────────────────────╮─────────────╮
+│  FIT       M│ Library                                                                                                      │             │
+│ ▌● GPU     q│   Enter       open the model: plan, explain, layers, speed                                                   │ctx 40k ·    │
+│  ● GPU     q│   a           add to models.lock at this context                                                             │             │
+│             │   b           bench: measure the real speed (asks first)                                                     │3 serves it  │
+│             │   c           copy the launch command                                                                        │             │
+│             │   Q           quit and print the launch command                                                              │             │
+│             │   e           the full plan (--explain)                                                                      │▓▓▓▒++░░░░░░ │
+│             │   p           the layer map: where each layer runs                                                           │             │
+│             │   Space       mark a model for a set                                                                         │ee 2.8 GiB   │
+│             │   P           plan the marked models together                                                                │d buffers    │
+│             │   U           clean up: newer files, identical files                                                         │sures it     │
+│             │   /           filter by name                                                                                 │             │
+│             │   s           sort: fit, name, size, speed                                                                   │             │
+│             │   f           show: all, runnable, on GPU only                                                               │             │
+│             │   ← →         context length (auto, 4k … 1M)                                                                 │             │
+│             │   r           runtime: auto, llama.cpp, vLLM, exl3                                                           │             │
+│             │   g           GPU: auto (all NVIDIA), or one by index                                                        │             │
 │             │                                                                                                              │             │
-│             │Models                                                                                                        │ee 2.8 GiB   │
-│             │  ↑ ↓         select                                                                                          │ffers)       │
-│             │  s           sort: fit, name, size, speed                                                                    │             │
-│             │  f           show: all, runnable, on GPU only                                                                │             │
-│             │  /           filter by name                                                                                  │             │
-│             │  e           the full plan (--explain)                                                                       │             │
-│             │  a           add to models.lock at this context                                                              │             │
-│             │  c           copy the launch command                                                                         │             │
-│             │  p           the layer map: where each layer runs                                                            │             │
-│             │  b           bench: measure the real speed (asks first)                                                      │             │
-│             │  Space       mark a model for a set                                                                          │             │
-│             │  P           plan the marked models together                                                                 │A3B-Q4_K_M.gg│
-│             │  Enter       quit and print the launch command                                                               │             │
+│             │ Every screen                                                                                                 │             │
+│             │   1 … 4, Tab  Find, Library, Serve, History                                                                  │A3B-Q4_K_M.g │
+│             │   ↑ ↓         select; PgUp and PgDn go faster, or scroll                                                     │             │
+│             │   Esc         back; it never quits                                                                           │             │
+│             │   R           read the model folders and the hardware again                                                  │             │
+│             │   K           stop a download, a bench or a search that runs                                                 │             │
+│             │   m           all messages of this session                                                                   │             │
+│             │   q, Ctrl-C   quit; it asks first when work is running                                                       │             │
 │             │                                                                                                              │             │
-│             │Models: a set of marked models                                                                                │             │
-│             │  o           may a model move layers to the CPU                                                              │             │
-│             │  w           write the set to models.lock as a group                                                         │             │
+│             │ Only on the command line                                                                                     │             │
+│             │   lm import   take over a llama-swap configuration                                                           │             │
+│             │   lm probe    check that a model really emits tool calls                                                     │             │
+│             │   lm report   compare a plan with a real load, for an issue                                                  │             │
 │             │                                                                                                              │             │
-│             │Served                                                                                                        │             │
-│             │  u           start the server; it keeps running after you quit                                               │             │
-│             │  Enter       load the model now                                                                              │             │
-│             │  o           unload the model (asks when it is answering)                                                    │             │
-│             │  d           stop the server (asks first); again: at once                                                    │             │
-│             ╰ 34 of 69 lines · ↑↓ PgDn · Esc close ────────────────────────────────────────────────────────────────────────╯             │
-╰───────────────────────────────────────────────────────────────────────────────╯╰─────────────────────────────────────────────────────────╯
- a add to lock  e explain  ←→ ctx  b bench  Space mark  P plan set  / filter  ⏎ print & quit  p layers  c copy cmd  s sort  f show  ? keys
+│             │                                                                                                              │             │
+│             │                                                                                                              │             │
+│             ╰ Esc close ───────────────────────────────────────────────────────────────────────────────────────────────────╯             │
+╰ sizes in GiB ─────────────────────────────────────────────────────────────────╯╰─────────────────────────────────────────────────────────╯
+ Enter open  a add to lock  b bench  c copy command  Space mark  U clean up  / filter  Q print and quit  ? all keys

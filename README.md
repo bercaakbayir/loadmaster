@@ -502,6 +502,8 @@ same way tomorrow.
 | `loadmaster probe <url> --model <name> [--embeddings] [--json]` | Tool-call and structured-output conformance (or embedding checks); exit 0 pass, 1 partial, 2 fail |
 | `loadmaster report <model> [--ctx N]` | Run once, record real buffers and speed next to the prediction, get a prefilled issue to share |
 | `loadmaster bench <model> [--ctx N,N] [--json]` | Measure load time, time to first token, prompt and generation tok/s at two or more context sizes, next to the `plan` estimate ([docs/bench.md](docs/bench.md)) |
+| `loadmaster test <model> [--only PART,PART] [--last] [--json]` | Start a model once and test its load, speed, tool calls and structured output; keep the result; exit 0 pass, 1 partial, 2 fail ([docs/test.md](docs/test.md)) |
+| `loadmaster compare <model> <model> [more] [--ctx N] [--json]` | Two to six models side by side: size, memory at one context, speed, tool calls and structured output, with the better value marked ([docs/compare.md](docs/compare.md)) |
 | `loadmaster history [name] [--since 24h] [--json]` | What each model served and used over time, with its resource fingerprint against the plan ([docs/history.md](docs/history.md)) |
 | `loadmaster gc [--path DIR] [--link\|--delete] [--keep STORE] [--yes] [--json]` | Find model files that are on disk more than once, and free the space ([docs/lifecycle.md](docs/lifecycle.md)) |
 | `loadmaster outdated [name…] [--json]` | Which models in `models.lock` changed upstream: the file, or its chat template; exit 1 when one did ([docs/lockfile.md](docs/lockfile.md#outdated)) |
@@ -616,6 +618,8 @@ cargo xtask fetch-headers && cargo xtask validate
 [models that stay loaded together](docs/co-residency.md) ·
 [how `lm up` stops](docs/stop.md) ·
 [measured speed: bench](docs/bench.md) ·
+[one test for everything: test](docs/test.md) ·
+[models side by side: compare](docs/compare.md) ·
 [usage history](docs/history.md) ·
 [speed estimates](docs/speed.md) ·
 [several GPUs](docs/multi-gpu.md) ·

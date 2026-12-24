@@ -568,7 +568,7 @@ fn every_0_4_command_has_a_one_line_help_text() {
 #[test]
 fn commands_not_built_yet_exit_3_and_say_so() {
     let help = stdout(&run(&["--help"]));
-    for name in ["test", "compare", "disk", "rm", "connect"] {
+    for name in ["disk", "rm", "connect"] {
         let o = run(&[name]);
         let err = String::from_utf8_lossy(&o.stderr);
         assert_eq!(o.status.code(), Some(3), "{name}: {err}");

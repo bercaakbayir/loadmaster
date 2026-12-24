@@ -1,0 +1,12 @@
+---
+source: crates/loadmaster/src/cmd/test.rs
+expression: "render(&r, plain)"
+---
+loadmaster test · Qwen3 8B Q4_K_M · RTX 4090 24 GB · llama.cpp b6700 · ctx 32768 · 2026-12-24 16:00 UTC
+  load    pass     ready in 1.2 s, 9.0 GiB on the GPU, plan 9.0 GiB (+0%)
+  speed   partial  41.2 tok/s (plan 95-150), prompt 1830 tok/s, first token 35 ms
+                   slower than the plan's estimate
+  tools   pass     7 of 7 checks
+  output  fail     0 of 3 checks
+                   schema.strict: schema_dropped_silent
+verdict: fail (look at: speed, output)

@@ -10,14 +10,14 @@ expression: all
 │                                                                              │
 │  STATE    NAME                     KIND    TOK/S 1ST TOK REQ WAIT   CPU  GPU │
 │ ▌● ready  qwen3-30b-a3b-q4_k_m     chat    ▶41.5  312 ms   2    3   87%  64% │
-╰ ▶ live, else the last answer · NAME is the "model" of a request ─────────────╯
+╰ NAME is the "model" of a request · ▶ live, else the last answer ─────────────╯
 ╭  activity [memory] entry  ────────────────────────────────────── v next view ╮
-│ MEMORY  24.00 GiB measured · budget 22.00 GiB, 16.00 GiB left by plan        │
-│   [###############::::::...................................................] │
-│   # qwen3-30b-a3b-q4_k_m   5.00 GiB   21%   planned 6.00 GiB                 │
-│   : other                  2.00 GiB    8%                                    │
-│   . free                  17.00 GiB   71%                                    │
-│                                                                              │
+│ GPU0 RTX 3090  7.0 GiB in use of 24.0 GiB                                    │
+│ AAAAAAAAAAAAAAAA::::::░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│ 0               5               10              15             20   24.0 GiB │
+│ A qwen3-30b-a3b-q4_k_m 5.0  : other programs 2.0  ░ free 17.0 GiB            │
+│ plan  6.0 of 22.0 GiB budget taken, 16.0 GiB for another model               │
+│ qwen3-30b-a3b-q4_k_m  planned 19.9 GiB · measured 5.0 GiB                    │
 │                                                                              │
 │                                                                              │
 │                                                                              │
@@ -36,14 +36,14 @@ expression: all
 │                                                                                                  │
 │  STATE    NAME                                         KIND    TOK/S 1ST TOK REQ WAIT   CPU  GPU │
 │ ▌● ready  qwen3-30b-a3b-q4_k_m                         chat    ▶41.5  312 ms   2    3   87%  64% │
-╰ ▶ live, else the last answer · NAME is the "model" of a request ─────────────────────────────────╯
+╰ NAME is the "model" of a request · ▶ live, else the last answer ─────────────────────────────────╯
 ╭  activity [memory] entry  ────────────────────────────────────────────────────────── v next view ╮
-│ MEMORY  24.00 GiB measured · budget 22.00 GiB, 16.00 GiB left by plan                            │
-│   [################::::::......................................................]                 │
-│   # qwen3-30b-a3b-q4_k_m   5.00 GiB   21%   planned 6.00 GiB                                     │
-│   : other                  2.00 GiB    8%                                                        │
-│   . free                  17.00 GiB   71%                                                        │
-│                                                                                                  │
+│ GPU0 RTX 3090  7.0 GiB in use of 24.0 GiB                                                        │
+│ AAAAAAAAAAAAAAAAAAAA::::::::░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│ 0                   5                   10                  15                  20      24.0 GiB │
+│ A qwen3-30b-a3b-q4_k_m 5.0  : other programs 2.0  ░ free 17.0 GiB                                │
+│ plan  6.0 of 22.0 GiB budget taken, 16.0 GiB for another model                                   │
+│ qwen3-30b-a3b-q4_k_m  planned 19.9 GiB · measured 5.0 GiB                                        │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
@@ -68,18 +68,21 @@ expression: all
 │                                                                                                                                          │
 │  STATE    NAME                                                                                 KIND    TOK/S 1ST TOK REQ WAIT   CPU  GPU │
 │ ▌● ready  qwen3-30b-a3b-q4_k_m                                                                 chat    ▶41.5  312 ms   2    3   87%  64% │
-╰ ▶ live, else the last answer · NAME is the "model" of a request ─────────────────────────────────────────────────────────────────────────╯
+╰ NAME is the "model" of a request · ▶ live, else the last answer ─────────────────────────────────────────────────────────────────────────╯
 ╭ activity ────────────────────────────────────────────────────────────────╮╭ memory ──────────────────────────────────────────────────────╮
-│ 12:00:00  qwen3-30b-a3b-q4_k_m  loading for a request · 6.0 GiB planned  ││ MEMORY  24.00 GiB measured · budget 22.00 GiB, 16.00 GiB     │
-│ 12:00:00  qwen3-30b-a3b-q4_k_m  ready · loaded in 3.2 s                  ││   left by plan                                               │
-│ 12:00:00  qwen3-30b-a3b-q4_k_m  finished · 256 tokens · 41.2 tok/s ·     ││   [############:::::.......................................] │
-│           first token 0.31 s · 6.8 s total                               ││   # qwen3-30b-a3b-q4_k_m   5.00 GiB   21%   planned 6.00 GiB │
-│                                                                          ││   : other                  2.00 GiB    8%                    │
-│                                                                          ││   . free                  17.00 GiB   71%                    │
+│ 12:00:00  qwen3-30b-a3b-q4_k_m  loading for a request · 6.0 GiB planned  ││ GPU0 RTX 3090  7.0 GiB in use of 24.0 GiB                    │
+│ 12:00:00  qwen3-30b-a3b-q4_k_m  ready · loaded in 3.2 s                  ││ AAAAAAAAAAAA:::::░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│ 12:00:00  qwen3-30b-a3b-q4_k_m  finished · 256 tokens · 41.2 tok/s ·     ││ 0            5           10           15            24.0 GiB │
+│           first token 0.31 s · 6.8 s total                               ││ A qwen3-30b-a3b-q4_k_m 5.0  : other programs 2.0             │
+│                                                                          ││ ░ free 17.0 GiB                                              │
+│                                                                          ││ plan  6.0 of 22.0 GiB budget taken, 16.0 GiB for another     │
+│                                                                          ││   model                                                      │
+│                                                                          ││ qwen3-30b-a3b-q4_k_m  planned 19.9 GiB · measured 5.0 GiB    │
 │                                                                          │╰──────────────────────────────────────────────────────────────╯
 │                                                                          │╭ entry ───────────────────────────────────────────────────────╮
-│                                                                          ││ split    █████████████████████████████████████████████████   │
-│                                                                          ││           49/49 slots on GPU                                 │
+│                                                                          ││ split    49/49 layers on the GPU, the output head too        │
+│                                                                          ││          0000000000000000000000000000000000000000000000000   │
+│                                                                          ││          one column for each layer: the digit is its GPU     │
 │                                                                          ││ live     CPU 87%  ·  memory 1.0 GiB  ·  GPU memory 5.0 GiB   │
 │                                                                          ││           ·  GPU 64%  ·  pid 1                               │
 │                                                                          ││ runtime  llama.cpp                                           │
@@ -88,9 +91,6 @@ expression: all
 │                                                                          ││ restarts 0                                                   │
 │                                                                          ││ command  llama-server -c 40960 -ngl 49 -fa on -np 1 --jinja  │
 │                                                                          ││ source   /home/ana/models/Qwen3-30B-A3B-Q4_K_M.gguf          │
-│                                                                          ││                                                              │
-│                                                                          ││                                                              │
-│                                                                          ││                                                              │
 │                                                                          ││                                                              │
 │                                                                          ││                                                              │
 │                                                                          ││                                                              │

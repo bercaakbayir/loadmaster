@@ -26,7 +26,7 @@ expression: all
 │                                                                              │
 │                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
- Enter open  ←→ range  ↑↓ select  ? all keys
+ Enter open  ←→ range  v next view  ↑↓ select  ? all keys
 
 100x30
  loadmaster   1 Find   2 Library   3 Serve  [4 History]                                   ○ stopped
@@ -58,7 +58,7 @@ expression: all
 │                                                                                                  │
 │                                                                                                  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
- Enter open  ←→ range  ↑↓ select  ? all keys
+ Enter open  ←→ range  v next view  ↑↓ select  ? all keys
 
 140x40
  loadmaster   1 Find   2 Library   3 Serve  [4 History]                                                                           ○ stopped
@@ -100,4 +100,4 @@ expression: all
 │                                                                                                                                          │
 │                                                                                                                                          │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- Enter open  ←→ range  ↑↓ select  ? all keys
+ Enter open  ←→ range  v next view  ↑↓ select  ? all keys

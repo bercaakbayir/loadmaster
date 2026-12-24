@@ -1,13 +1,13 @@
 //! The layers view of a model: where each layer lives (each GPU or the CPU), and keys to move layers and MoE experts by hand. Each change is re-planned with the
 //! planner's footprint and speed rules (`PlanRequest::placement`).
 
-use loadmaster_plan::explain::gib1;
 use loadmaster_plan::{Placement, Plan, Runtime};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
-use ratatui::style::{Color, Style};
+use ratatui::style::Color;
 use ratatui::text::{Line, Span};
 
 use super::App;
+use super::charts::{self, Part};
 use super::widgets::{self, bold, fg, pal};
 
 /// Where one layer slot lives.
@@ -55,6 +55,25 @@ pub(super) fn layer_map(pl: Placement, n_layer: u32, split: &[u32]) -> (Vec<Dev>
     }
     let experts_cpu = (0..n_layer).map(|il| il < pl.n_cpu_moe).collect();
     (devs, experts_cpu)
+}
+
+/// One layer in the map. The letters say the same as the colours: `G0` is the first GPU,
+/// `g0` the same with the experts of the layer on the CPU, `cp` the CPU.
+fn cell(d: Dev, experts_cpu: bool) -> Span<'static> {
+    let text = match (d, experts_cpu) {
+        (Dev::Gpu(i), false) => format!("G{}", i % 10),
+        (Dev::Gpu(i), true) => format!("g{}", i % 10),
+        (Dev::Cpu, _) => "cp".to_owned(),
+    };
+    Span::styled(text, fg(Color::Black).bg(dev_color(d)))
+}
+
+/// The heading of a device's bar.
+fn device(name: String, layers: &str) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(name, bold(pal::TEXT)),
+        Span::styled(format!(" · {layers}"), fg(pal::MUTED)),
+    ])
 }
 
 impl App {
@@ -202,94 +221,58 @@ impl App {
                 .filter(|&&x| x == d)
                 .count()
         };
-        let bar_w = (width as u16).saturating_sub(74).clamp(8, 50);
-        let name_w = if width < 96 { 18 } else { 24 };
         for (gi, g) in gpus.iter().enumerate() {
-            let (used, cap) = match plan {
-                Ok(p) if !p.footprint.per_device.is_empty() => (
-                    p.footprint.per_device.get(gi).map_or(0, |d| d.bytes),
-                    g.usable_bytes,
-                ),
-                Ok(p) => (p.footprint.gpu_bytes, p.budget),
-                Err(_) => (0, g.usable_bytes),
-            };
             let head = devs[m.n_layer as usize] == Dev::Gpu(gi);
-            let mut spans = vec![
-                Span::styled("■ ", bold(dev_color(Dev::Gpu(gi)))),
-                Span::styled(
-                    format!(
-                        "GPU{} {:<name_w$}",
-                        g.index,
-                        super::truncate(g.name.trim_start_matches("NVIDIA "), name_w)
-                    ),
-                    bold(pal::TEXT),
-                ),
-            ];
-            spans.extend(widgets::meter(bar_w, used as f64 / cap.max(1) as f64));
-            spans.push(Span::styled(
-                format!(
-                    "  {} of {}  · {} layers{}",
-                    gib1(used),
-                    gib1(cap),
-                    count(Dev::Gpu(gi)),
-                    if head { " + out" } else { "" }
-                ),
-                fg(pal::TEXT),
-            ));
-            lines.push(Line::from(spans));
+            let layers = format!(
+                "{} layers{}",
+                count(Dev::Gpu(gi)),
+                if head { " + output head" } else { "" }
+            );
+            let name = format!("GPU{} {}", g.index, g.name.trim_start_matches("NVIDIA "));
+            let (parts, cap) = match plan {
+                // A split over GPUs is planned as one size for each of them.
+                Ok(p) if !p.footprint.per_device.is_empty() => {
+                    let bytes = p.footprint.per_device.get(gi).map_or(0, |d| d.bytes);
+                    let all = Part::new('=', pal::ACCENT, "weights, KV and buffers", bytes);
+                    (vec![all], g.usable_bytes)
+                }
+                Ok(p) => (charts::terms(&p.footprint.gpu), p.budget),
+                Err(_) => (Vec::new(), g.usable_bytes),
+            };
+            lines.push(device(name, &layers));
+            lines.extend(charts::bar(parts, cap, width));
         }
-        let (host_used, host_cap) = match plan {
-            Ok(p) => (p.footprint.host_bytes, p.host_budget),
-            Err(_) => (0, self.snap.host.available_bytes),
+        let (parts, cap) = match plan {
+            Ok(p) => (charts::terms(&p.footprint.host), p.host_budget),
+            Err(_) => (Vec::new(), self.snap.host.available_bytes),
         };
         let experts = experts_cpu.iter().filter(|&&e| e).count();
-        let mut spans = vec![
-            Span::styled("■ ", bold(CPU)),
-            Span::styled(format!("CPU  {:<name_w$}", "host RAM"), bold(pal::TEXT)),
-        ];
-        spans.extend(widgets::meter(
-            bar_w,
-            host_used as f64 / host_cap.max(1) as f64,
-        ));
-        spans.push(Span::styled(
-            format!(
-                "  {} of {}  · {} layers{}",
-                gib1(host_used),
-                gib1(host_cap),
-                count(Dev::Cpu),
-                if experts > 0 {
-                    format!(" + experts of {experts}")
-                } else {
-                    String::new()
-                }
-            ),
-            fg(pal::TEXT),
-        ));
-        lines.push(Line::from(spans));
+        let mut layers = format!("{} layers", count(Dev::Cpu));
+        if experts > 0 {
+            layers.push_str(&format!(" + the experts of {experts}"));
+        }
+        lines.push(device("CPU, host RAM".to_owned(), &layers));
+        lines.extend(charts::bar(parts, cap, width));
         lines.push(Line::raw(""));
 
         // The layer map.
-        lines.push(Line::from(vec![
-            Span::styled("layer map ", bold(pal::TEXT)),
-            Span::styled(
-                "first layer top-left · the last layers go to the GPU first",
-                fg(pal::MUTED),
-            ),
-        ]));
+        let mut legend = vec![Span::styled("layer map  ", bold(pal::TEXT))];
+        for (gi, g) in gpus.iter().enumerate() {
+            legend.push(cell(Dev::Gpu(gi), false));
+            legend.push(Span::styled(format!(" GPU{}  ", g.index), fg(pal::TEXT)));
+        }
+        legend.push(cell(Dev::Cpu, false));
+        legend.push(Span::styled(" CPU  ", fg(pal::TEXT)));
+        if m.is_moe() {
+            legend.push(cell(Dev::Gpu(0), true));
+            legend.push(Span::styled(" its experts on the CPU", fg(pal::TEXT)));
+        }
+        lines.push(Line::from(legend));
         let per_row = (width.saturating_sub(5) / 3).clamp(8, 32);
         for start in (0..m.n_layer as usize).step_by(per_row) {
             let mut spans = vec![Span::styled(format!("{start:>4} "), fg(pal::MUTED))];
             for il in start..(start + per_row).min(m.n_layer as usize) {
-                let c = dev_color(devs[il]);
-                if experts_cpu[il] && devs[il] != Dev::Cpu {
-                    // Attention on the GPU (top), routed experts on the CPU (bottom).
-                    spans.push(Span::styled("▀▀", Style::default().fg(c).bg(CPU)));
-                } else if devs[il] == Dev::Cpu {
-                    // Another character, so the map reads without colour.
-                    spans.push(Span::styled("░░", fg(c)));
-                } else {
-                    spans.push(Span::styled("██", fg(c)));
-                }
+                spans.push(cell(devs[il], experts_cpu[il]));
                 spans.push(Span::raw(" "));
             }
             lines.push(Line::from(spans));
@@ -297,27 +280,9 @@ impl App {
         let head = devs[m.n_layer as usize];
         lines.push(Line::from(vec![
             Span::styled(" out ", fg(pal::MUTED)),
-            Span::styled(
-                if head == Dev::Cpu { "░░" } else { "██" },
-                fg(dev_color(head)),
-            ),
+            cell(head, false),
             Span::styled(" output head", fg(pal::MUTED)),
         ]));
-        let mut legend = vec![Span::raw("     ")];
-        for gi in 0..gpus.len() {
-            legend.push(Span::styled("■ ", fg(dev_color(Dev::Gpu(gi)))));
-            legend.push(Span::styled(format!("GPU{gi}  "), fg(pal::TEXT)));
-        }
-        legend.push(Span::styled("░ ", fg(CPU)));
-        legend.push(Span::styled("CPU  ", fg(pal::TEXT)));
-        if m.is_moe() {
-            legend.push(Span::styled("▀▀", Style::default().fg(GPUS[0]).bg(CPU)));
-            legend.push(Span::styled(
-                " attention on GPU, experts on CPU",
-                fg(pal::TEXT),
-            ));
-        }
-        lines.push(Line::from(legend));
         lines.push(Line::raw(""));
 
         // The command for this split.
@@ -440,7 +405,7 @@ mod tests {
         press(&mut a, KeyCode::Char(']'));
         press(&mut a, KeyCode::Char(']'));
         assert_eq!(a.models.plans[i].as_ref().unwrap().placement.n_cpu_moe, 2);
-        assert!(screen(&mut a).contains("experts on CPU"));
+        assert!(screen(&mut a).contains("experts on the CPU"));
         let dense = (0..a.models.models.len())
             .find(|&j| !a.models.models[j].info.is_moe())
             .unwrap();

@@ -17,15 +17,15 @@ expression: all
 │ models.lock not there yet: a adds it, then 3 serves it                       │
 │                                                                              │
 │ GPU memory  21.6 GiB of 47.0 GiB budget                                      │
-│ ██████████████████████████▓▓▓▓▓▓▒+++░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
-│ █ weights 16.0 GiB  ▓ KV cache 3.8 GiB  ▒ compute 0.3 GiB                    │
-│ + headroom 1.6 GiB  ░ free 25.4 GiB                                          │
+│ ██████████████████████████▓▓▓▓▓▓▒++░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│ 0               10              20              30                  47.0 GiB │
+│ █ weights 16.0  ▓ KV 3.8  ▒ compute 0.3  + headroom 1.6  ░ free 25.4 GiB     │
 │ host RAM    0.2 GiB for token embeddings and buffers                         │
 │ speed       128-231 tok/s estimated · b measures it                          │
 │ ! incomplete download?                                                       │
 │ ! split across GPUs: not validated yet                                       │
 │                                                                              │
-╰ 9 more lines · Enter opens it ───────────────────────────────────────────────╯
+╰ 8 more lines · Enter opens it ───────────────────────────────────────────────╯
  Enter open  a add to lock  b bench  c copy command  Space mark  ? all keys
 
 100x30
@@ -43,16 +43,16 @@ expression: all
 │ models.lock not there yet: a adds it, then 3 serves it                                           │
 │                                                                                                  │
 │ GPU memory  21.6 GiB of 47.0 GiB budget                                                          │
-│ █████████████████████████████████▓▓▓▓▓▓▓▓▒+++░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
-│ █ weights 16.0 GiB  ▓ KV cache 3.8 GiB  ▒ compute 0.3 GiB  + headroom 1.6 GiB  ░ free 25.4 GiB   │
+│ ████████████████████████████████▓▓▓▓▓▓▓▓▒+++░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│ 0         5         10         15        20        25        30        35         40    47.0 GiB │
+│ █ weights 16.0  ▓ KV 3.8  ▒ compute 0.3  + headroom 1.6  ░ free 25.4 GiB                         │
 │ host RAM    0.2 GiB for token embeddings and buffers                                             │
 │ speed       128-231 tok/s estimated · b measures it                                              │
 │ ! incomplete download?                                                                           │
 │ ! split across GPUs: not validated yet                                                           │
 │                                                                                                  │
-│ context     40960 tokens                                                                         │
+│ context     40960 tokens · KV cache f16                                                          │
 │ layers      all 48 on the GPU                                                                    │
-│ KV cache    f16                                                                                  │
 │ runtime     llama.cpp                                                                            │
 │                                                                                                  │
 │ launch command · c copies it                                                                     │
@@ -70,18 +70,17 @@ expression: all
 │                                                                               ││ models.lock not there yet: a adds it, then 3 serves it  │
 │                                                                               ││                                                         │
 │                                                                               ││ GPU memory  21.6 GiB of 47.0 GiB budget                 │
-│                                                                               ││ ███████████████████▓▓▓▓▒++░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
-│                                                                               ││ █ weights 16.0 GiB  ▓ KV cache 3.8 GiB                  │
-│                                                                               ││ ▒ compute 0.3 GiB  + headroom 1.6 GiB                   │
+│                                                                               ││ ██████████████████▓▓▓▓▒++░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│                                                                               ││ 0           10         20          30          47.0 GiB │
+│                                                                               ││ █ weights 16.0  ▓ KV 3.8  ▒ compute 0.3  + headroom 1.6 │
 │                                                                               ││ ░ free 25.4 GiB                                         │
 │                                                                               ││ host RAM    0.2 GiB for token embeddings and buffers    │
 │                                                                               ││ speed       128-231 tok/s estimated · b measures it     │
 │                                                                               ││ ! incomplete download?                                  │
 │                                                                               ││ ! split across GPUs: not validated yet                  │
 │                                                                               ││                                                         │
-│                                                                               ││ context     40960 tokens                                │
+│                                                                               ││ context     40960 tokens · KV cache f16                 │
 │                                                                               ││ layers      all 48 on the GPU                           │
-│                                                                               ││ KV cache    f16                                         │
 │                                                                               ││ runtime     llama.cpp                                   │
 │                                                                               ││                                                         │
 │                                                                               ││ launch command · c copies it                            │
@@ -89,6 +88,7 @@ expression: all
 │                                                                               ││   guf -c 40960 -ngl 49 --device CUDA0,CUDA1             │
 │                                                                               ││   --split-mode layer --tensor-split 48,1 -fa on -np 1   │
 │                                                                               ││   --jinja                                               │
+│                                                                               ││                                                         │
 │                                                                               ││                                                         │
 │                                                                               ││                                                         │
 │                                                                               ││                                                         │

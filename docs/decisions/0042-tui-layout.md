@@ -76,7 +76,11 @@ The TUI opens on Library. With no model on the machine, Library says to press `1
   panel that has more lines says how many and scrolls with `PgUp` and `PgDn`.
 - **One bar.** Each part has a character and a color. Below it are a scale in GiB and a legend.
   `█` weights, `▓` KV cache, `▒` compute, `#` projector, `+` headroom, `A` `B` `C` the loaded models,
-  `:` other programs, `░` free.
+  `:` other programs, `░` free. A plan over several GPUs has only one size for each: `=`. The last
+  number of a legend has the unit.
+- **One chart.** Columns over time with a value axis (0, the middle, the top) and the times below.
+  The line above it names the value, its unit and the step. The numbers of the running server that
+  are not in the database yet are added, so the use shows without a wait.
 
 ### Empty states
 

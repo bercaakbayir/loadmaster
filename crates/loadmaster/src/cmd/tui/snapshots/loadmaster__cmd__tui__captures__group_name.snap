@@ -15,17 +15,17 @@ expression: all
 │ │                                                                          │ │
 │ │ name  desk▏                                                              │ │
 │ │                                                                          │ │
-│ │ It goes to /home/ana/desk/models.lock. A name that is there already is r │ │
+│ │ It goes to /home/ana/desk/models.lock. A name that is there already is   │ │
+│ │   replaced.                                                              │ │
 │ │                                                                          │ │
 │ ╰ Enter save  Esc back ────────────────────────────────────────────────────╯ │
-│ █ weights 16.0 GiB  ▓ KV cache 3.8 GiB  ▒ compute 0.2 GiB                    │
-│ + headroom 0.8 GiB  ░ free 2.8 GiB                                           │
+│ █ weights 16.0  ▓ KV 3.8  ▒ compute 0.2  + headroom 0.8  ░ free 2.8 GiB      │
 │ host RAM    0.2 GiB for token embeddings and buffers                         │
 │ speed       128-231 tok/s estimated · b measures it                          │
 │ ! incomplete download?                                                       │
 │                                                                              │
-│ context     40960 tokens                                                     │
-╰ 7 more lines · Enter opens it ───────────────────────────────────────────────╯
+│ context     40960 tokens · KV cache f16                                      │
+╰ 6 more lines · Enter opens it ───────────────────────────────────────────────╯
  Enter open  a add to lock  b bench  c copy command  Space mark  ? all keys
 
 100x30
@@ -44,14 +44,14 @@ expression: all
 │   │                                                                                          │   │
 │ GP│ name  desk▏                                                                              │   │
 │ ██│                                                                                          │░░ │
-│ █ │ It goes to /home/ana/desk/models.lock. A name that is there already is replaced.         │   │
-│ ho│                                                                                          │   │
-│ sp╰ Enter save  Esc back ────────────────────────────────────────────────────────────────────╯   │
+│ 0 │ It goes to /home/ana/desk/models.lock. A name that is there already is replaced.         │iB │
+│ █ │                                                                                          │   │
+│ ho╰ Enter save  Esc back ────────────────────────────────────────────────────────────────────╯   │
+│ speed       128-231 tok/s estimated · b measures it                                              │
 │ ! incomplete download?                                                                           │
 │                                                                                                  │
-│ context     40960 tokens                                                                         │
+│ context     40960 tokens · KV cache f16                                                          │
 │ layers      all 48 on the GPU                                                                    │
-│ KV cache    f16                                                                                  │
 │ runtime     llama.cpp                                                                            │
 │                                                                                                  │
 │ launch command · c copies it                                                                     │
@@ -71,14 +71,14 @@ expression: all
 │                                                                               ││                                                         │
 │                                                                               ││ GPU memory  20.7 GiB of 23.5 GiB budget                 │
 │                                                                               ││ █████████████████████████████████████▓▓▓▓▓▓▓▓▓▒++░░░░░░ │
-│                                                                               ││ █ weights 16.0 GiB  ▓ KV cache 3.8 GiB                  │
-│                                                                               ││ ▒ compute 0.2 GiB  + headroom 0.8 GiB  ░ free 2.8 GiB   │
+│                                                                               ││ 0           5          10          15          23.5 GiB │
+│                                                                               ││ █ weights 16.0  ▓ KV 3.8  ▒ compute 0.2  + headroom 0.8 │
+│                                                                               ││ ░ free 2.8 GiB                                          │
 │                                                                               ││ host RAM    0.2 GiB for token embeddings and buffers    │
 │                                                                               ││ speed       128-231 tok/s estimated · b measures it     │
 │                                                                               ││ ! incomplete download?                                  │
-│                                                                               ││                                                         │
 │                       ╭ save the set as a group ─────────────────────────────────────────────────────────────────╮                       │
-│                       │                                                                                          │                       │
+│                       │                                                                                          │he f16                 │
 │                       │ name  desk▏                                                                              │                       │
 │                       │                                                                                          │                       │
 │                       │ It goes to /home/ana/desk/models.lock. A name that is there already is replaced.         │                       │

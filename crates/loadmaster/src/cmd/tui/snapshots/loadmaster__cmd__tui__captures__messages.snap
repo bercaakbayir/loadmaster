@@ -71,11 +71,11 @@ expression: all
 │             │                                                                                                              │             │
 │             │                                                                                                              │             │
 │             │                                                                                                              │▓▓▓▒++░░░░░░ │
+│             │                                                                                                              │    23.5 GiB │
+│             │                                                                                                              │headroom 0.8 │
 │             │                                                                                                              │             │
-│             │                                                                                                              │ee 2.8 GiB   │
 │             │                                                                                                              │d buffers    │
 │             │                                                                                                              │sures it     │
-│             │                                                                                                              │             │
 │             │                                                                                                              │             │
 │             │                                                                                                              │             │
 │             │                                                                                                              │             │

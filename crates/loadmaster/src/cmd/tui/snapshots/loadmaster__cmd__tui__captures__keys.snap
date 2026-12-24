@@ -71,11 +71,11 @@ expression: all
 │             │   c           copy the launch command                                                                        │             │
 │             │   Q           quit and print the launch command                                                              │             │
 │             │   e           the full plan (--explain)                                                                      │▓▓▓▒++░░░░░░ │
-│             │   p           the layer map: where each layer runs                                                           │             │
-│             │   Space       mark a model for a set                                                                         │ee 2.8 GiB   │
-│             │   P           plan the marked models together                                                                │d buffers    │
-│             │   U           clean up: newer files, identical files                                                         │sures it     │
-│             │   /           filter by name                                                                                 │             │
+│             │   p           the layer map: where each layer runs                                                           │    23.5 GiB │
+│             │   Space       mark a model for a set                                                                         │headroom 0.8 │
+│             │   P           plan the marked models together                                                                │             │
+│             │   U           clean up: newer files, identical files                                                         │d buffers    │
+│             │   /           filter by name                                                                                 │sures it     │
 │             │   s           sort: fit, name, size, speed                                                                   │             │
 │             │   f           show: all, runnable, on GPU only                                                               │             │
 │             │   ← →         context length (auto, 4k … 1M)                                                                 │             │

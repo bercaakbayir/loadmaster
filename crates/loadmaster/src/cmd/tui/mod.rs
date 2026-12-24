@@ -14,6 +14,9 @@
 //! longer than a key press runs on a thread and comes back as a [`Msg`].
 
 mod bench;
+mod charts;
+#[cfg(test)]
+mod cuts;
 mod dialog;
 mod get;
 mod history;
@@ -917,6 +920,7 @@ impl App {
                 &[
                     ("← →", "the last 24 hours, 7, 30 or 90 days"),
                     ("Enter", "one model by hour or day, and its loads"),
+                    ("v", "next view: requests, tokens, memory, fingerprint"),
                 ],
             ),
         }
@@ -1025,7 +1029,13 @@ impl App {
     /// The program, the screens, and what the server does: it goes on while another screen
     /// is open.
     fn draw_header(&self, f: &mut Frame, area: Rect) {
-        let mut spans = vec![Span::styled(" loadmaster  ", bold(pal::ACCENT))];
+        // The state of the server says more than the name of the program.
+        let name = if area.width < 74 {
+            " "
+        } else {
+            " loadmaster  "
+        };
+        let mut spans = vec![Span::styled(name, bold(pal::ACCENT))];
         for (i, (s, name)) in SCREENS.iter().enumerate() {
             if *s == self.screen {
                 spans.push(Span::styled(
@@ -1085,6 +1095,11 @@ impl App {
         let used = |facts: &str| head.len() + facts.chars().count() + 1;
         let facts = if used(&facts) + name.chars().count() > room {
             facts.trim_end_matches(" usable").to_owned()
+        } else {
+            facts
+        };
+        let facts = if used(&facts) + name.chars().count() > room {
+            String::new()
         } else {
             facts
         };

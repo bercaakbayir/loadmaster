@@ -114,7 +114,8 @@ is in `models.lock`. `◆` marks the models that are there.
 - **explain** (`e` from the list): the full plan, as `plan --explain`.
 - **layers** (`p` from the list): where each layer runs. `+` and `−` move one layer to the GPU or the CPU,
   `[` and `]` move the experts of an MoE layer, `>` and `<` move everything, and `0` goes back to the
-  planner's split. Memory, speed and command follow. `a` adds the model with this split.
+  planner's split. Memory, speed and command follow. In the layer map each layer has two
+  letters: `G0` is on the first GPU, `cp` on the CPU, and `g0` is on the GPU with its experts on the CPU. `a` adds the model with this split.
 - **speed**: the estimate, and what the last `bench` measured.
 
 ### Several models together
@@ -169,8 +170,31 @@ start, its output opens. It is also in `~/.loadmaster/logs/up.log`.
 ## 4 History
 
 What each model served and used, as [`history`](history.md). `←` and `→` choose the last 24 hours,
-7, 30 or 90 days. The panel shows the fingerprint of the selected model against its plan.
-`Enter` shows one model by hour or by day, and its loads and unloads.
+7, 30 or 90 days. `Enter` shows one model by hour or by day, and its loads and unloads.
+
+The panel below shows the selected model, or `total` for all of them. `v` goes to its next view:
+
+- **requests**: how many per hour or per day (UTC).
+- **tokens**: `█` generated and `▒` prompt, one on the other.
+- **memory**: the highest use in GiB. It is the GPU memory when the server could measure it.
+- **fingerprint**: memory, CPU, GPU and load time against the plan. A wide terminal shows it beside the chart.
+
+A long range on a narrow terminal has several days in one column, and the line above the chart
+says how many. The server writes its numbers to the database every 10 seconds. Requests that are
+not there yet are added from the running server, so an answer shows here after about 2 seconds.
+
+## The memory bar
+
+One bar shows memory on all screens. Below it are a scale in GiB and a legend with the sizes.
+
+| Character | Is |
+|---|---|
+| `█` `▓` `▒` | Weights, KV cache, compute buffers |
+| `#` `+` | The projector of a vision model; headroom |
+| `=` | Weights, KV cache and buffers together, for a plan over several GPUs |
+| `A` `B` `C` | The loaded models |
+| `:` | Other programs |
+| `░` | Free |
 
 ## Only on the command line
 
@@ -179,7 +203,7 @@ against a real load, for an issue) are not in the TUI.
 
 ## Without colour
 
-`NO_COLOR` and `--color never` work. Bars, meters and the layer map use a character per part, and
+`NO_COLOR` and `--color never` work. Bars, charts and the layer map use a character per part, and
 the selected row is shown in reverse. On a terminal that does not announce 24-bit colour
 (`COLORTERM=truecolor`), the TUI uses the 256-colour palette.
 

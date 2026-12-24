@@ -12,20 +12,20 @@ expression: all
 │ models.lock not there yet: a adds it, then 3 serves it                       │
 │                                                                              │
 │ GPU memory  20.7 GiB of 23.5 GiB budget                                      │
-│ ████████████████████████████████████████████████████▓▓▓▓▓▓▓▓▓▓▓▓▒+++░░░░░░░░ │
-│ █ weights 16.0 GiB  ▓ KV cache 3.8 GiB  ▒ compute 0.2 GiB                    │
-│ + headroom 0.8 GiB  ░ free 2.8 GiB                                           │
+│ ████████████████████████████████████████████████████▓▓▓▓▓▓▓▓▓▓▓▓▒++░░░░░░░░░ │
+│ 0               5               10              15                  23.5 GiB │
+│ █ weights 16.0  ▓ KV 3.8  ▒ compute 0.2  + headroom 0.8  ░ free 2.8 GiB      │
 │ host RAM    0.2 GiB for token embeddings and buffers                         │
 │ speed       128-231 tok/s estimated · b measures it                          │
 │ ! incomplete download?                                                       │
 │                                                                              │
-│ context     40960 tokens                                                     │
+│ context     40960 tokens · KV cache f16                                      │
 │ layers      all 48 on the GPU                                                │
-│ KV cache    f16                                                              │
 │ runtime     llama.cpp                                                        │
 │                                                                              │
 │ launch command · c copies it                                                 │
-╰ 19 of 21 lines · PgUp PgDn scroll ───────────────────────────────────────────╯
+│ llama-server -m /home/ana/models/Qwen3-30B-A3B-Q4_K_M.gguf -c 40960 -ngl 49  │
+╰ 19 of 20 lines · PgUp PgDn scroll ───────────────────────────────────────────╯
  v next view  a add to lock  b bench  c copy command  Esc back  ? all keys
 
 100x30
@@ -39,14 +39,14 @@ expression: all
 │                                                                                                  │
 │ GPU memory  20.7 GiB of 23.5 GiB budget                                                          │
 │ █████████████████████████████████████████████████████████████████▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▒+++░░░░░░░░░░░░ │
-│ █ weights 16.0 GiB  ▓ KV cache 3.8 GiB  ▒ compute 0.2 GiB  + headroom 0.8 GiB  ░ free 2.8 GiB    │
+│ 0                   5                    10                  15                   20    23.5 GiB │
+│ █ weights 16.0  ▓ KV 3.8  ▒ compute 0.2  + headroom 0.8  ░ free 2.8 GiB                          │
 │ host RAM    0.2 GiB for token embeddings and buffers                                             │
 │ speed       128-231 tok/s estimated · b measures it                                              │
 │ ! incomplete download?                                                                           │
 │                                                                                                  │
-│ context     40960 tokens                                                                         │
+│ context     40960 tokens · KV cache f16                                                          │
 │ layers      all 48 on the GPU                                                                    │
-│ KV cache    f16                                                                                  │
 │ runtime     llama.cpp                                                                            │
 │                                                                                                  │
 │ launch command · c copies it                                                                     │
@@ -71,14 +71,14 @@ expression: all
 │                                                                                                                                          │
 │ GPU memory  20.7 GiB of 23.5 GiB budget                                                                                                  │
 │ ████████████████████████████████████████████████████████████████████████████████████████████▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▒+++++░░░░░░░░░░░░░░░░ │
-│ █ weights 16.0 GiB  ▓ KV cache 3.8 GiB  ▒ compute 0.2 GiB  + headroom 0.8 GiB  ░ free 2.8 GiB                                            │
+│ 0           2          4           6          8           10         12          14          16         18          20          23.5 GiB │
+│ █ weights 16.0  ▓ KV 3.8  ▒ compute 0.2  + headroom 0.8  ░ free 2.8 GiB                                                                  │
 │ host RAM    0.2 GiB for token embeddings and buffers                                                                                     │
 │ speed       128-231 tok/s estimated · b measures it                                                                                      │
 │ ! incomplete download?                                                                                                                   │
 │                                                                                                                                          │
-│ context     40960 tokens                                                                                                                 │
+│ context     40960 tokens · KV cache f16                                                                                                  │
 │ layers      all 48 on the GPU                                                                                                            │
-│ KV cache    f16                                                                                                                          │
 │ runtime     llama.cpp                                                                                                                    │
 │                                                                                                                                          │
 │ launch command · c copies it                                                                                                             │

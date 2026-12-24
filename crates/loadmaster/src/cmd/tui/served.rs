@@ -15,7 +15,7 @@ use loadmaster_lock::Lockfile;
 use loadmaster_serve::State as ModelState;
 use loadmaster_serve::event_log::Logged;
 use loadmaster_serve::events::{Activity, Event, ModelActivity};
-use loadmaster_serve::memory::Memory;
+use loadmaster_serve::memory::{Memory, Pool};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -23,6 +23,7 @@ use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Paragraph, TableState};
 use serde_json::Value;
 
+use super::charts::{self, Part};
 use super::dialog::{Act, Dialog};
 use super::widgets::{self, Col, bold, fg, g1, hint_lines, pal};
 use super::{App, Msg, Overlay, Screen, short_path};
@@ -128,7 +129,75 @@ fn tail(path: &Path) -> std::io::Result<String> {
     Ok(text.replace('\r', "\n").replace('\t', "    "))
 }
 
+fn memory_head(name: String, text: &str) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(name, bold(pal::TEXT)),
+        Span::styled(format!("  {text}"), fg(pal::MUTED)),
+    ])
+}
+
+/// One measured memory: a bar when every part of it is known, else the sizes that are.
+fn memory_pool(p: &Pool, names: &[&str], width: usize) -> Vec<Line<'static>> {
+    let name = match p.gpu {
+        Some(i) => format!("GPU{i} {}", p.name.trim_start_matches("NVIDIA ")),
+        None => "RAM".to_owned(),
+    };
+    let text = format!(
+        "{} GiB in use of {} GiB",
+        g1(p.used_bytes),
+        g1(p.total_bytes)
+    );
+    let mut lines = vec![memory_head(name, &text)];
+    // The same model has the same letter in every bar.
+    let place = |n: &str| names.iter().position(|x| *x == n).unwrap_or(0);
+    let mut parts: Vec<Part> = p
+        .models
+        .iter()
+        .filter_map(|m| {
+            let mut part = Part::model(place(&m.name), &m.name, m.bytes?);
+            part.note = match m.state {
+                ModelState::Loading => ", loading".to_owned(),
+                ModelState::Stopping => ", unloading".to_owned(),
+                _ => String::new(),
+            };
+            Some(part)
+        })
+        .collect();
+    let unknown: Vec<&str> = p
+        .models
+        .iter()
+        .filter(|m| m.bytes.is_none())
+        .map(|m| m.name.as_str())
+        .collect();
+    if unknown.is_empty() {
+        if let Some(other) = p.other_bytes {
+            parts.push(Part::other(other));
+        }
+        lines.extend(charts::bar(parts, p.total_bytes, width));
+        if p.other_bytes.is_none() {
+            lines.push(Line::from(Span::styled(
+                "The system counts some memory of the models as free.",
+                fg(pal::MUTED),
+            )));
+        }
+    } else {
+        lines.push(Line::from(Span::styled(
+            format!(
+                "no bar: the memory of {} is not known yet",
+                unknown.join(", ")
+            ),
+            fg(pal::MUTED),
+        )));
+    }
+    lines
+}
+
 impl State {
+    #[cfg(test)]
+    pub(super) fn asked_now(&mut self) {
+        self.last_poll = Some(Instant::now());
+    }
+
     fn is_up(&self) -> bool {
         self.running == Some(true)
     }
@@ -227,7 +296,9 @@ impl App {
 
     pub(super) fn served_tick(&mut self) {
         self.served_child();
-        let every = if self.screen == Screen::Serve || self.served.starting.is_some() {
+        let every = if matches!(self.screen, Screen::Serve | Screen::History)
+            || self.served.starting.is_some()
+        {
             POLL
         } else {
             POLL_HIDDEN
@@ -353,6 +424,7 @@ impl App {
     }
 
     fn served_gone(&mut self) {
+        self.history.new_server();
         let s = &mut self.served;
         s.running = Some(false);
         s.stopping = None;
@@ -416,6 +488,7 @@ impl App {
             }
         };
         s.running = Some(true);
+        let asked_at = s.last_poll;
         s.memory = v
             .first()
             .and_then(|m| serde_json::from_value(m["memory"].clone()).ok());
@@ -423,6 +496,8 @@ impl App {
             .into_iter()
             .filter_map(|m| Some((m["name"].as_str()?.to_owned(), m)))
             .collect();
+        self.history_counted(asked_at);
+        let s = &mut self.served;
         // Read the logs of the loaded models off the UI thread: the buffers of each
         // device are only there.
         if !s.reading && s.logs_read.is_none_or(|t| t.elapsed() > LOGS) {
@@ -448,6 +523,23 @@ impl App {
             let url = self.served.lock.as_ref().map(base_url).unwrap_or_default();
             self.say(format!("the server answers on {url}"));
         }
+    }
+
+    /// What a model did since the server started: requests, prompt and generated tokens.
+    pub(super) fn served_totals(&self) -> HashMap<String, [u64; 3]> {
+        let s = &self.served;
+        let of = |n: &str, k: &str| s.number(n, "traffic", k).unwrap_or(0.0) as u64;
+        s.status
+            .keys()
+            .map(|n| {
+                let keys = ["requests_total", "prompt_tokens_total", "gen_tokens_total"];
+                (n.clone(), keys.map(|k| of(n, k)))
+            })
+            .collect()
+    }
+
+    pub(super) fn served_is_up(&self) -> bool {
+        self.served.is_up()
     }
 
     #[cfg(test)]
@@ -486,9 +578,10 @@ impl App {
 
     /// The selected entry's CPU/GPU split as launched, and, while it runs, what it really
     /// uses: its process and the buffers its log reports per device.
-    fn served_allocation(&self, m: &loadmaster_lock::Model) -> Vec<Line<'static>> {
+    fn served_allocation(&self, m: &loadmaster_lock::Model, width: usize) -> Vec<Line<'static>> {
         let mut lines = Vec::new();
         let label = |k: &str| Span::styled(format!("{k:<9}"), fg(pal::MUTED));
+        let fact = |k: &str, v: String| Line::from(vec![label(k), Span::styled(v, fg(pal::TEXT))]);
         // The split from the frozen flags, drawn one cell per layer.
         let n_layer = self
             .models
@@ -501,35 +594,43 @@ impl App {
         {
             let (pl, split) = super::live::flags_placement(&m.flags, n);
             let (devs, experts) = super::layers::layer_map(pl, n, &split);
-            let mut spans = vec![label("split")];
-            for (il, d) in devs.iter().enumerate() {
-                let c = super::layers::dev_color(*d);
-                let cell = if *d == super::layers::Dev::Cpu {
-                    "░"
-                } else if experts.get(il).copied().unwrap_or(false) {
-                    "▄"
-                } else {
-                    "█"
-                };
-                spans.push(Span::styled(cell, fg(c)));
-            }
             let gpu = devs
                 .iter()
                 .filter(|d| **d != super::layers::Dev::Cpu)
                 .count();
-            spans.push(Span::styled(
+            lines.push(fact(
+                "split",
+                format!("{gpu}/{} layers on the GPU, the output head too", n + 1),
+            ));
+            let mut spans = Vec::new();
+            for (il, d) in devs.iter().enumerate() {
+                let c = super::layers::dev_color(*d);
+                // The letters of the layer map, one column each.
+                let cell = match d {
+                    super::layers::Dev::Cpu => "c".to_owned(),
+                    _ if experts.get(il).copied().unwrap_or(false) => "g".to_owned(),
+                    super::layers::Dev::Gpu(i) => (i % 10).to_string(),
+                };
+                spans.push(Span::styled(cell, fg(c)));
+            }
+            let room = width.saturating_sub(10).max(8);
+            for row in spans.chunks(room) {
+                let mut row = row.to_vec();
+                row.insert(0, label(""));
+                lines.push(Line::from(row));
+            }
+            lines.push(fact(
+                "",
                 format!(
-                    "  {gpu}/{} slots on GPU{}",
-                    n + 1,
+                    "one column for each layer: the digit is its GPU{}{}",
+                    if gpu <= n as usize { ", c the CPU" } else { "" },
                     if pl.n_cpu_moe > 0 {
-                        format!(", experts of {} layers on CPU", pl.n_cpu_moe)
+                        ", g has its experts on the CPU"
                     } else {
-                        String::new()
+                        ""
                     }
                 ),
-                fg(pal::TEXT),
             ));
-            lines.push(Line::from(spans));
         }
         let Some(st) = self.served.status.get(&m.name) else {
             return lines;
@@ -939,7 +1040,7 @@ impl App {
         }
         if waiting > 0 {
             lines.push(Line::from(format!(
-                "{} in the queue gets an error.",
+                "{} in the queue: the answer is an error.",
                 text::plural(waiting, "request")
             )));
         }
@@ -1142,9 +1243,12 @@ impl App {
             .title_top(
                 Line::from(Span::styled(format!(" {file} "), fg(pal::MUTED))).right_aligned(),
             )
-            .title_bottom(Span::styled(
-                " ▶ live, else the last answer · NAME is the \"model\" of a request ",
-                fg(pal::MUTED),
+            .title_bottom(widgets::note(
+                Span::styled(
+                    "NAME is the \"model\" of a request · ▶ live, else the last answer",
+                    fg(pal::MUTED),
+                ),
+                area,
             ));
         let inner = block.inner(area);
         f.render_widget(block, area);
@@ -1297,8 +1401,7 @@ impl App {
                 _ => say(
                     "The server does not run.",
                     &[
-                        "Press u to start it. Loads, requests and problems then show here,",
-                        "as `lm up` prints them.",
+                        "Press u to start it. Loads, requests and problems then show here, as `lm up` prints them.",
                     ],
                 ),
             };
@@ -1329,19 +1432,53 @@ impl App {
         out.into_iter().rev().flatten().collect()
     }
 
-    /// The memory bar of `status`; without a server, what this machine has now.
+    /// How the memory is shared out: each loaded model, other programs, and what is free, as
+    /// the server measured it. Without a server, what this machine has now.
     fn served_memory(&self, width: usize) -> Vec<Line<'static>> {
         let s = &self.served;
-        let (Some(m), Some(lock)) = (&s.memory, &s.lock) else {
-            return self.memory_now(width);
-        };
-        let names: Vec<&str> = lock.models.iter().map(|m| m.name.as_str()).collect();
-        let bar = crate::cmd::status::memory::section(m, &names, width, ANSI);
-        widgets::ansi_text(bar.trim_matches('\n'))
-            .lines
-            .iter()
-            .flat_map(|l| widgets::wrap(l, width, 2))
-            .collect()
+        let mut lines = Vec::new();
+        match (&s.memory, &s.lock) {
+            (Some(m), Some(lock)) if !m.pools.is_empty() => {
+                let names: Vec<&str> = lock.models.iter().map(|m| m.name.as_str()).collect();
+                for p in &m.pools {
+                    lines.extend(memory_pool(p, &names, width));
+                }
+                lines.push(Line::from(vec![
+                    Span::styled("plan  ", bold(pal::TEXT)),
+                    Span::styled(
+                        format!(
+                            "{} of {} GiB budget taken, {} GiB for another model",
+                            g1(m.budget.planned_bytes),
+                            g1(m.budget.bytes),
+                            g1(m.budget.left_bytes)
+                        ),
+                        fg(pal::MUTED),
+                    ),
+                ]));
+            }
+            _ => lines.extend(self.memory_now(width)),
+        }
+        // The plan of each model, loaded or not.
+        if let Some(lock) = &s.lock {
+            let headroom = loadmaster_lock::gb_to_bytes(lock.host.headroom_gb);
+            for m in &lock.models {
+                let planned = m
+                    .footprint_gb
+                    .map(|g| crate::cmd::serve::planned_bytes(m, g, headroom));
+                let measured = s.memory.as_ref().and_then(|x| x.of(&m.name));
+                let mut text =
+                    planned.map_or("no plan".to_owned(), |b| format!("planned {} GiB", g1(b)));
+                match measured {
+                    Some(b) => text.push_str(&format!(" · measured {} GiB", g1(b))),
+                    None => text.push_str(" · not loaded"),
+                }
+                lines.push(Line::from(vec![
+                    Span::styled(m.name.clone(), fg(pal::TEXT)),
+                    Span::styled(format!("  {text}"), fg(pal::MUTED)),
+                ]));
+            }
+        }
+        widgets::wrap_all(&lines, width, 2)
     }
 
     /// The memory of each GPU and of the machine, from the newest reading.
@@ -1353,33 +1490,30 @@ impl App {
                 fg(pal::WARN),
             )));
         }
-        let host = &self.now.host;
-        let gpus = self.now.gpus.iter().map(|g| {
+        for g in &self.now.gpus {
             let name = format!("GPU{} {}", g.index, g.name.trim_start_matches("NVIDIA "));
-            (name, g.usable_bytes, g.total_bytes, "usable")
-        });
-        let ram = (
-            "RAM".to_owned(),
-            host.available_bytes,
-            host.total_bytes,
-            "free",
-        );
-        for (name, left, total, word) in gpus.chain([ram]) {
-            lines.push(Line::from(vec![
-                Span::styled(name, bold(pal::TEXT)),
-                Span::styled(
-                    format!("  {} GiB {word} of {} GiB", g1(left), g1(total)),
-                    fg(pal::MUTED),
-                ),
-            ]));
-            let used = total.saturating_sub(left) as f64 / total.max(1) as f64;
-            lines.push(Line::from(widgets::meter(width.min(60) as u16, used)));
+            let left = format!(
+                "{} GiB usable of {} GiB",
+                g1(g.usable_bytes),
+                g1(g.total_bytes)
+            );
+            lines.push(memory_head(name, &left));
+            // Unified memory is the memory of the machine, which has its bar below.
+            if g.memory == loadmaster_hw::MemoryKind::Dedicated {
+                let used = g.total_bytes.saturating_sub(g.usable_bytes);
+                lines.extend(charts::bar(vec![Part::other(used)], g.total_bytes, width));
+            }
         }
-        lines.push(Line::from(Span::styled(
-            "With a server, each loaded model has its part here.",
-            fg(pal::MUTED),
-        )));
-        widgets::wrap_all(&lines, width, 2)
+        let h = &self.now.host;
+        let left = format!(
+            "{} GiB free of {} GiB",
+            g1(h.available_bytes),
+            g1(h.total_bytes)
+        );
+        lines.push(memory_head("RAM".to_owned(), &left));
+        let used = h.total_bytes.saturating_sub(h.available_bytes);
+        lines.extend(charts::bar(vec![Part::other(used)], h.total_bytes, width));
+        lines
     }
 
     /// The selected entry of models.lock.
@@ -1402,7 +1536,7 @@ impl App {
                 Span::styled(format!("{err} · L shows its log"), fg(pal::BAD)),
             ]));
         }
-        lines.extend(self.served_allocation(m));
+        lines.extend(self.served_allocation(m, width));
         let mut fact = |k: &str, v: String| {
             lines.push(Line::from(vec![
                 Span::styled(format!("{k:<9}"), fg(pal::MUTED)),

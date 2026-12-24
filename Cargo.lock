@@ -1466,6 +1466,7 @@ dependencies = [
  "loadmaster-serve",
  "loadmaster-state",
  "loadmaster-store",
+ "proptest",
  "ratatui",
  "reqwest",
  "rustix",

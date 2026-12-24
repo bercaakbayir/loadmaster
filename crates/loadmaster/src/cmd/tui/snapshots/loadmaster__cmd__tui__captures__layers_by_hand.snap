@@ -11,21 +11,21 @@ expression: all
 │   128-231 tok/s)   ctx 40960  KV f16                                         │
 │ split set by hand · 0 resets it                                              │
 │                                                                              │
-│ ■ GPU0 GeForce RTX 3090 …━━━━━━──  16.6 GiB of 23.5 GiB  · 38 layers + out   │
-│ ■ CPU  host RAM          ━───────  4.4 GiB of 24.0 GiB  · 10 layers +        │
-│   experts of 1                                                               │
+│ GPU0 GeForce RTX 3090 (pretend) · 38 layers + output head                    │
+│ █████████████████████████████████████████▓▓▓▓▓▓▓▓▓▓▒++░░░░░░░░░░░░░░░░░░░░░░ │
+│ 0               5               10              15                  23.5 GiB │
+│ █ weights 12.7  ▓ KV 3.0  ▒ compute 0.2  + headroom 0.8  ░ free 6.9 GiB      │
+│ CPU, host RAM · 10 layers + the experts of 1                                 │
+│ ███████████▓▓▒░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│ 0               5               10              15             20   24.0 GiB │
+│ █ weights 3.4  ▓ KV 0.8  ▒ compute 0.2  ░ free 19.6 GiB                      │
 │                                                                              │
-│ layer map first layer top-left · the last layers go to the GPU first         │
-│    0 ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██    │
-│   23 ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██    │
-│   46 ██ ██                                                                   │
-│  out ██ output head                                                          │
-│      ■ GPU0  ░ CPU  ▀▀ attention on GPU, experts on CPU                      │
-│                                                                              │
-│ -ngl 39  (38 of 48 layers + output head)   --n-cpu-moe 1                     │
-│ llama-server -m /home/ana/models/Qwen3-30B-A3B-Q4_K_M.gguf -c 40960 -ngl 39  │
-│   --n-cpu-moe 1 -fa on -np 1 --jinja                                         │
-╰──────────────────────────────────────────────────────────────────────────────╯
+│ layer map  G0 GPU0  cp CPU  g0 its experts on the CPU                        │
+│    0 cp cp cp cp cp cp cp cp cp cp G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0    │
+│   23 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0    │
+│   46 G0 G0                                                                   │
+│  out G0 output head                                                          │
+╰ 19 of 23 lines · PgUp PgDn scroll ───────────────────────────────────────────╯
  v next view  + − GPU / CPU  [ ] experts  > < all  0 reset  ? all keys
 
 100x30
@@ -37,23 +37,23 @@ expression: all
 │   40960  KV f16                                                                                  │
 │ split set by hand · 0 resets it                                                                  │
 │                                                                                                  │
-│ ■ GPU0 GeForce RTX 3090 (prete…━━━━━━━━━━━━━━━━──────  16.6 GiB of 23.5 GiB  · 38 layers + out   │
-│ ■ CPU  host RAM                ━━━━──────────────────  4.4 GiB of 24.0 GiB  · 10 layers +        │
-│   experts of 1                                                                                   │
+│ GPU0 GeForce RTX 3090 (pretend) · 38 layers + output head                                        │
+│ ████████████████████████████████████████████████████▓▓▓▓▓▓▓▓▓▓▓▓▒+++░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│ 0                   5                    10                  15                   20    23.5 GiB │
+│ █ weights 12.7  ▓ KV 3.0  ▒ compute 0.2  + headroom 0.8  ░ free 6.9 GiB                          │
+│ CPU, host RAM · 10 layers + the experts of 1                                                     │
+│ ██████████████▓▓▓▒░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│ 0                   5                   10                  15                  20      24.0 GiB │
+│ █ weights 3.4  ▓ KV 0.8  ▒ compute 0.2  ░ free 19.6 GiB                                          │
 │                                                                                                  │
-│ layer map first layer top-left · the last layers go to the GPU first                             │
-│    0 ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██   │
-│   30 ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██                                       │
-│  out ██ output head                                                                              │
-│      ■ GPU0  ░ CPU  ▀▀ attention on GPU, experts on CPU                                          │
+│ layer map  G0 GPU0  cp CPU  g0 its experts on the CPU                                            │
+│    0 cp cp cp cp cp cp cp cp cp cp G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0   │
+│   30 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0                                       │
+│  out G0 output head                                                                              │
 │                                                                                                  │
 │ -ngl 39  (38 of 48 layers + output head)   --n-cpu-moe 1                                         │
 │ llama-server -m /home/ana/models/Qwen3-30B-A3B-Q4_K_M.gguf -c 40960 -ngl 39 --n-cpu-moe 1 -fa on │
 │   -np 1 --jinja                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
@@ -68,22 +68,22 @@ expression: all
 │ ◐ split between GPU and CPU   speed 56-118 tok/s  (-52% vs the planner's 128-231 tok/s)   ctx 40960  KV f16                              │
 │ split set by hand · 0 resets it                                                                                                          │
 │                                                                                                                                          │
-│ ■ GPU0 GeForce RTX 3090 (prete…━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━───────────────  16.6 GiB of 23.5 GiB  · 38 layers + out               │
-│ ■ CPU  host RAM                ━━━━━━━━━─────────────────────────────────────────  4.4 GiB of 24.0 GiB  · 10 layers + experts of 1       │
+│ GPU0 GeForce RTX 3090 (pretend) · 38 layers + output head                                                                                │
+│ █████████████████████████████████████████████████████████████████████████▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▒+++++░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│ 0           2          4           6          8           10         12          14          16         18          20          23.5 GiB │
+│ █ weights 12.7  ▓ KV 3.0  ▒ compute 0.2  + headroom 0.8  ░ free 6.9 GiB                                                                  │
+│ CPU, host RAM · 10 layers + the experts of 1                                                                                             │
+│ ████████████████████▓▓▓▓▒░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│ 0          2           4          6          8           10         12         14          16         18         20             24.0 GiB │
+│ █ weights 3.4  ▓ KV 0.8  ▒ compute 0.2  ░ free 19.6 GiB                                                                                  │
 │                                                                                                                                          │
-│ layer map first layer top-left · the last layers go to the GPU first                                                                     │
-│    0 ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██                                     │
-│   32 ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██                                                                                     │
-│  out ██ output head                                                                                                                      │
-│      ■ GPU0  ░ CPU  ▀▀ attention on GPU, experts on CPU                                                                                  │
+│ layer map  G0 GPU0  cp CPU  g0 its experts on the CPU                                                                                    │
+│    0 cp cp cp cp cp cp cp cp cp cp G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0                                     │
+│   32 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0                                                                                     │
+│  out G0 output head                                                                                                                      │
 │                                                                                                                                          │
 │ -ngl 39  (38 of 48 layers + output head)   --n-cpu-moe 1                                                                                 │
 │ llama-server -m /home/ana/models/Qwen3-30B-A3B-Q4_K_M.gguf -c 40960 -ngl 39 --n-cpu-moe 1 -fa on -np 1 --jinja                           │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
-│                                                                                                                                          │
 │                                                                                                                                          │
 │                                                                                                                                          │
 │                                                                                                                                          │

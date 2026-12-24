@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                ○ stopped
+ pretend 2x RTX 3090 · 47.0 GiB usable  ←→ ctx auto  r runtime auto  g GPU auto
+╭  plan  explain [layers] speed  ───────────────────────────────── v next view ╮
+│ qwen3-30b-a3b                                                                │
+│ ✓ everything on the GPU   speed 128-231 tok/s   ctx 40960  KV f16            │
+│ split chosen by the planner                                                  │
+│                                                                              │
+│ GPU0 GeForce RTX 3090 (pretend) · 48 layers                                  │
+│ ==================================================================░░░░░░░░░░ │
+│ 0               5               10              15                  23.5 GiB │
+│ = weights, KV and buffers 20.4  ░ free 3.1 GiB                               │
+│ GPU1 GeForce RTX 3090 (pretend) · 0 layers + output head                     │
+│ ====░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│ 0               5               10              15                  23.5 GiB │
+│ = weights, KV and buffers 1.2  ░ free 22.3 GiB                               │
+│ CPU, host RAM · 0 layers                                                     │
+│ █▒░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│ 0               5               10              15             20   24.0 GiB │
+│ █ weights 0.2  ▒ compute 0.1  ░ free 23.8 GiB                                │
+│                                                                              │
+│ layer map  G0 GPU0  G1 GPU1  cp CPU  g0 its experts on the CPU               │
+│    0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0    │
+╰ 19 of 27 lines · PgUp PgDn scroll ───────────────────────────────────────────╯
+ v next view  + − GPU / CPU  [ ] experts  > < all  0 reset  ? all keys
+
+100x30
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                                    ○ stopped
+ pretend 2x RTX 3090 · 47.0 GiB usable                      ←→ ctx auto  r runtime auto  g GPU auto
+╭  plan  explain [layers] speed  ───────────────────────────────────────────────────── v next view ╮
+│ qwen3-30b-a3b                                                                                    │
+│ ✓ everything on the GPU   speed 128-231 tok/s   ctx 40960  KV f16                                │
+│ split chosen by the planner                                                                      │
+│                                                                                                  │
+│ GPU0 GeForce RTX 3090 (pretend) · 48 layers                                                      │
+│ ===================================================================================░░░░░░░░░░░░░ │
+│ 0                   5                    10                  15                   20    23.5 GiB │
+│ = weights, KV and buffers 20.4  ░ free 3.1 GiB                                                   │
+│ GPU1 GeForce RTX 3090 (pretend) · 0 layers + output head                                         │
+│ =====░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│ 0                   5                    10                  15                   20    23.5 GiB │
+│ = weights, KV and buffers 1.2  ░ free 22.3 GiB                                                   │
+│ CPU, host RAM · 0 layers                                                                         │
+│ █▒░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│ 0                   5                   10                  15                  20      24.0 GiB │
+│ █ weights 0.2  ▒ compute 0.1  ░ free 23.8 GiB                                                    │
+│                                                                                                  │
+│ layer map  G0 GPU0  G1 GPU1  cp CPU  g0 its experts on the CPU                                   │
+│    0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0   │
+│   30 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0                                       │
+│  out G1 output head                                                                              │
+│                                                                                                  │
+│ -ngl 49  (48 of 48 layers + output head)   --n-cpu-moe 0                                         │
+│ llama-server -m /home/ana/models/Qwen3-30B-A3B-Q4_K_M.gguf -c 40960 -ngl 49 --device CUDA0,CUDA1 │
+│   --split-mode layer --tensor-split 48,1 -fa on -np 1 --jinja                                    │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ v next view  + − GPU / CPU  [ ] experts  > < all  0 reset  a add to lock  Esc back  ? all keys
+
+140x40
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                                                                            ○ stopped
+ pretend 2x RTX 3090 · 47.0 GiB usable                                                              ←→ ctx auto  r runtime auto  g GPU auto
+╭  plan  explain [layers] speed  ───────────────────────────────────────────────────────────────────────────────────────────── v next view ╮
+│ qwen3-30b-a3b                                                                                                                            │
+│ ✓ everything on the GPU   speed 128-231 tok/s   ctx 40960  KV f16                                                                        │
+│ split chosen by the planner                                                                                                              │
+│                                                                                                                                          │
+│ GPU0 GeForce RTX 3090 (pretend) · 48 layers                                                                                              │
+│ ======================================================================================================================░░░░░░░░░░░░░░░░░░ │
+│ 0           2          4           6          8           10         12          14          16         18          20          23.5 GiB │
+│ = weights, KV and buffers 20.4  ░ free 3.1 GiB                                                                                           │
+│ GPU1 GeForce RTX 3090 (pretend) · 0 layers + output head                                                                                 │
+│ =======░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│ 0           2          4           6          8           10         12          14          16         18          20          23.5 GiB │
+│ = weights, KV and buffers 1.2  ░ free 22.3 GiB                                                                                           │
+│ CPU, host RAM · 0 layers                                                                                                                 │
+│ █▒░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│ 0          2           4          6          8           10         12         14          16         18         20             24.0 GiB │
+│ █ weights 0.2  ▒ compute 0.1  ░ free 23.8 GiB                                                                                            │
+│                                                                                                                                          │
+│ layer map  G0 GPU0  G1 GPU1  cp CPU  g0 its experts on the CPU                                                                           │
+│    0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0                                     │
+│   32 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0 G0                                                                                     │
+│  out G1 output head                                                                                                                      │
+│                                                                                                                                          │
+│ -ngl 49  (48 of 48 layers + output head)   --n-cpu-moe 0                                                                                 │
+│ llama-server -m /home/ana/models/Qwen3-30B-A3B-Q4_K_M.gguf -c 40960 -ngl 49 --device CUDA0,CUDA1 --split-mode layer --tensor-split 48,1  │
+│   -fa on -np 1 --jinja                                                                                                                   │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ v next view  + − GPU / CPU  [ ] experts  > < all  0 reset  a add to lock  Esc back  ? all keys

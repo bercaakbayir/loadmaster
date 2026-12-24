@@ -838,7 +838,7 @@ impl App {
                 fg(pal::MUTED),
             ),
         ]));
-        lines.extend(widgets::memory_bar(p, w as u16));
+        lines.extend(super::charts::plan_bar(p, w));
         if p.footprint.host_bytes > 0 {
             let offload = !p.placement.is_full(m.info.n_layer);
             let host = explain::gib1(p.footprint.host_bytes);
@@ -874,7 +874,8 @@ impl App {
             ]));
         }
         lines.push(Line::raw(""));
-        lines.push(fact("context", format!("{} tokens", p.ctx)));
+        let kv = format!("{:?}", p.kv).to_lowercase();
+        lines.push(fact("context", format!("{} tokens · KV cache {kv}", p.ctx)));
         lines.push(fact(
             "layers",
             if p.placement.is_full(m.info.n_layer) {
@@ -887,7 +888,6 @@ impl App {
                 )
             },
         ));
-        lines.push(fact("KV cache", format!("{:?}", p.kv).to_lowercase()));
         lines.push(fact("runtime", p.runtime.name().to_owned()));
         lines.push(Line::raw(""));
         lines.push(Line::from(vec![

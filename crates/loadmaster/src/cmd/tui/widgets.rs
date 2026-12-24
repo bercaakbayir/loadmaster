@@ -1,8 +1,7 @@
-//! Drawing helpers shared by the screens: the palette, meters, the memory bar, ANSI text
+//! Drawing helpers shared by the screens: the palette, panels, tables, text that fits, ANSI text
 //! from the plan crate, and the clipboard.
 
 use loadmaster_plan::Plan;
-use loadmaster_plan::explain::gib1;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
@@ -52,6 +51,14 @@ pub(super) fn panel(title: impl Into<String>) -> Block<'static> {
 /// The columns for text in a [`panel`] of this size.
 pub(super) fn inside(area: Rect) -> usize {
     usize::from(area.width.saturating_sub(4))
+}
+
+/// A note on the border of a panel, cut to its width.
+pub(super) fn note(text: impl Into<Line<'static>>, area: Rect) -> Line<'static> {
+    let mut line = cut_line(text.into(), inside(area));
+    line.spans.insert(0, Span::raw(" "));
+    line.spans.push(Span::raw(" "));
+    line
 }
 
 /// The title of a panel with several views: all their names, the open one in brackets.
@@ -233,34 +240,6 @@ pub(super) fn steps(key: ratatui::crossterm::event::KeyCode) -> Option<isize> {
     })
 }
 
-/// A meter `width` cells wide, `ratio` full, coloured by how full it is.
-pub(super) fn meter(width: u16, ratio: f64) -> Vec<Span<'static>> {
-    let ratio = ratio.clamp(0.0, 1.0);
-    let full = ((f64::from(width) * ratio).round() as u16).min(width);
-    let c = if ratio > 0.9 {
-        pal::BAD
-    } else if ratio > 0.7 {
-        pal::WARN
-    } else {
-        pal::OK
-    };
-    vec![
-        Span::styled("━".repeat(full.into()), fg(c)),
-        // Another character, so the meter reads without colour.
-        Span::styled("─".repeat((width - full).into()), fg(pal::FAINT)),
-    ]
-}
-
-fn term_color(key: &str) -> Color {
-    match key {
-        "weights" => pal::WEIGHTS,
-        "kv" => pal::KV,
-        "compute" => pal::COMPUTE,
-        "mmproj" => pal::MMPROJ,
-        _ => pal::OTHER,
-    }
-}
-
 /// The memory that the plan may use, over all its GPUs.
 pub(super) fn gpu_budget(p: &Plan) -> u64 {
     if p.gpus.len() > 1 {
@@ -268,94 +247,6 @@ pub(super) fn gpu_budget(p: &Plan) -> u64 {
     } else {
         p.budget
     }
-}
-
-/// Each term has its own character, so the bar reads without colour.
-fn term_glyph(key: &str) -> &'static str {
-    match key {
-        "weights" => "█",
-        "kv" => "▓",
-        "compute" => "▒",
-        "mmproj" => "#",
-        _ => "+",
-    }
-}
-
-fn term_label(key: &str) -> &str {
-    match key {
-        "weights" => "weights",
-        "kv" => "KV cache",
-        "compute" => "compute",
-        "mmproj" => "projector",
-        k => k,
-    }
-}
-
-/// The GPU side of a plan as a stacked bar against its budget, then a legend.
-pub(super) fn memory_bar(p: &Plan, width: u16) -> Vec<Line<'static>> {
-    let budget = gpu_budget(p).max(p.footprint.gpu_bytes).max(1);
-    let w = f64::from(width);
-    let mut spans = Vec::new();
-    let mut used_cells = 0u16;
-    for t in &p.footprint.gpu {
-        let cells = ((t.bytes as f64 / budget as f64) * w).round() as u16;
-        let cells = cells.min(width - used_cells).max(u16::from(t.bytes > 0));
-        let cells = cells.min(width - used_cells);
-        used_cells += cells;
-        spans.push(Span::styled(
-            term_glyph(t.key).repeat(cells.into()),
-            fg(term_color(t.key)),
-        ));
-    }
-    spans.push(Span::styled(
-        "░".repeat((width - used_cells).into()),
-        fg(pal::FAINT),
-    ));
-    // The legend, wrapped to the bar's width between items.
-    let mut items: Vec<(Color, &str, String)> = p
-        .footprint
-        .gpu
-        .iter()
-        .map(|t| {
-            (
-                term_color(t.key),
-                term_glyph(t.key),
-                format!("{} {}", term_label(t.key), gib1(t.bytes)),
-            )
-        })
-        .collect();
-    items.push((
-        pal::FAINT,
-        "░",
-        format!(
-            "free {}",
-            gib1(gpu_budget(p).saturating_sub(p.footprint.gpu_bytes))
-        ),
-    ));
-    let mut lines = vec![Line::from(spans)];
-    let mut cur: Vec<Span<'static>> = Vec::new();
-    let mut cur_w = 0usize;
-    for (c, glyph, text) in items {
-        let w = text.chars().count() + 4;
-        if cur_w > 0 && cur_w + w > usize::from(width) {
-            lines.push(Line::from(std::mem::take(&mut cur)));
-            cur_w = 0;
-        }
-        cur.push(Span::styled(format!("{glyph} "), fg(c)));
-        cur.push(Span::styled(
-            format!("{text}  "),
-            fg(if c == pal::FAINT {
-                pal::MUTED
-            } else {
-                pal::TEXT
-            }),
-        ));
-        cur_w += w;
-    }
-    if !cur.is_empty() {
-        lines.push(Line::from(cur));
-    }
-    lines
 }
 
 /// GiB with one decimal, without the unit: table cells.

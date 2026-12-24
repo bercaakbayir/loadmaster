@@ -10,19 +10,19 @@ expression: all
 │                                                                              │
 │  STATE    NAME                     KIND    TOK/S 1ST TOK REQ WAIT   CPU  GPU │
 │ ▌● ready  qwen3-30b-a3b-q4_k_m     chat    ▶41.5  312 ms   2    3   87%  64% │
-╰ ▶ live, else the last answer · NAME is the "model" of a request ─────────────╯
+╰ NAME is the "model" of a request · ▶ live, else the last answer ─────────────╯
 ╭ ╭ stop the server? ────────────────────────────────────────────────────────╮ ╮
 │ │                                                                          │ │
 │ │ 2 answers run now. The server lets the answers finish for some seconds,  │ │
 │ │   then cuts them.                                                        │ │
-│ │ 3 requests in the queue gets an error.                                   │ │
+│ │ 3 requests in the queue: the answer is an error.                         │ │
 │ │ Unloads qwen3-30b-a3b-q4_k_m.                                            │ │
 │ │                                                                          │ │
 │ ╰ y yes  n / Esc no ───────────────────────────────────────────────────────╯ │
+│ port     41001, only for the server                                          │
 │ restarts 0                                                                   │
 │ command  llama-server -c 40960 -ngl 49 -fa on -np 1 --jinja                  │
 │ source   /home/ana/models/Qwen3-30B-A3B-Q4_K_M.gguf                          │
-│                                                                              │
 │                                                                              │
 │                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
@@ -36,18 +36,18 @@ expression: all
 │                                                                                                  │
 │  STATE    NAME                                         KIND    TOK/S 1ST TOK REQ WAIT   CPU  GPU │
 │ ▌● ready  qwen3-30b-a3b-q4_k_m                         chat    ▶41.5  312 ms   2    3   87%  64% │
-╰ ▶ live, else the last answer · NAME is the "model" of a request ─────────────────────────────────╯
+╰ NAME is the "model" of a request · ▶ live, else the last answer ─────────────────────────────────╯
 ╭  activity  memory [entry] ────────────────────────────────────────────────────────── v next view ╮
-│ split    █████████████████████████████████████████████████  49/49 slots on GPU                   │
-│ live     CPU 87%  ·  memory 1.0 GiB  ·  GPU memory 5.0 GiB  ·  GPU 64%  ·  pid 1                 │
-│ ru╭ stop the server? ────────────────────────────────────────────────────────────────────────╮   │
-│ co│                                                                                          │   │
-│ po│ 2 answers run now. The server lets the answers finish for some seconds, then cuts them.  │   │
-│ re│ 3 requests in the queue gets an error.                                                   │   │
-│ co│ Unloads qwen3-30b-a3b-q4_k_m.                                                            │   │
-│ so│                                                                                          │   │
-│   ╰ y yes  n / Esc no ───────────────────────────────────────────────────────────────────────╯   │
-│                                                                                                  │
+│ split    49/49 layers on the GPU, the output head too                                            │
+│          0000000000000000000000000000000000000000000000000                                       │
+│   ╭ stop the server? ────────────────────────────────────────────────────────────────────────╮   │
+│ li│                                                                                          │   │
+│ ru│ 2 answers run now. The server lets the answers finish for some seconds, then cuts them.  │   │
+│ co│ 3 requests in the queue: the answer is an error.                                         │   │
+│ po│ Unloads qwen3-30b-a3b-q4_k_m.                                                            │   │
+│ re│                                                                                          │   │
+│ co╰ y yes  n / Esc no ───────────────────────────────────────────────────────────────────────╯   │
+│ source   /home/ana/models/Qwen3-30B-A3B-Q4_K_M.gguf                                              │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
@@ -68,29 +68,29 @@ expression: all
 │                                                                                                                                          │
 │  STATE    NAME                                                                                 KIND    TOK/S 1ST TOK REQ WAIT   CPU  GPU │
 │ ▌● ready  qwen3-30b-a3b-q4_k_m                                                                 chat    ▶41.5  312 ms   2    3   87%  64% │
-╰ ▶ live, else the last answer · NAME is the "model" of a request ─────────────────────────────────────────────────────────────────────────╯
+╰ NAME is the "model" of a request · ▶ live, else the last answer ─────────────────────────────────────────────────────────────────────────╯
 ╭ activity ────────────────────────────────────────────────────────────────╮╭ memory ──────────────────────────────────────────────────────╮
-│ 12:00:00  qwen3-30b-a3b-q4_k_m  loading for a request · 6.0 GiB planned  ││ MEMORY  24.00 GiB measured · budget 22.00 GiB, 16.00 GiB     │
-│ 12:00:00  qwen3-30b-a3b-q4_k_m  ready · loaded in 3.2 s                  ││   left by plan                                               │
-│ 12:00:00  qwen3-30b-a3b-q4_k_m  finished · 256 tokens · 41.2 tok/s ·     ││   [############:::::.......................................] │
-│           first token 0.31 s · 6.8 s total                               ││   # qwen3-30b-a3b-q4_k_m   5.00 GiB   21%   planned 6.00 GiB │
-│                                                                          ││   : other                  2.00 GiB    8%                    │
-│                                                                          ││   . free                  17.00 GiB   71%                    │
-│                                                                          │╰──────────────────────────────────────────────────────────────╯
-│                       ╭ stop the server? ────────────────────────────────────────────────────────────────────────╮───────────────────────╮
-│                       │                                                                                          │████████████████████   │
-│                       │ 2 answers run now. The server lets the answers finish for some seconds, then cuts them.  │                       │
-│                       │ 3 requests in the queue gets an error.                                                   │  GPU memory 5.0 GiB   │
-│                       │ Unloads qwen3-30b-a3b-q4_k_m.                                                            │                       │
-│                       │                                                                                          │                       │
-│                       ╰ y yes  n / Esc no ───────────────────────────────────────────────────────────────────────╯                       │
+│ 12:00:00  qwen3-30b-a3b-q4_k_m  loading for a request · 6.0 GiB planned  ││ GPU0 RTX 3090  7.0 GiB in use of 24.0 GiB                    │
+│ 12:00:00  qwen3-30b-a3b-q4_k_m  ready · loaded in 3.2 s                  ││ AAAAAAAAAAAA:::::░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│ 12:00:00  qwen3-30b-a3b-q4_k_m  finished · 256 tokens · 41.2 tok/s ·     ││ 0            5           10           15            24.0 GiB │
+│           first token 0.31 s · 6.8 s total                               ││ A qwen3-30b-a3b-q4_k_m 5.0  : other programs 2.0             │
+│                                                                          ││ ░ free 17.0 GiB                                              │
+│                                                                          ││ plan  6.0 of 22.0 GiB budget taken, 16.0 GiB for another     │
+│                                                                          ││   model                                                      │
+│                       ╭ stop the server? ────────────────────────────────────────────────────────────────────────╮ · measured 5.0 GiB    │
+│                       │                                                                                          │───────────────────────╯
+│                       │ 2 answers run now. The server lets the answers finish for some seconds, then cuts them.  │───────────────────────╮
+│                       │ 3 requests in the queue: the answer is an error.                                         │output head too        │
+│                       │ Unloads qwen3-30b-a3b-q4_k_m.                                                            │00000000000000000000   │
+│                       │                                                                                          │e digit is its GPU     │
+│                       ╰ y yes  n / Esc no ───────────────────────────────────────────────────────────────────────╯  GPU memory 5.0 GiB   │
+│                                                                          ││           ·  GPU 64%  ·  pid 1                               │
+│                                                                          ││ runtime  llama.cpp                                           │
+│                                                                          ││ context  40960 tokens for each request                       │
 │                                                                          ││ port     41001, only for the server                          │
 │                                                                          ││ restarts 0                                                   │
 │                                                                          ││ command  llama-server -c 40960 -ngl 49 -fa on -np 1 --jinja  │
 │                                                                          ││ source   /home/ana/models/Qwen3-30B-A3B-Q4_K_M.gguf          │
-│                                                                          ││                                                              │
-│                                                                          ││                                                              │
-│                                                                          ││                                                              │
 │                                                                          ││                                                              │
 │                                                                          ││                                                              │
 │                                                                          ││                                                              │

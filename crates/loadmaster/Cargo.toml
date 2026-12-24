@@ -52,6 +52,7 @@ rustix.workspace = true
 workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 serde_json.workspace = true
 reqwest.workspace = true
 insta.workspace = true

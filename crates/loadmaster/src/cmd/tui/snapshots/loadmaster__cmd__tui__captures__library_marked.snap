@@ -17,15 +17,15 @@ expression: all
 │ models.lock not there yet: a adds it, then 3 serves it                       │
 │                                                                              │
 │ GPU memory  11.3 GiB of 23.5 GiB budget                                      │
-│ ███████████████▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▒+++░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
-│ █ weights 4.6 GiB  ▓ KV cache 5.6 GiB  ▒ compute 0.3 GiB                     │
-│ + headroom 0.8 GiB  ░ free 12.2 GiB                                          │
+│ ███████████████▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▒++░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│ 0               5               10              15                  23.5 GiB │
+│ █ weights 4.6  ▓ KV 5.6  ▒ compute 0.3  + headroom 0.8  ░ free 12.2 GiB      │
 │ host RAM    0.4 GiB for token embeddings and buffers                         │
 │ speed       98-136 tok/s estimated · b measures it                           │
 │ ! incomplete download?                                                       │
 │                                                                              │
-│ context     40960 tokens                                                     │
-╰ 7 more lines · Enter opens it ───────────────────────────────────────────────╯
+│ context     40960 tokens · KV cache f16                                      │
+╰ 6 more lines · Enter opens it ───────────────────────────────────────────────╯
  Enter open  a add to lock  b bench  P plan the marked  Space mark  ? all keys
 
 100x30
@@ -44,14 +44,14 @@ expression: all
 │                                                                                                  │
 │ GPU memory  11.3 GiB of 23.5 GiB budget                                                          │
 │ ███████████████████▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▒+++░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
-│ █ weights 4.6 GiB  ▓ KV cache 5.6 GiB  ▒ compute 0.3 GiB  + headroom 0.8 GiB  ░ free 12.2 GiB    │
+│ 0                   5                    10                  15                   20    23.5 GiB │
+│ █ weights 4.6  ▓ KV 5.6  ▒ compute 0.3  + headroom 0.8  ░ free 12.2 GiB                          │
 │ host RAM    0.4 GiB for token embeddings and buffers                                             │
 │ speed       98-136 tok/s estimated · b measures it                                               │
 │ ! incomplete download?                                                                           │
 │                                                                                                  │
-│ context     40960 tokens                                                                         │
+│ context     40960 tokens · KV cache f16                                                          │
 │ layers      all 36 on the GPU                                                                    │
-│ KV cache    f16                                                                                  │
 │ runtime     llama.cpp                                                                            │
 │                                                                                                  │
 │ launch command · c copies it                                                                     │
@@ -70,21 +70,21 @@ expression: all
 │                                                                               ││                                                         │
 │                                                                               ││ GPU memory  11.3 GiB of 23.5 GiB budget                 │
 │                                                                               ││ ███████████▓▓▓▓▓▓▓▓▓▓▓▓▓▒++░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
-│                                                                               ││ █ weights 4.6 GiB  ▓ KV cache 5.6 GiB                   │
-│                                                                               ││ ▒ compute 0.3 GiB  + headroom 0.8 GiB                   │
+│                                                                               ││ 0           5          10          15          23.5 GiB │
+│                                                                               ││ █ weights 4.6  ▓ KV 5.6  ▒ compute 0.3  + headroom 0.8  │
 │                                                                               ││ ░ free 12.2 GiB                                         │
 │                                                                               ││ host RAM    0.4 GiB for token embeddings and buffers    │
 │                                                                               ││ speed       98-136 tok/s estimated · b measures it      │
 │                                                                               ││ ! incomplete download?                                  │
 │                                                                               ││                                                         │
-│                                                                               ││ context     40960 tokens                                │
+│                                                                               ││ context     40960 tokens · KV cache f16                 │
 │                                                                               ││ layers      all 36 on the GPU                           │
-│                                                                               ││ KV cache    f16                                         │
 │                                                                               ││ runtime     llama.cpp                                   │
 │                                                                               ││                                                         │
 │                                                                               ││ launch command · c copies it                            │
 │                                                                               ││ llama-server -m /home/ana/models/Qwen3-8B-Q4_K_M.gguf   │
 │                                                                               ││   -c 40960 -ngl 37 -fa on -np 1 --jinja                 │
+│                                                                               ││                                                         │
 │                                                                               ││                                                         │
 │                                                                               ││                                                         │
 │                                                                               ││                                                         │

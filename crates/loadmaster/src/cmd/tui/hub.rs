@@ -299,7 +299,7 @@ impl App {
         widgets::table(
             f,
             body,
-            block.title_bottom(Line::from(note)),
+            block.title_bottom(widgets::note(note, body)),
             &[
                 Col::left("FIT", 9),
                 Col::rest("REPO", 16),

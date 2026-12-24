@@ -443,7 +443,7 @@ fn check(row: &Row, dir: &Path) {
             );
         }
         "Served: Memory measured and planned" => {
-            until(a, k[0], &["5.00 GiB", "planned 6.00 GiB"]);
+            until(a, k[0], &["measured 5.0 GiB", "planned "]);
         }
         "Served: Runtime, context, port, restarts, warm, verify" => {
             until(a, k[0], &["llama.cpp", "context", "41001", "restarts"]);

@@ -134,12 +134,15 @@ fn a_busy_model_shows_its_live_numbers() {
     );
     // A wide screen has everything, a small one a panel at a time.
     let s = screen(&mut a);
-    for want in ["41001", "MEMORY", "budget 22.00 GiB", "command"] {
+    for want in ["41001", "of 22.0 GiB budget", "command"] {
         assert!(s.contains(want), "no `{want}` in\n{s}");
     }
     press(&mut a, KeyCode::Char('v'));
     let s = small(&mut a);
-    assert!(s.contains("MEMORY") && s.contains("free"), "{s}");
+    assert!(
+        s.contains("[memory]") && s.contains("░ free 17.0 GiB"),
+        "{s}"
+    );
     press(&mut a, KeyCode::Char('v'));
     let s = small(&mut a);
     assert!(s.contains("command") && s.contains("49/49"), "{s}");

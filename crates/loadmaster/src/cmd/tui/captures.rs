@@ -42,6 +42,7 @@ fn capture_with(name: &str, a: &mut App, clean: impl Fn(String) -> String) {
         all.push_str(&format!("{w}x{h}\n{text}\n\n"));
     }
     insta::assert_snapshot!(name, all);
+    super::cuts::check(name, a);
 }
 
 #[track_caller]
@@ -210,6 +211,9 @@ fn the_layer_map() {
     press(&mut a, KeyCode::Char(']'));
     a.toast = None;
     capture("layers_by_hand", &mut a);
+    let mut two = app("2x rtx 3090");
+    press(&mut two, KeyCode::Char('p'));
+    capture("layers_two_gpus", &mut two);
     press(&mut a, KeyCode::Char('v'));
     capture("library_speed", &mut a);
 }
@@ -318,6 +322,10 @@ fn the_history() {
     history::tests::sample(&mut a, names, None);
     press(&mut a, KeyCode::Down);
     capture("history", &mut a);
+    for view in ["tokens", "memory", "fingerprint"] {
+        press(&mut a, KeyCode::Char('v'));
+        capture(&format!("history_{view}"), &mut a);
+    }
     history::tests::sample(&mut a, names, Some("qwen3-8b"));
     capture("history_model", &mut a);
 }

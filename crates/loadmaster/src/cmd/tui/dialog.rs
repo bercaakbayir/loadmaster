@@ -153,6 +153,7 @@ impl App {
                     .iter()
                     .enumerate()
                     .map(|(i, (text, _))| {
+                        let text = widgets::cut(text, inner_w.saturating_sub(1));
                         if i == *at {
                             Line::from(Span::styled(format!("▌{text}"), bold(pal::TEXT)))
                                 .style(ratatui::style::Style::default().bg(pal::SEL_BG))
@@ -166,7 +167,7 @@ impl App {
             }
             Some(Dialog::GroupName { text }) => (
                 "save the set as a group".to_owned(),
-                vec![
+                wrap(&[
                     Line::from(vec![
                         Span::styled("name  ", fg(pal::MUTED)),
                         Span::styled(text.clone(), bold(pal::TEXT)),
@@ -180,7 +181,7 @@ impl App {
                         ),
                         fg(pal::MUTED),
                     )),
-                ],
+                ]),
                 &[("Enter", "save"), ("Esc", "back")] as &[_],
                 0,
             ),
@@ -192,7 +193,7 @@ impl App {
             width: width.min(screen.width),
             height: height.min(screen.height),
         };
-        let block = widgets::panel(title)
+        let block = widgets::panel(widgets::cut(&title, inner_w))
             .border_style(fg(pal::WARN))
             .title_bottom(widgets::keys_line(keys, inner_w))
             .padding(ratatui::widgets::Padding::uniform(1));

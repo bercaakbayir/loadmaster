@@ -9,7 +9,7 @@ use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState, Wrap};
+use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState};
 
 use super::widgets::{self, bold, ctx_label, fg, g1, pal};
 use super::{App, Model, Overlay, truncate};
@@ -499,13 +499,20 @@ impl App {
                 } else {
                     Span::raw("")
                 };
+                // The quants of one repo differ at the end of a long name: show the file.
+                let room = usize::from(area.width.saturating_sub(if wide { 60 } else { 53 }));
+                let marked = if s.marks.contains(&i) { 2 } else { 0 };
+                let shown = match m.name.rsplit_once('/') {
+                    Some((_, file)) if m.name.chars().count() + marked > room => file.to_owned(),
+                    _ => m.name.clone(),
+                };
                 let name = if s.marks.contains(&i) {
                     vec![
                         Span::styled("✚ ", bold(pal::ACCENT)),
-                        Span::styled(m.name.clone(), bold(pal::TEXT)),
+                        Span::styled(shown.clone(), bold(pal::TEXT)),
                     ]
                 } else {
-                    vec![Span::styled(m.name.clone(), bold(pal::TEXT))]
+                    vec![Span::styled(shown.clone(), bold(pal::TEXT))]
                 };
                 let mut cells = vec![
                     Cell::from(s.fits[i].badge()),
@@ -768,7 +775,11 @@ impl App {
                 }
             }
         }
-        f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
+        let lines: Vec<Line> = lines
+            .iter()
+            .flat_map(|l| widgets::wrap(l, inner.width.into(), 3))
+            .collect();
+        f.render_widget(Paragraph::new(lines), inner);
     }
 }
 

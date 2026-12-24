@@ -132,6 +132,20 @@ fn watch_signals(tx: Sender<Msg>) {
 #[cfg(not(unix))]
 fn watch_signals(_tx: Sender<Msg>) {}
 
+/// Send the host memory every few seconds, so the header follows what loads and unloads.
+fn watch_ram(tx: Sender<Msg>, hw: crate::HwArgs) {
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_secs(3));
+            if let Ok(snap) = super::snapshot(&hw)
+                && tx.send(Msg::Ram(snap.host)).is_err()
+            {
+                return;
+            }
+        }
+    });
+}
+
 pub fn run(path: Vec<PathBuf>, lock: PathBuf, hw: &crate::HwArgs) -> anyhow::Result<ExitCode> {
     if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
         anyhow::bail!(
@@ -151,6 +165,7 @@ pub fn run(path: Vec<PathBuf>, lock: PathBuf, hw: &crate::HwArgs) -> anyhow::Res
     })));
     let mut terminal = Screenful::open()?;
     watch_signals(app.tx.clone());
+    watch_ram(app.tx.clone(), hw.clone());
     let result = (|| -> anyhow::Result<Option<String>> {
         loop {
             app.tick();
@@ -256,6 +271,8 @@ impl Settings {
 enum Msg {
     Scan(Box<Scanned>),
     Job(u64, jobs::JobMsg),
+    /// Host memory now, for the header.
+    Ram(loadmaster_hw::Host),
     Status(Result<Vec<serde_json::Value>, String>),
     /// From the reader of the server's events with this number.
     Event(u64, Box<loadmaster_serve::event_log::Logged>),
@@ -298,7 +315,10 @@ struct Said {
 const MESSAGES: usize = 100;
 
 pub(crate) struct App {
+    /// The hardware that every plan uses, until the next scan.
     snap: HwSnapshot,
+    /// Host memory now. Only the header shows it: a plan does not change by itself.
+    ram: loadmaster_hw::Host,
     hw: crate::HwArgs,
     lock_path: PathBuf,
     /// Extra directories to scan.
@@ -349,6 +369,7 @@ impl App {
         gpu_choices.extend(snap.gpus.iter().map(|g| g.index.to_string()));
         let (tx, rx) = channel();
         let mut app = App {
+            ram: snap.host.clone(),
             snap,
             hw,
             lock_path,
@@ -443,6 +464,7 @@ impl App {
     fn scanned(&mut self, s: Scanned) {
         self.scanning = None;
         if let Some(snap) = s.snap {
+            self.ram = snap.host.clone();
             self.snap = snap;
         }
         self.models_replace(s.models, s.unreadable, s.select);
@@ -486,6 +508,7 @@ impl App {
             match msg {
                 Msg::Scan(s) => self.scanned(*s),
                 Msg::Job(id, m) => self.job_msg(id, m),
+                Msg::Ram(h) => self.ram = h,
                 Msg::Status(s) => self.served_status(s),
                 Msg::Event(reader, e) => self.served_event(reader, *e),
                 Msg::EventsEnd(reader, why) => self.served_events_end(reader, why),
@@ -504,6 +527,9 @@ impl App {
                     let bad = line.contains("ERROR") || line.contains("WARN");
                     let line = widgets::ansi_text(line.trim_end());
                     let text: Vec<String> = line.lines.iter().map(Line::to_string).collect();
+                    if self.said.len() == MESSAGES {
+                        self.said.remove(0);
+                    }
                     self.said.push(Said {
                         at: SystemTime::now(),
                         text: text.join(" "),
@@ -659,18 +685,26 @@ impl App {
 
     /// `Esc`: close what is open here. It does not quit: `q` does.
     fn back(&mut self) {
-        if self.toast.take().is_some() || self.failed_job.take().is_some() {
-            return;
-        }
+        let told = self.toast.take().is_some() | self.failed_job.take().is_some();
         let closed = match self.screen {
             Screen::Models => self.set.take().is_some() || self.models_unfilter(),
             Screen::Hub => self.get.take().is_some(),
             Screen::History => self.history_close(),
             _ => false,
         };
-        if !closed {
+        if !closed && !told {
             self.say("q quits");
         }
+    }
+
+    /// Whether a result that arrives now may open over `screen`. Over another screen, a
+    /// question or a text field it would take the user's next key.
+    fn may_open_on(&self, screen: Screen) -> bool {
+        self.screen == screen
+            && self.dialog.is_none()
+            && self.overlay.is_none()
+            && !self.models.filtering
+            && !self.hub.editing
     }
 
     fn go(&mut self, screen: Screen) {
@@ -944,7 +978,7 @@ impl App {
             }
             lines.push(Line::from(spans));
         }
-        let h = &self.snap.host;
+        let h = &self.ram;
         let mut spans = vec![
             Span::styled(" RAM  ", bold(pal::ACCENT)),
             Span::styled(format!("{:<name_w$} ", "host memory"), bold(pal::TEXT)),

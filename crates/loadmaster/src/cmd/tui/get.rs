@@ -192,6 +192,7 @@ impl App {
     }
 
     pub(super) fn get_prepared(&mut self, id: u64, r: Result<Box<Download>, String>) {
+        let may_ask = self.may_open_on(Screen::Hub);
         let Some(g) = &mut self.get else { return };
         if g.preparing.as_ref().map(|p| p.0) != Some(id) {
             return;
@@ -201,6 +202,10 @@ impl App {
             Ok(d) => d,
             Err(e) => return self.warn(e),
         };
+        if !may_ask {
+            let ready = format!("{} can be downloaded: press Enter on it in Hub (3)", d.name);
+            return self.say(ready);
+        }
         let (total, have) = (d.total_bytes(), d.have_bytes());
         let row = g
             .table

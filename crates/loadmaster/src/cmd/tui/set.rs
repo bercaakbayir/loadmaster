@@ -238,7 +238,7 @@ mod tests {
         shows(&mut a, &["CPU offload allowed", "save as a group"]);
         press(&mut a, KeyCode::Char('w'));
         assert!(last_said(&a).contains("real hardware"));
-        press(&mut a, KeyCode::Esc);
+        // One key goes back, also while a message shows.
         press(&mut a, KeyCode::Esc);
         assert!(a.set.is_none() && small(&mut a).contains("FIT"));
     }

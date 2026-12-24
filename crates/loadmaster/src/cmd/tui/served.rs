@@ -365,7 +365,13 @@ impl App {
         if self.served.starting.take().is_some() {
             let path = up_log();
             let log = tail(&path).unwrap_or_default();
-            self.warn(format!("the server did not start ({status})"));
+            self.warn(format!(
+                "the server did not start ({status}); its log is {}",
+                path.display()
+            ));
+            if !self.may_open_on(super::Screen::Served) {
+                return;
+            }
             let mut text = widgets::ansi_text(log.trim_end());
             text.lines.extend([
                 Line::raw(""),

@@ -214,6 +214,12 @@ impl App {
                 fg(pal::MUTED),
             )));
         }
+        if !self.may_open_on(super::Screen::Models) || self.set.is_some() {
+            return self.say(format!(
+                "bench of {} is done: its plan on Models (1) shows the measured speed",
+                r.model.name
+            ));
+        }
         self.say(format!("bench of {} is done", r.model.name));
         self.overlay = Some(Overlay {
             title: "measured against the plan".into(),
@@ -251,6 +257,24 @@ mod tests {
                     s.contains("measured by bench on") && s.contains("41.2"),
                     "{s}"
                 );
+            },
+        );
+    }
+
+    #[test]
+    fn a_result_does_not_take_a_key_from_someone_who_types() {
+        at_home(
+            "bench::tests::a_result_does_not_take_a_key_from_someone_who_types",
+            |_| Vec::new(),
+            |home| {
+                let mut a = real_app(home);
+                press(&mut a, KeyCode::Char('b'));
+                press(&mut a, KeyCode::Char('y'));
+                press(&mut a, KeyCode::Char('/'));
+                wait(&mut a, "end", |a| a.jobs.is_empty());
+                assert!(last_said(&a).contains("Models (1) shows the measured speed"));
+                press(&mut a, KeyCode::Char('q'));
+                assert!(a.overlay.is_none() && a.models.filtering && a.exit.is_none());
             },
         );
     }

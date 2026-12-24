@@ -79,6 +79,11 @@ pub(super) enum JobMsg {
     End(Result<Outcome, String>),
 }
 
+/// The file of `hf://org/repo/file`: the strip is one line, and the numbers must fit on it.
+fn short(name: &str) -> &str {
+    name.rsplit('/').next().unwrap_or(name)
+}
+
 pub(super) struct Job {
     id: u64,
     pub(super) kind: Kind,
@@ -149,7 +154,7 @@ impl Job {
                 bold(pal::ACCENT),
             ),
             Span::styled(self.kind.what(), bold(pal::TEXT)),
-            Span::styled(format!(" {}", self.title), fg(pal::TEXT)),
+            Span::styled(format!(" {}", short(&self.title)), fg(pal::TEXT)),
         ];
         let mut facts = Vec::new();
         if self.cancel.load(Ordering::SeqCst) {
@@ -290,7 +295,8 @@ impl App {
         match done {
             Outcome::Downloaded { name, scan_name } => {
                 self.say(format!(
-                    "{name} is on disk; it is in the Models table (1) now"
+                    "{} is on disk; it is in the Models table (1) now",
+                    short(&name)
                 ));
                 self.rescan(Some(scan_name));
                 self.get_downloaded();

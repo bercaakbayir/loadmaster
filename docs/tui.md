@@ -41,6 +41,8 @@ The server is a process of its own. It goes on after you quit the TUI, and the T
 
 - Long work runs in the background: downloads, `bench`, hashing, checks. A line above the keys
   says what it does, how far it is and how to stop it. The screens stay usable.
+- `RAM` in the header is the free memory now. Plans use the hardware as it was at the last
+  scan, so they do not change by themselves; `R` reads it again.
 - When you quit during such work, the TUI asks first and says what is lost. A download
   keeps its part on disk and resumes.
 - Nothing is stopped, downloaded, linked or deleted on one key press. These actions ask a
@@ -75,7 +77,8 @@ The entries of `models.lock`, and the server, live:
 - One line says what the server does now, as the live line of `up`.
 - For each model: its state, tok/s (`▶` while it answers, else of the last answer), time to
   first token, requests at the model (`REQ`) and in the queue (`WAIT`), CPU and GPU use, and
-  memory measured (`MEM`) and planned (`PLAN`). A `-` is a number that is not known.
+  memory measured (`MEM`) and planned (`PLAN`). A `-` is a number that is not known: a request
+  without `"stream": true` has no live speed and no time to first token.
 - **activity**: the events that `up` prints, in the same words.
 - **memory**: the `MEMORY` bar of `status`: each model, other programs, free, and the budget.
 - **entry**: the command, the groups, and the CPU/GPU split of the selected model.

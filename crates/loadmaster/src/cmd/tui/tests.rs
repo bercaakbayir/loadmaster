@@ -307,7 +307,7 @@ fn a_job_shows_its_progress_and_stops_when_the_user_says_so() {
     };
     assert!(run(&mut a));
     wait_for(&mut a, "25% of 12.0 MiB");
-    shows(&mut a, &["download hf://a/b.gguf", "file 1 of 2"]);
+    shows(&mut a, &["download b.gguf", "file 1 of 2"]);
     // One download at a time.
     assert!(!run(&mut a));
     press(&mut a, KeyCode::Char('K'));

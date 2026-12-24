@@ -9,7 +9,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Paragraph, Wrap};
+use ratatui::widgets::Paragraph;
 
 use super::App;
 use super::widgets::{self, bold, fg, pal};
@@ -158,7 +158,10 @@ impl App {
                 " vLLM keeps every layer on the GPU (tensor parallel across GPUs); the split here is for llama.cpp. Press r for llama.cpp.",
                 fg(pal::MUTED),
             )));
-            f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
+            f.render_widget(
+                Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: false }),
+                inner,
+            );
             return;
         }
 
@@ -232,7 +235,8 @@ impl App {
                 .filter(|&&x| x == d)
                 .count()
         };
-        let bar_w = inner.width.saturating_sub(70).clamp(12, 50);
+        let bar_w = inner.width.saturating_sub(76).clamp(8, 50);
+        let name_w = if inner.width < 96 { 18 } else { 24 };
         for (gi, g) in gpus.iter().enumerate() {
             let (used, cap) = match plan {
                 Ok(p) if !p.footprint.per_device.is_empty() => (
@@ -247,9 +251,9 @@ impl App {
                 Span::styled(" ■ ", bold(dev_color(Dev::Gpu(gi)))),
                 Span::styled(
                     format!(
-                        "GPU{} {:<24}",
+                        "GPU{} {:<name_w$}",
                         g.index,
-                        super::truncate(g.name.trim_start_matches("NVIDIA "), 24)
+                        super::truncate(g.name.trim_start_matches("NVIDIA "), name_w)
                     ),
                     bold(pal::TEXT),
                 ),
@@ -261,7 +265,7 @@ impl App {
                     gib1(used),
                     gib1(cap),
                     count(Dev::Gpu(gi)),
-                    if head { " + output head" } else { "" }
+                    if head { " + out" } else { "" }
                 ),
                 fg(pal::TEXT),
             ));
@@ -274,7 +278,7 @@ impl App {
         let experts = experts_cpu.iter().filter(|&&e| e).count();
         let mut spans = vec![
             Span::styled(" ■ ", bold(CPU)),
-            Span::styled(format!("CPU  {:<24}", "host RAM"), bold(pal::TEXT)),
+            Span::styled(format!("CPU  {:<name_w$}", "host RAM"), bold(pal::TEXT)),
         ];
         spans.extend(widgets::meter(
             bar_w,
@@ -301,7 +305,7 @@ impl App {
         lines.push(Line::from(vec![
             Span::styled(" layer map ", bold(pal::TEXT)),
             Span::styled(
-                "first layer top-left · llama.cpp puts the last layers on the GPU first",
+                "first layer top-left · the last layers go to the GPU first",
                 fg(pal::MUTED),
             ),
         ]));
@@ -379,7 +383,11 @@ impl App {
 
         let [body, keys] =
             Layout::vertical([Constraint::Min(4), Constraint::Length(2)]).areas(inner);
-        f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), body);
+        let lines: Vec<Line> = lines
+            .iter()
+            .flat_map(|l| widgets::wrap(l, body.width.into(), 3))
+            .collect();
+        f.render_widget(Paragraph::new(lines), body);
         let mut k = vec![
             ("+ −", "layer to GPU / CPU"),
             ("G", "all on GPU"),
@@ -393,12 +401,21 @@ impl App {
             ("a", "add to models.lock"),
             ("c", "copy"),
         ]);
-        let mut spans = vec![Span::raw(" ")];
+        // On as many lines as they need, the last lines of the panel.
+        let mut rows = vec![Line::raw("")];
         for (key, what) in k {
-            spans.push(Span::styled(format!("{key} "), bold(pal::ACCENT)));
-            spans.push(Span::styled(format!("{what}   "), fg(pal::MUTED)));
+            let wide = key.chars().count() + what.chars().count() + 4;
+            if rows
+                .last()
+                .is_some_and(|r| r.width() + wide > keys.width.into())
+            {
+                rows.push(Line::raw(""));
+            }
+            let Some(row) = rows.last_mut() else { continue };
+            row.push_span(Span::styled(format!(" {key} "), bold(pal::ACCENT)));
+            row.push_span(Span::styled(format!("{what}  "), fg(pal::MUTED)));
         }
-        f.render_widget(Paragraph::new(vec![Line::raw(""), Line::from(spans)]), keys);
+        f.render_widget(Paragraph::new(rows), keys);
     }
 }
 

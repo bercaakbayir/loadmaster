@@ -11,7 +11,7 @@ use loadmaster_hw::{Gpu, MemoryKind, Vendor};
 use loadmaster_model::ModelInfo;
 use serde::Serialize;
 
-use crate::footprint::{self, Config, Placement};
+use crate::footprint::{self, Config, KvType, Placement};
 
 /// Fitted ranges for one backend: bandwidth efficiency `e` and per-layer overhead `c`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -28,6 +28,14 @@ pub const METAL: Band = Band {
     name: "Metal",
     eff: (0.84, 0.97),
     per_layer_us: (130.0, 190.0),
+};
+
+/// The M5 Pro, Max and Ultra spend less time per layer. Fitted to 12 tg128 results of the same
+/// 7B model: e 0.88-1.00, c 65 us, widened (ADR 0036). The plain M5 stays inside [`METAL`].
+pub const METAL_M5: Band = Band {
+    name: "Metal, M5 Pro to Ultra",
+    eff: (0.88, 1.0),
+    per_layer_us: (50.0, 90.0),
 };
 
 /// Fitted to 8 CUDA tg128 results (RTX 3080 to A100, Q4_0 7B): e 0.98-0.99, c 45-105 us,
@@ -62,9 +70,270 @@ pub struct Speed {
     pub bandwidth_basis: String,
     /// How CPU-side reads were costed, when any weights are on the CPU.
     pub host_basis: Option<String>,
+    /// The correction that `at` has from this machine's own measurements.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calibration: Option<Calibration>,
+    /// What this very file did on this machine. It replaces the estimate wherever one number
+    /// is shown; `at` keeps the estimate.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub measured: Option<Measured>,
+}
+
+/// Where a speed comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    #[default]
+    Estimated,
+    /// An estimate that this machine's own measurements corrected.
+    Calibrated,
+    /// Measured with this file on this machine.
+    Measured,
+}
+
+impl Source {
+    pub fn is_estimated(&self) -> bool {
+        *self == Source::Estimated
+    }
+}
+
+/// What `loadmaster bench` measured for one file at one context size (ADR 0036). The caller
+/// reads it from its records; this crate reads no database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Measured {
+    pub ctx: u32,
+    /// Tokens per second x10, the slowest and the fastest prompt.
+    pub tok_s_x10: (u32, u32),
+    /// The GPU bytes of the plan that ran: tells whether the whole model was on the GPU.
+    pub planned_gpu_bytes: u64,
+}
+
+/// A correction of the estimates from what this machine measured with other models, in
+/// thousandths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Calibration {
+    /// Measured over the middle of the estimate: the median over the models.
+    pub factor_x1000: u32,
+    /// The factors of the band's low and high ends. They differ from `factor_x1000` when a
+    /// measurement would otherwise be outside its own corrected band.
+    pub low_x1000: u32,
+    pub high_x1000: u32,
+    /// How many bench runs, of how many models, it comes from.
+    pub runs: u32,
+    pub models: u32,
+}
+
+/// The bench results of one model: the raw estimate and the measurement of each row, both in
+/// tok/s x10.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Benched {
+    pub runs: u32,
+    pub rows: Vec<((u32, u32), u32)>,
+}
+
+/// Measured over estimated outside this range (thousandths) says that something else was
+/// wrong, such as another program on the GPU: the row is left out.
+const PLAUSIBLE_X1000: (u64, u64) = (500, 2_000);
+
+fn median(mut v: Vec<u64>) -> Option<u64> {
+    v.sort_unstable();
+    let n = v.len();
+    Some((*v.get(n / 2)? + *v.get(n.checked_sub(1)? / 2)?) / 2)
+}
+
+impl Calibration {
+    /// One factor per model (the median of its rows), then the median over the models, so a
+    /// model that was measured often does not weigh more. `None` without a usable row.
+    pub fn from_benches(models: &[Benched]) -> Option<Self> {
+        let ratio = |((lo, hi), m): ((u32, u32), u32)| {
+            let mid2 = u64::from(lo) + u64::from(hi);
+            let r = (u64::from(m) * 2_000).checked_div(mid2)?;
+            (PLAUSIBLE_X1000.0..=PLAUSIBLE_X1000.1)
+                .contains(&r)
+                .then_some(r)
+        };
+        let mut used = Vec::new();
+        let (mut factors, mut runs) = (Vec::new(), 0);
+        for m in models {
+            let rows: Vec<_> = m
+                .rows
+                .iter()
+                .filter_map(|&r| Some((r, ratio(r)?)))
+                .collect();
+            let Some(f) = median(rows.iter().map(|(_, r)| *r).collect()) else {
+                continue;
+            };
+            factors.push(f);
+            runs += m.runs;
+            used.extend(rows.into_iter().map(|(r, _)| r));
+        }
+        let models = factors.len() as u32;
+        let f = median(factors)?;
+        // Every measurement stays inside its own corrected band.
+        let low = used
+            .iter()
+            .map(|&((lo, _), m)| u64::from(m) * 1_000 / u64::from(lo.max(1)));
+        let high = used
+            .iter()
+            .map(|&((_, hi), m)| (u64::from(m) * 1_000).div_ceil(u64::from(hi.max(1))));
+        Some(Calibration {
+            factor_x1000: f as u32,
+            low_x1000: low.fold(f, u64::min) as u32,
+            high_x1000: high.fold(f, u64::max) as u32,
+            runs,
+            models,
+        })
+    }
+
+    pub fn apply(&self, (lo, hi): (u32, u32)) -> (u32, u32) {
+        let x = |t: u32, f: u32| u64::from(t) * u64::from(f);
+        (
+            (x(lo, self.low_x1000) / 1_000) as u32,
+            x(hi, self.high_x1000).div_ceil(1_000) as u32,
+        )
+    }
+
+    /// `x1.18`.
+    pub fn text(&self) -> String {
+        format!("x{:.2}", f64::from(self.factor_x1000) / 1000.0)
+    }
+
+    /// `x1.18, from 3 bench runs of 2 models`.
+    pub fn basis(&self) -> String {
+        let s = |n: u32| if n == 1 { "" } else { "s" };
+        format!(
+            "{}, from {} bench run{} of {} model{}",
+            self.text(),
+            self.runs,
+            s(self.runs),
+            self.models,
+            s(self.models)
+        )
+    }
+}
+
+/// Whether a plan that took `planned_gpu_bytes` at `ctx` had the whole model on the GPU: the
+/// planner moves layers to the CPU only when even the smallest KV cache does not fit.
+fn ran_whole(model: &ModelInfo, gpu: &Gpu, ctx: u32, planned_gpu_bytes: u64) -> bool {
+    KvType::ALL
+        .into_iter()
+        .filter_map(|kv| {
+            let cfg = Config {
+                ctx,
+                n_seq: 1,
+                n_ubatch: crate::DEFAULT_UBATCH,
+                kv,
+                flash_attn: true,
+                mmproj_on_gpu: true,
+                devices: Vec::new(),
+                headroom: crate::headroom_for(gpu, None),
+            };
+            footprint::footprint(model, Placement::full(model.n_layer), &cfg)
+        })
+        .map(|f| f.gpu_bytes)
+        .min()
+        .is_some_and(|whole| whole <= planned_gpu_bytes)
+}
+
+/// The raw estimate for a bench row, to compare with what it measured: the whole model on the
+/// GPU and `fill` tokens in the context. `None` when the row ran with CPU offload, whose
+/// speed depends on RAM that is not measured, or without a known bandwidth.
+pub fn for_bench(model: &ModelInfo, gpu: &Gpu, row: &Measured, fill: u32) -> Option<(u32, u32)> {
+    if !ran_whole(model, gpu, row.ctx, row.planned_gpu_bytes) {
+        return None;
+    }
+    let cfg = Config {
+        ctx: fill.clamp(1, 4096),
+        n_seq: 1,
+        n_ubatch: crate::DEFAULT_UBATCH,
+        kv: KvType::F16,
+        flash_attn: true,
+        mmproj_on_gpu: true,
+        devices: Vec::new(),
+        headroom: crate::headroom_for(gpu, None),
+    };
+    let s = estimate(model, Placement::full(model.n_layer), &cfg, gpu)?;
+    s.at.first().map(|a| a.tok_s_x10)
+}
+
+/// The row that speaks for a plan at `ctx`. With the whole model on the GPU, a row that also
+/// ran so: the largest context up to `ctx`, else the smallest. With CPU offload the split
+/// depends on the context, so only a row at `ctx` itself.
+fn row_for(
+    model: &ModelInfo,
+    gpu: &Gpu,
+    rows: &[Measured],
+    ctx: u32,
+    full: bool,
+) -> Option<Measured> {
+    let same = |r: &&Measured| {
+        (full || r.ctx == ctx) && ran_whole(model, gpu, r.ctx, r.planned_gpu_bytes) == full
+    };
+    let up_to = rows.iter().filter(same).filter(|r| r.ctx <= ctx);
+    up_to
+        .max_by_key(|r| r.ctx)
+        .or_else(|| rows.iter().filter(same).min_by_key(|r| r.ctx))
+        .copied()
+}
+
+/// The estimate of a plan with what this machine knows: the correction, when no weight is on
+/// the CPU, and the measurement of this file.
+pub(crate) fn with_measurements(
+    est: Option<Speed>,
+    model: &ModelInfo,
+    gpu: &Gpu,
+    req: &crate::PlanRequest,
+    ctx: u32,
+    full: bool,
+) -> Option<Speed> {
+    let row = row_for(model, gpu, &req.measured, ctx, full).filter(|_| req.placement.is_none());
+    let mut s = est.or_else(|| {
+        row.map(|_| Speed {
+            at: Vec::new(),
+            backend: backend(gpu).name,
+            bandwidth_bytes_s: 0,
+            bandwidth_basis: String::new(),
+            host_basis: None,
+            calibration: None,
+            measured: None,
+        })
+    })?;
+    if let Some(c) = req.calibration
+        && !s.at.is_empty()
+        && s.at.iter().all(|a| a.cpu_bytes == 0)
+    {
+        for a in &mut s.at {
+            a.tok_s_x10 = c.apply(a.tok_s_x10);
+        }
+        s.calibration = Some(c);
+    }
+    s.measured = row;
+    Some(s)
 }
 
 impl Speed {
+    /// Where [`Speed::shown`] comes from.
+    pub fn source(&self) -> Source {
+        match (&self.measured, &self.calibration) {
+            (Some(_), _) => Source::Measured,
+            (None, Some(_)) => Source::Calibrated,
+            (None, None) => Source::Estimated,
+        }
+    }
+
+    /// The speed at the planned context, for one number in a table: measured, else the
+    /// estimate.
+    pub fn shown(&self) -> Option<(u32, u32)> {
+        let est = || self.at.last().map(|a| a.tok_s_x10);
+        self.measured.map(|m| m.tok_s_x10).or_else(est)
+    }
+
+    /// The same at 4k context (or the planned one, if shorter).
+    pub fn short(&self) -> Option<(u32, u32)> {
+        let est = || self.at.first().map(|a| a.tok_s_x10);
+        self.measured.map(|m| m.tok_s_x10).or_else(est)
+    }
+
     /// `95-150 tok/s` at the first fill.
     pub fn headline(&self) -> String {
         self.at
@@ -81,7 +350,11 @@ pub fn band_text((lo, hi): (u32, u32)) -> String {
             format!("{:.1}", f64::from(x) / 10.0)
         }
     };
-    format!("{}-{} tok/s", f(lo), f(hi))
+    match (f(lo), f(hi)) {
+        // A measurement: one number.
+        (a, b) if a == b => format!("{a} tok/s"),
+        (a, b) => format!("{a}-{b} tok/s"),
+    }
 }
 
 /// Bytes of weights read per token on the GPU and on the CPU. MoE routed experts count at
@@ -137,9 +410,19 @@ fn kv_reads(model: &ModelInfo, p: Placement, cfg: &Config, fill: u32) -> (u64, u
     (gpu, cpu)
 }
 
+/// The Metal fit of a chip, from its name (`Apple M5 Pro 24 GiB (pretend)`).
+pub fn metal(chip: &str) -> Band {
+    let newer = ["M5 Pro", "M5 Max", "M5 Ultra"];
+    if newer.iter().any(|n| chip.contains(n)) {
+        METAL_M5
+    } else {
+        METAL
+    }
+}
+
 pub fn backend(gpu: &Gpu) -> Band {
     match gpu.vendor {
-        Vendor::Apple => METAL,
+        Vendor::Apple => metal(&gpu.name),
         // No ROCm or Vulkan points yet; the CUDA fit stands in (ADR 0009).
         Vendor::Nvidia | Vendor::Amd => CUDA,
     }
@@ -219,6 +502,8 @@ pub fn estimate(model: &ModelInfo, p: Placement, cfg: &Config, gpu: &Gpu) -> Opt
         bandwidth_bytes_s: bw,
         bandwidth_basis: gpu.bandwidth_basis.clone(),
         host_basis: (wc > 0).then_some(host_text),
+        calibration: None,
+        measured: None,
     })
 }
 
@@ -322,6 +607,8 @@ pub fn estimate_split(
                 .join(" | ")
         ),
         host_basis: any_cpu.then_some(host_text),
+        calibration: None,
+        measured: None,
     })
 }
 
@@ -350,7 +637,11 @@ mod tests {
         let f: File = toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert!(f.point.len() >= 40);
         for p in f.point {
-            let band = if p.backend == "metal" { METAL } else { CUDA };
+            let band = if p.backend == "metal" {
+                metal(&p.device)
+            } else {
+                CUDA
+            };
             let (lo, hi) = tok_s_x10(
                 band,
                 (p.model_gib * GIB) as u64,
@@ -387,7 +678,40 @@ mod tests {
     }
 
     #[test]
+    fn a_calibrated_band_holds_every_measurement_it_comes_from() {
+        assert_eq!(Calibration::from_benches(&[]), None);
+        let one = |rows: &[((u32, u32), u32)]| Benched {
+            runs: 1,
+            rows: rows.to_vec(),
+        };
+        // Middle 130, measured 156: x1.2, and the relative width stays.
+        let c = Calibration::from_benches(&[one(&[((1200, 1400), 1560)])]).unwrap();
+        assert_eq!(
+            (c.factor_x1000, c.low_x1000, c.high_x1000),
+            (1200, 1200, 1200)
+        );
+        assert_eq!(c.apply((1000, 1100)), (1200, 1320));
+        assert_eq!(c.basis(), "x1.20, from 1 bench run of 1 model");
+        // Models that disagree widen the band instead of hiding it. The third is not
+        // plausible and is left out.
+        let models = [
+            one(&[((900, 1100), 800), ((900, 1100), 820)]),
+            one(&[((900, 1100), 1500)]),
+            one(&[((900, 1100), 100)]),
+        ];
+        let c = Calibration::from_benches(&models).unwrap();
+        assert_eq!((c.runs, c.models), (2, 2));
+        for m in &models[..2] {
+            for &(est, seen) in &m.rows {
+                let (lo, hi) = c.apply(est);
+                assert!(lo <= seen && seen <= hi, "{seen} outside {lo}-{hi}");
+            }
+        }
+    }
+
+    #[test]
     fn band_text_rounds_sensibly() {
+        assert_eq!(band_text((1750, 1750)), "175 tok/s");
         assert_eq!(band_text((953, 1504)), "95-150 tok/s");
         assert_eq!(band_text((42, 97)), "4.2-9.7 tok/s");
     }

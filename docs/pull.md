@@ -40,7 +40,8 @@ Download which quant? [1-3, Enter = 2 (recommended), q = quit]:
 - **`~`** marks an estimate. `pull` reads one header per repo (Q4_K_M, else the median
   quant) and scales it to the size of each other file. This is the same table that
   `lm plan hf://org/repo` prints.
-- **TOK/S** is the speed estimate of `plan` at the planned context ([speed.md](speed.md)).
+- **TOK/S** is the speed estimate of `plan` at the planned context. A star marks a speed that
+  `lm bench` measured on this machine ([speed.md](speed.md)).
 - **SCORE** is from 0 to 100, and the last column shows its parts: fit, speed, context and
   capability. For row 2: 15% x 100 + 20% x 100 + 10% x 86 + 55% x 42 = 66.7, so 67.
   `--for speed` and `--for capability` change the weights, and `--explain` shows every input.

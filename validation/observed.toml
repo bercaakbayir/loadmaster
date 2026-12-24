@@ -104,6 +104,13 @@ args = { ctx = 8192, ubatch = 512, flash_attn = true, ngl = 0, kv = "f16" }
 gpu = { model = 0, kv = 0, compute = 0 }
 cpu = { model = 1518.32, kv = 256, compute = 76.02 }
 
+# Generation speed: `cargo xtask validate` checks that the estimate's band holds it.
+# Llama 3.2 1B on an Apple M5 Pro with 24 GB, llama.cpp Metal, on mains power (ADR 0036).
+[[model.speed]]
+hardware = "m5 pro 24gb"
+ctx = 4096
+tok_s = [173.0, 177.0]
+
 [[model]]
 name = "Qwen3 0.6B Q4_K_M"
 sha256 = "7f4030143c1c477224c5434f8272c662a8b042079a0a584f0a27a1684fe2e1fa"

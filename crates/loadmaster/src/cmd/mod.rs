@@ -9,6 +9,7 @@ pub mod gpu;
 pub mod history;
 pub mod import;
 pub mod lock;
+pub mod measured;
 pub mod outdated;
 pub mod plan;
 pub mod plan_set;
@@ -38,7 +39,7 @@ pub fn not_built(what: &str) -> anyhow::Error {
 
 /// Where the state database is. A command that stores or reads measured numbers flattens
 /// this into its own arguments (`#[command(flatten)] state: crate::cmd::StateArgs`).
-#[derive(clap::Args)]
+#[derive(clap::Args, Clone, Default)]
 pub struct StateArgs {
     /// The state database file (default: `$LOADMASTER_STATE_DB`, else `state.db` in
     /// `$LOADMASTER_HOME` or `~/.loadmaster`).
@@ -111,7 +112,8 @@ pub fn open_model(arg: &str) -> anyhow::Result<loadmaster_model::ModelInfo> {
 
 /// What `plan` was pointed at.
 pub enum Target {
-    Model(Box<loadmaster_model::ModelInfo>),
+    /// With the sha256 of the file, when only its header was read from a registry.
+    Model(Box<loadmaster_model::ModelInfo>, Option<String>),
     /// A Hub repo with no file named: the caller compares its GGUF files.
     Repo {
         spec: loadmaster_store::remote::Spec,
@@ -132,12 +134,16 @@ pub fn open_target(arg: &str, offline: bool, gguf: bool) -> anyhow::Result<Targe
         None => open_model(arg),
     };
     let spec = match (local, Spec::parse(arg)) {
-        (Ok(m), _) => return Ok(Target::Model(Box::new(m))),
+        (Ok(m), _) => return Ok(Target::Model(Box::new(m), None)),
         (Err(e), None) => match ollama {
             Some(spec) => {
                 let remote = ollama_registry(offline).open(&spec, false)?;
                 ollama_notes(&remote);
-                return Ok(Target::Model(Box::new(remote.info)));
+                let sha = remote
+                    .manifest
+                    .layer(loadmaster_store::remote_ollama::MODEL);
+                let sha = sha.map(|l| l.hex().to_owned());
+                return Ok(Target::Model(Box::new(remote.info), sha));
             }
             None => return Err(e),
         },
@@ -146,9 +152,12 @@ pub fn open_target(arg: &str, offline: bool, gguf: bool) -> anyhow::Result<Targe
     let hub = hub(offline);
     let files = hub.list(&spec.repo, &spec.rev)?;
     match &spec.file {
-        Some(file) => Ok(Target::Model(Box::new(
-            hub.open_gguf(&spec.repo, &spec.rev, file, &files)?,
-        ))),
+        Some(file) => {
+            let sha = files.iter().find(|f| f.path == *file);
+            let sha = sha.and_then(|f| f.sha256.clone());
+            let info = hub.open_gguf(&spec.repo, &spec.rev, file, &files)?;
+            Ok(Target::Model(Box::new(info), sha))
+        }
         None => {
             let has_gguf = files.iter().any(|f| f.path.ends_with(".gguf"));
             let has = |p: &str| files.iter().any(|f| f.path == p);
@@ -158,9 +167,10 @@ pub fn open_target(arg: &str, offline: bool, gguf: bool) -> anyhow::Result<Targe
                 || (!has("config.json") && has("model_index.json"));
             match (has_gguf, has_st) {
                 (true, _) if gguf || !has_st => Ok(Target::Repo { spec, files }),
-                (_, true) => Ok(Target::Model(Box::new(
-                    hub.open_safetensors(&spec.repo, &spec.rev, &files)?,
-                ))),
+                (_, true) => {
+                    let info = hub.open_safetensors(&spec.repo, &spec.rev, &files)?;
+                    Ok(Target::Model(Box::new(info), None))
+                }
                 _ => anyhow::bail!(
                     "hf://{}: no .gguf files and no config.json with safetensors",
                     spec.repo

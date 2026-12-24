@@ -53,7 +53,7 @@ proptest! {
         full_gpu: bool, gpu_share_pct: u32, needed_bytes: u64, budget_bytes: u64, fills_budget: bool,
         tok_s_x10: Option<(u32, u32)>, ctx: u32, embedding: bool, params: u64, bits_x100: u32, goal in 0usize..3,
     ) {
-        let i = Inputs { full_gpu, gpu_share_pct, needed_bytes, budget_bytes, fills_budget, tok_s_x10, speed_at: Some(4096), ctx, embedding, params, bits_x100 };
+        let i = Inputs { full_gpu, gpu_share_pct, needed_bytes, budget_bytes, fills_budget, tok_s_x10, speed_at: Some(4096), speed_source: Default::default(), ctx, embedding, params, bits_x100 };
         let s = i.score(GOALS[goal]);
         prop_assert!(s.total <= 100);
         prop_assert!(s.parts.fit <= 100 && s.parts.context <= 100 && s.parts.capability <= 100);

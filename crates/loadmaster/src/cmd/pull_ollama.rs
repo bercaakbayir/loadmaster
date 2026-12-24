@@ -216,8 +216,10 @@ pub(super) fn list(registry: &Registry, spec: &Spec, hw: &Hardware) -> anyhow::R
                 loadmaster_plan::alternatives::requantized(&remote.info, &quant, ratio)
             };
             let total = m.manifest.total_bytes();
+            let sha = m.manifest.layer(MODEL).map(|l| l.hex().to_owned());
+            let req = hw.known.request(&hw.req, hw.known.of_sha(sha.as_deref()));
             let (row, _) = plan_row(
-                &info, &quant, &m.tags[0], total, exact, &hw.snap, &hw.gpu, &hw.req,
+                &info, &quant, &m.tags[0], total, exact, &hw.snap, &hw.gpu, &req,
             )?;
             let on_disk = m.tags.iter().any(|tag| {
                 registry.in_store(&Spec {
@@ -240,6 +242,7 @@ pub(super) fn list(registry: &Registry, spec: &Spec, hw: &Hardware) -> anyhow::R
                 reason: reason(&row),
                 exact,
                 tok_s_x10: row.tok_s_x10,
+                speed_source: row.speed_source,
                 recommended: false,
                 on_disk,
                 tags: m.tags.clone(),
@@ -274,6 +277,7 @@ pub(super) fn list(registry: &Registry, spec: &Spec, hw: &Hardware) -> anyhow::R
         names: rows.iter().map(|r| r.tags.join(", ")).collect(),
         hw: hw.label.clone(),
         warnings,
+        speed_notes: hw.known.notes(rows.iter().map(|r| r.speed_source)),
         rows,
         estimated_from: scaled.then(|| "Q4_K_M (or middle) quant's".to_owned()),
         skipped,

@@ -470,7 +470,11 @@ pub(crate) fn measure(
         model: ModelPart {
             name: model_name,
             quant: model.quant.to_string(),
-            path: model.path.display().to_string(),
+            // Absolute, so that a later `plan` or `scan` finds it from any directory.
+            path: std::path::absolute(&model.path)
+                .unwrap_or_else(|_| model.path.clone())
+                .display()
+                .to_string(),
         },
         gpu: loadmaster_plan::explain::hw_label(&[&gpu]),
         runtime: detected.runtime,

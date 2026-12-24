@@ -69,6 +69,7 @@ impl App {
             any_publisher: false,
             offline: false,
             json: false,
+            speed: Default::default(),
             hw: self.hw.clone(),
         };
         let id = self.id();

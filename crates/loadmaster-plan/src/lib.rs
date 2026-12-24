@@ -102,6 +102,10 @@ pub struct PlanRequest {
     /// footprint and speed of a split chosen by hand. The KV type is the best that fits at
     /// it, unless `kv` forces one.
     pub placement: Option<Placement>,
+    /// What this machine measured with this file, read by the caller (llama.cpp only).
+    pub measured: Vec<speed::Measured>,
+    /// The correction of this machine's estimates, read by the caller (llama.cpp only).
+    pub calibration: Option<speed::Calibration>,
 }
 
 impl Default for PlanRequest {
@@ -116,6 +120,8 @@ impl Default for PlanRequest {
             extra_gpus: Vec::new(),
             parallel: Parallel::Unset,
             placement: None,
+            measured: Vec::new(),
+            calibration: None,
         }
     }
 }
@@ -254,6 +260,9 @@ pub struct Plan {
     /// Generation speed from memory bandwidth (llama.cpp only, when bandwidth is known).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speed: Option<speed::Speed>,
+    /// Where the speed comes from, when it is more than an estimate.
+    #[serde(skip_serializing_if = "speed::Source::is_estimated")]
+    pub speed_source: speed::Source,
     /// Parallel slots, when the plan was asked for them (`--parallel`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub slots: Option<Slots>,
@@ -915,6 +924,12 @@ fn search_plan(
         }
         _ => None,
     };
+    let speed = if req.runtime == Runtime::LlamaCpp && !model.is_embedding() {
+        let full = c.placement.is_full(n_layer);
+        speed::with_measurements(speed, model, gpu, req, ctx, full)
+    } else {
+        speed
+    };
     let mut plan = Plan {
         model: summary(model),
         gpu: gpu.clone(),
@@ -939,6 +954,7 @@ fn search_plan(
         mmproj_on_cpu: model.mmproj.is_some() && !req.mmproj_offload,
         devices: device_names(hw, &s.gpus),
         gpus: split_gpus,
+        speed_source: speed.as_ref().map(speed::Speed::source).unwrap_or_default(),
         speed,
         slots,
     };

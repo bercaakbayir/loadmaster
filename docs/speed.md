@@ -27,6 +27,25 @@ Other options:
 The alternatives show tokens per second too, so "a bigger quant, or more layers on the CPU"
 becomes a concrete trade.
 
+## Measured, calibrated, estimated
+
+A speed has one of three sources, and the output says which:
+
+- **Estimated**: from the memory bandwidth, as below. Tables show `~95-150`.
+- **Calibrated**: you ran [`lm bench`](bench.md) for other models on this machine. The estimate
+  is multiplied by how much faster or slower this machine was than its estimates.
+- **Measured**: you ran `lm bench` for this very file on this machine. The number replaces the
+  estimate. Tables show it with a star, such as `41*`.
+
+`lm plan`, `lm suggest` and `lm pull --list` use all three. `lm scan` has a TOK/S column when at
+least one file was measured. `--json` has `"speed_source": "measured"` or `"calibrated"`;
+without the field, the speed is an estimate.
+
+`lm gpu` shows the correction and how many bench runs it comes from. `--no-calibration` turns
+the correction off. `--state-db` reads another database. Measurements never apply to
+`--pretend` hardware. A plan with layers on the CPU is not corrected.
+Details: [ADR 0036](decisions/0036-measured-speed.md).
+
 ## Where the bandwidth comes from
 
 | Hardware | Source |
@@ -75,9 +94,10 @@ time per token = GPU bytes / (bandwidth x efficiency) + CPU bytes / host bandwid
   to a dedicated GPU, a third to two thirds of the unified bandwidth on a Mac.
 - Several GPUs (`--pretend "2x rtx 3090"`) process each token in turn, so their times add.
 
-The efficiency and fixed-cost ranges are fitted to 48 published llama.cpp benchmarks
+The efficiency and fixed-cost ranges are fitted to more than 60 published llama.cpp benchmarks
 (`validation/speed.toml`), and a test checks that every one of them stays inside its band.
-Sources and the fit: [ADR 0009](decisions/0009-speed-estimates.md).
+Sources and the fit: [ADR 0009](decisions/0009-speed-estimates.md), and
+[ADR 0036](decisions/0036-measured-speed.md) for the M5 Pro, Max and Ultra.
 
 ## Not estimated
 

@@ -61,7 +61,8 @@ first and is not counted.
   ([`crates/loadmaster-probe/bench/prompts.toml`](../crates/loadmaster-probe/bench/prompts.toml)),
   so two runs measure the same work.
 - The results go to the state database (`~/.loadmaster/state.db`), where other commands read
-  them. The database holds numbers and names only. It holds no prompt text and no model
+  them: `plan`, `scan`, `suggest` and `pull --list` show the measured speed for this file
+  ([speed.md](speed.md)). The database holds numbers and names only. It holds no prompt text and no model
   output.
 - The runtime's log of each load is in `~/.loadmaster/bench/`.
 

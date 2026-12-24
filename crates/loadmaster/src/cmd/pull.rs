@@ -8,12 +8,14 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use loadmaster_plan::score::{Fields, Goal, Score};
+use loadmaster_plan::speed::Source;
 use loadmaster_plan::{PlanRequest, explain};
 use loadmaster_store::pull::{self, hf};
 use loadmaster_store::quants::{find_quant, repo_quants};
 use loadmaster_store::remote::{self, Hub, Search, Spec};
 use serde::Serialize;
 
+use super::measured::{Known, SpeedArgs, speed_cell};
 use super::plan::{RepoRow, best_fit, plan_repo_quants};
 use super::score_table::{self, Column};
 
@@ -63,6 +65,8 @@ pub struct Args {
     #[arg(long)]
     json: bool,
     #[command(flatten)]
+    speed: SpeedArgs,
+    #[command(flatten)]
     hw: crate::HwArgs,
 }
 
@@ -85,6 +89,7 @@ impl Args {
             goal: crate::For::Balanced,
             explain: false,
             json: false,
+            speed: SpeedArgs::default(),
             hw,
         }
     }
@@ -113,6 +118,9 @@ pub(crate) struct QuantRow {
     /// Estimated generation tok/s x10, low and high.
     #[serde(skip_serializing_if = "Option::is_none")]
     tok_s_x10: Option<(u32, u32)>,
+    /// Where the speed comes from, when it is more than an estimate.
+    #[serde(skip_serializing_if = "Source::is_estimated")]
+    pub(crate) speed_source: Source,
     pub(crate) recommended: bool,
     pub(crate) on_disk: bool,
     /// Ollama: every tag that names this model (`file` is the first).
@@ -135,6 +143,8 @@ pub(crate) struct Listing {
     pub(crate) rows: Vec<QuantRow>,
     /// Printed under the table, each on a `!` line.
     pub(crate) warnings: Vec<String>,
+    /// What the marks of the TOK/S column mean.
+    speed_notes: String,
     /// The quant whose header the estimates come from.
     pub(crate) estimated_from: Option<String>,
     /// Repos that could not be listed, with the reason.
@@ -152,17 +162,13 @@ impl QuantRow {
     }
 
     pub(crate) fn speed_text(&self) -> String {
-        match self.tok_s_x10 {
-            Some(t) => format!(
-                "~{}",
-                loadmaster_plan::speed::band_text(t).trim_end_matches(" tok/s")
-            ),
-            None => "-".to_owned(),
-        }
+        speed_cell(self.tok_s_x10, self.speed_source)
     }
 }
 
 struct Hardware {
+    /// What this machine measured.
+    known: Known,
     goal: Goal,
     snap: loadmaster_hw::HwSnapshot,
     gpu: loadmaster_hw::Gpu,
@@ -179,12 +185,16 @@ fn hardware(args: &Args) -> anyhow::Result<Hardware> {
         explain::hw_label(&std::iter::once(&gpu).chain(&extra_gpus).collect::<Vec<_>>()),
         explain::gib1(usable)
     );
+    let extra = extra_gpus.clone();
     let req = PlanRequest {
         ctx: args.ctx,
         extra_gpus,
         ..PlanRequest::default()
     };
+    let gpus: Vec<&_> = std::iter::once(&gpu).chain(&extra).collect();
+    let known = Known::load(&args.speed, &gpus);
     Ok(Hardware {
+        known,
         goal: args.goal.into(),
         snap,
         gpu,
@@ -379,7 +389,7 @@ fn list(
                 if repo_quants(&files).is_empty() {
                     anyhow::bail!("{}", no_gguf(repo));
                 }
-                plan_repo_quants(hub, &pinned, &files, &hw.snap, &hw.gpu, &hw.req)
+                plan_repo_quants(hub, &pinned, &files, &hw.snap, &hw.gpu, &hw.req, &hw.known)
             });
         let plan = match planned {
             Ok(p) => p,
@@ -410,6 +420,7 @@ fn list(
                     reason: reason(r),
                     exact: r.exact,
                     tok_s_x10: r.tok_s_x10,
+                    speed_source: r.speed_source,
                     recommended: false,
                     on_disk: on_disk(cache, repo, &r.file),
                     tags: Vec::new(),
@@ -454,6 +465,7 @@ fn list(
             .collect(),
         hw: hw.label.clone(),
         warnings: Vec::new(),
+        speed_notes: hw.known.notes(rows.iter().map(|r| r.speed_source)),
         rows,
         estimated_from,
         skipped,
@@ -552,6 +564,10 @@ fn table(l: &Listing, width: Option<usize>) -> String {
         out.push_str(&style.dim(&format!(
             "~ = planned from the {base} header, scaled to that file's size\n"
         )));
+    }
+    for note in l.speed_notes.lines() {
+        out.push_str(&style.dim(note));
+        out.push('\n');
     }
     for w in &l.warnings {
         out.push_str(&format!("{} {w}\n", style.yellow("!")));

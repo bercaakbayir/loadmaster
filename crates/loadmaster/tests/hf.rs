@@ -57,6 +57,12 @@ fn hf_file(dir: &str, name: &str) -> File {
     File { bytes, size }
 }
 
+/// A file that the Hub lists with its sha256.
+const MEASURED: (&str, &str) = (
+    "gemma-3-12b-it-Q4_K_M.gguf",
+    "abababababababababababababababababababababababababababababababab",
+);
+
 /// Repos keyed by `org/name`, then by path in the repo. `private` repos need the token.
 struct Hub {
     repos: HashMap<String, Vec<(String, File)>>,
@@ -360,7 +366,13 @@ fn respond(mut stream: std::net::TcpStream, hub: &Hub) {
         None => {
             let tree: Vec<_> = files
                 .iter()
-                .map(|(p, f)| serde_json::json!({"type": "file", "path": p, "size": f.size}))
+                .map(|(p, f)| {
+                    let mut v = serde_json::json!({"type": "file", "path": p, "size": f.size});
+                    if p == MEASURED.0 {
+                        v["lfs"] = serde_json::json!({"oid": MEASURED.1, "size": f.size});
+                    }
+                    v
+                })
                 .collect();
             send("200 OK", serde_json::to_string(&tree).unwrap().as_bytes());
         }
@@ -900,4 +912,71 @@ fn the_quant_table_plans_a_hybrid_model_from_its_full_attention_layers() {
     assert!(term("recurrent").unwrap() > 0, "{p}");
     let gpu: u64 = terms.iter().map(|t| t["bytes"].as_u64().unwrap()).sum();
     assert_eq!(q4["gpu_bytes"].as_u64(), Some(gpu), "{p}");
+}
+
+/// A file that `bench` measured is recognized on the Hub by its sha256 (ADR 0036).
+#[test]
+fn suggest_and_the_quant_table_show_the_measured_speed() {
+    let url = serve();
+    let home = tempfile::tempdir().unwrap();
+    let mut card = loadmaster_hw::FakeHw::rtx_4090().0;
+    card.gpus[0].bandwidth_bytes_s = Some(1_008_000_000_000);
+    let hw = home.path().join("hw.json");
+    std::fs::write(&hw, serde_json::to_string(&card).unwrap()).unwrap();
+    // The file is on disk as a blob of a store, named by its hash.
+    let blob = home.path().join(MEASURED.1);
+    let fixture = "fixtures/gguf/gemma-3-12b/gemma-3-12b-it-Q4_K_M.gguf";
+    std::fs::copy(workspace().join(fixture), &blob).unwrap();
+    let mut db = loadmaster_state::Db::open(&home.path().join("state/state.db")).unwrap();
+    let row = loadmaster_state::bench::Row {
+        ctx: 4096,
+        prompt: "short".into(),
+        load_ms: 1,
+        planned_gpu_bytes: 12 << 30,
+        estimate_x10: None,
+        ttft_ms: 1.0,
+        prompt_tokens: Some(24),
+        gen_tokens: Some(128),
+        prompt_tok_s: None,
+        gen_tok_s: Some(83.0),
+        source: "backend".into(),
+    };
+    let run_row = loadmaster_state::bench::Run {
+        at: 1,
+        model: "Gemma 3 12B".into(),
+        quant: "Q4_K_M".into(),
+        path: blob.display().to_string(),
+        gpu: loadmaster_plan::explain::hw_label(&[&card.gpus[0]]),
+        runtime: "llama.cpp".into(),
+        runtime_build: None,
+        prompt_set: 1,
+        prompt_digest: String::new(),
+        repeat: 1,
+        rows: vec![row],
+    };
+    loadmaster_state::bench::insert(&mut db, &run_row).unwrap();
+    drop(db);
+
+    let hw = hw.to_str().unwrap();
+    let ask = |args: &[&str]| {
+        let args = [args, &["--ctx", "8192", "--hw-file", hw]].concat();
+        let o = run(&url, home.path(), None, &args);
+        let (out, err) = text(&o);
+        assert_eq!(o.status.code(), Some(0), "{out}{err}");
+        out
+    };
+    let out = ask(&["suggest", "gemma"]);
+    assert!(
+        out.contains("83*") && out.contains("* = tok/s measured"),
+        "{out}"
+    );
+    let json = ask(&["suggest", "gemma", "--json"]);
+    assert!(json.contains("\"speed_source\": \"measured\""), "{json}");
+    let out = ask(&["plan", "hf://fx/gemma-3-12b-GGUF"]);
+    assert!(out.contains("83*"), "{out}");
+    let out = ask(&[
+        "plan",
+        "hf://fx/gemma-3-12b-GGUF/gemma-3-12b-it-Q4_K_M.gguf",
+    ]);
+    assert!(out.contains("83 tok/s (measured"), "{out}");
 }

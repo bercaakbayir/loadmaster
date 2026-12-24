@@ -37,6 +37,8 @@ enum Command {
         #[arg(long)]
         wide: bool,
         #[command(flatten)]
+        state: cmd::StateArgs,
+        #[command(flatten)]
         hw: HwArgs,
     },
     /// Manage your local models in one screen: what fits and how fast, the running server
@@ -55,6 +57,8 @@ enum Command {
     Gpu {
         #[arg(long)]
         json: bool,
+        #[command(flatten)]
+        speed: cmd::measured::SpeedArgs,
         #[command(flatten)]
         hw: HwArgs,
     },
@@ -372,6 +376,8 @@ struct PlanArgs {
     #[arg(long, default_value = loadmaster_lock::FILE_NAME)]
     lock: PathBuf,
     #[command(flatten)]
+    speed: cmd::measured::SpeedArgs,
+    #[command(flatten)]
     hw: HwArgs,
 }
 
@@ -419,6 +425,8 @@ struct SuggestArgs {
     offline: bool,
     #[arg(long)]
     json: bool,
+    #[command(flatten)]
+    speed: cmd::measured::SpeedArgs,
     #[command(flatten)]
     hw: HwArgs,
 }
@@ -522,10 +530,11 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             path,
             json,
             wide,
+            state,
             hw,
-        } => cmd::scan::run(path, json, wide, &hw),
+        } => cmd::scan::run(path, json, wide, state, &hw),
         Command::Tui { path, lock, hw } => cmd::tui::run(path, lock.lock, &hw),
-        Command::Gpu { json, hw } => cmd::gpu::run(json, &hw),
+        Command::Gpu { json, speed, hw } => cmd::gpu::run(json, &speed, &hw),
         Command::Plan(args) if !args.more_models.is_empty() => cmd::plan_set::run(args),
         Command::Plan(args) if args.update => cmd::lock::update(args),
         Command::Plan(args) => cmd::plan::run(args),

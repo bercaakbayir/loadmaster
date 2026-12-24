@@ -8,10 +8,12 @@ use std::process::ExitCode;
 
 use loadmaster_hw::{Gpu, HwSnapshot, MemoryKind};
 use loadmaster_plan::score::{self, Fields, Goal, Inputs, Score};
+use loadmaster_plan::speed::Source;
 use loadmaster_plan::{Error as PlanError, PlanRequest, explain};
 use loadmaster_store::remote::{Error as HubError, Hub, HubModel, Search, Spec};
 use serde::Serialize;
 
+use super::measured::{Known, speed_cell};
 use super::plan::{best_fit, plan_repo_quants, repo_quants};
 use super::score_table::{self, Column};
 use crate::{SuggestArgs, SuggestKind, SuggestSort};
@@ -90,6 +92,9 @@ pub(crate) struct Suggestion {
     pub(crate) exact: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) tok_s_x10: Option<(u32, u32)>,
+    /// Where the speed comes from, when it is more than an estimate.
+    #[serde(skip_serializing_if = "Source::is_estimated")]
+    pub(crate) speed_source: Source,
     /// The command that plans it exactly.
     pub(crate) plan: String,
     /// Position in the Hub's order (0 = most trending or downloaded).
@@ -133,6 +138,8 @@ pub(crate) struct Found {
     pub(crate) results: Vec<Suggestion>,
     skipped: Skipped,
     pub(crate) rate_limited: bool,
+    /// What the marks of the TOK/S column mean.
+    speed_notes: String,
 }
 
 pub fn run(a: SuggestArgs) -> anyhow::Result<ExitCode> {
@@ -163,6 +170,7 @@ pub fn run(a: SuggestArgs) -> anyhow::Result<ExitCode> {
             &f.results,
             &f.skipped,
             f.rate_limited,
+            &f.speed_notes,
             crate::ui::columns(std::io::stdout()),
         ));
     }
@@ -201,6 +209,7 @@ pub(crate) fn find(a: &SuggestArgs) -> anyhow::Result<Found> {
         ..PlanRequest::default()
     };
 
+    let known = Known::load(&a.speed, &gpus);
     let hub = super::hub(a.offline);
     let found = search(&hub, a, gguf)?;
     let mut skipped = Skipped::default();
@@ -229,6 +238,7 @@ pub(crate) fn find(a: &SuggestArgs) -> anyhow::Result<Found> {
         usable,
         kind: a.kind,
         goal,
+        known: &known,
     };
     let mut results = Vec::new();
     let mut rate_limited = false;
@@ -275,6 +285,7 @@ pub(crate) fn find(a: &SuggestArgs) -> anyhow::Result<Found> {
     rank(&mut results);
     results.truncate(a.limit);
     Ok(Found {
+        speed_notes: known.notes(results.iter().map(|r| r.speed_source)),
         runtime,
         hw,
         usable,
@@ -429,6 +440,7 @@ struct Job<'a> {
     usable: u64,
     kind: SuggestKind,
     goal: Goal,
+    known: &'a Known,
 }
 
 impl Job<'_> {
@@ -463,7 +475,9 @@ impl Job<'_> {
         if smallest.size > self.reach {
             return Ok(Outcome::TooLarge);
         }
-        let mut rp = plan_repo_quants(self.hub, &spec, &files, self.snap, self.gpu, self.req)?;
+        let mut rp = plan_repo_quants(
+            self.hub, &spec, &files, self.snap, self.gpu, self.req, self.known,
+        )?;
         // A "quant" far below any real one is a stray file, not the model.
         if let Some(params) = m.params.filter(|&p| p > 0) {
             rp.rows
@@ -492,6 +506,7 @@ impl Job<'_> {
             short_by: row.short_by,
             exact: row.exact,
             tok_s_x10: row.tok_s_x10,
+            speed_source: row.speed_source,
             plan: format!("loadmaster plan hf://{}/{}", m.id, row.file),
             rank,
             fields: score.as_ref().into(),
@@ -526,6 +541,7 @@ impl Job<'_> {
             short_by,
             exact: true,
             tok_s_x10: None,
+            speed_source: Source::Estimated,
             plan: format!("loadmaster plan hf://{} --runtime vllm", m.id),
             rank,
             fields: score.as_ref().into(),
@@ -565,6 +581,7 @@ fn render(
     results: &[Suggestion],
     skipped: &Skipped,
     rate_limited: bool,
+    speed_notes: &str,
     width: Option<usize>,
 ) -> String {
     let style = crate::ui::style();
@@ -606,14 +623,7 @@ fn render(
                 None => format!("{est}{}", r.fit),
             }
         };
-        let tok_s = |r: &Suggestion| {
-            r.tok_s_x10.map_or("-".to_owned(), |t| {
-                format!(
-                    "~{}",
-                    loadmaster_plan::speed::band_text(t).trim_end_matches(" tok/s")
-                )
-            })
-        };
+        let tok_s = |r: &Suggestion| speed_cell(r.tok_s_x10, r.speed_source);
         let name = |r: &Suggestion| {
             if r.repo.chars().count() > MAX_NAME {
                 let keep: String = r.repo.chars().take(MAX_NAME - 1).collect();
@@ -661,6 +671,13 @@ fn render(
         }
         if let Some(note) = hidden {
             out.push_str(&format!("\n{}\n", style.dim(&note)));
+        }
+        if !speed_notes.is_empty() {
+            out.push('\n');
+            for note in speed_notes.lines() {
+                out.push_str(&style.dim(note));
+                out.push('\n');
+            }
         }
         if a.explain {
             for r in results {
@@ -794,6 +811,7 @@ mod tests {
                 fills_budget: false,
                 tok_s_x10: Some((tok_s * 10, tok_s * 10)),
                 speed_at: Some(4096),
+                speed_source: Default::default(),
                 ctx: 32_768,
                 embedding: false,
                 params,
@@ -818,6 +836,7 @@ mod tests {
             short_by: (tok_s == 0).then_some(9 << 30),
             exact: true,
             tok_s_x10: (tok_s > 0).then_some((tok_s * 10, tok_s * 10)),
+            speed_source: Source::Estimated,
             plan: format!("loadmaster plan hf://{repo}"),
             rank: 0,
             fields: score.as_ref().into(),
@@ -876,6 +895,7 @@ mod tests {
                 &rows,
                 &skipped,
                 false,
+                "",
                 width,
             )
         };

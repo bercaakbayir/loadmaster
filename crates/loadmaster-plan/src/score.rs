@@ -8,6 +8,7 @@
 use loadmaster_model::ModelInfo;
 use serde::Serialize;
 
+use crate::speed::Source;
 use crate::{Plan, Runtime, UNIFIED_RAM_MARGIN_PCT, explain, speed};
 
 /// What the ranking is for: the weights of the parts.
@@ -106,6 +107,8 @@ pub struct Inputs {
     /// `None` when there is no estimate.
     pub tok_s_x10: Option<(u32, u32)>,
     pub speed_at: Option<u32>,
+    #[serde(skip_serializing_if = "Source::is_estimated")]
+    pub speed_source: Source,
     pub ctx: u32,
     pub embedding: bool,
     /// Total parameters, counted from the tensors in the header.
@@ -273,8 +276,9 @@ impl Inputs {
             needed_bytes: needed,
             budget_bytes: budget,
             fills_budget: plan.runtime == Runtime::Vllm,
-            tok_s_x10: at.map(|a| a.tok_s_x10),
+            tok_s_x10: plan.speed.as_ref().and_then(|s| s.short()),
             speed_at: at.map(|a| a.fill),
+            speed_source: plan.speed_source,
             ctx: plan.ctx,
             embedding: model.is_embedding(),
             params: model.n_params,
@@ -379,9 +383,13 @@ impl Score {
             (Some(t), at, Some(mid)) => format!(
                 "{}{}, middle {}.{} (0 at {}, 100 at {})",
                 speed::band_text(t),
-                at.map_or(String::new(), |n| format!(
-                    " with {n} tokens in the context"
-                )),
+                match (i.speed_source, at) {
+                    (Source::Measured, _) => " measured on this machine".to_owned(),
+                    (_, None) => String::new(),
+                    (Source::Calibrated, Some(n)) =>
+                        format!(" with {n} tokens in the context (corrected estimate)"),
+                    (Source::Estimated, Some(n)) => format!(" with {n} tokens in the context"),
+                },
                 mid / 10,
                 mid % 10,
                 SPEED_X10.0 / 10,
@@ -444,6 +452,7 @@ mod tests {
             fills_budget: false,
             tok_s_x10: Some((190, 210)),
             speed_at: Some(4096),
+            speed_source: Source::Estimated,
             ctx: 32_768,
             embedding: false,
             params: 8_000_000_000,

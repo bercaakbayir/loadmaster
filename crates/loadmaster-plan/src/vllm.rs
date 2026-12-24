@@ -342,6 +342,7 @@ pub(crate) fn plan(
         },
         devices: Vec::new(),
         speed: None,
+        speed_source: Default::default(),
         slots: None,
     };
     plan.argv = emit::vllm::argv(&plan, util_x100);

@@ -1,9 +1,11 @@
 use std::process::ExitCode;
 
 use loadmaster_plan::score::{Goal, Inputs, Score};
-use loadmaster_plan::{Error, PlanRequest, explain, speed::Speed};
+use loadmaster_plan::speed::{Source, Speed};
+use loadmaster_plan::{Error, PlanRequest, explain};
 use serde::Serialize;
 
+use super::measured::{Known, speed_cell};
 use crate::PlanArgs;
 
 /// `--json` output: one object whatever the outcome.
@@ -16,8 +18,8 @@ enum JsonOut<'a> {
 
 pub fn run(args: PlanArgs) -> anyhow::Result<ExitCode> {
     let gguf = args.runtime == crate::Runtime::LlamaCpp;
-    let model = match super::open_target(&args.model, args.offline, gguf)? {
-        super::Target::Model(m) => *m,
+    let (model, sha256) = match super::open_target(&args.model, args.offline, gguf)? {
+        super::Target::Model(m, sha) => (*m, sha),
         super::Target::Repo { spec, files } => return repo_table(&args, &spec, &files),
     };
     let snap = super::snapshot(&args.hw)?;
@@ -31,6 +33,14 @@ pub fn run(args: PlanArgs) -> anyhow::Result<ExitCode> {
         parallel: args.parallel.unwrap_or_default(),
         ..PlanRequest::default()
     };
+    let gpus: Vec<&_> = std::iter::once(&gpu).chain(&req.extra_gpus).collect();
+    let known = Known::load(&args.speed, &gpus);
+    let measured = match &sha256 {
+        // Only the header was read: the file may still be on disk, under its hash.
+        Some(sha) => known.of_sha(Some(sha)),
+        None => known.of_path(&model.path),
+    };
+    let req = known.request(&req, measured);
     match loadmaster_plan::plan(&model, &snap, &gpu, &req) {
         Ok(p) => {
             if args.json {
@@ -85,6 +95,9 @@ pub(crate) struct RepoRow {
     /// [`best_fit`] judges.
     #[serde(skip)]
     pub(crate) short_tok_s_x10: Option<(u32, u32)>,
+    /// Where the speed comes from, when it is more than an estimate.
+    #[serde(skip_serializing_if = "Source::is_estimated")]
+    pub(crate) speed_source: Source,
     /// `gpu` or `host`: the budget that is exceeded when it does not fit.
     #[serde(skip)]
     pub(crate) limit: Option<&'static str>,
@@ -159,8 +172,9 @@ pub(crate) fn plan_row(
         gpu_bytes,
         short_by,
         exact,
-        tok_s_x10: speed.and_then(|s| s.at.last()).map(|a| a.tok_s_x10),
-        short_tok_s_x10: speed.and_then(|s| s.at.first()).map(|a| a.tok_s_x10),
+        tok_s_x10: speed.and_then(Speed::shown),
+        short_tok_s_x10: speed.and_then(Speed::short),
+        speed_source: speed.map(Speed::source).unwrap_or_default(),
         limit,
         rated,
     };
@@ -208,6 +222,7 @@ pub(crate) fn plan_repo_quants(
     snap: &loadmaster_hw::HwSnapshot,
     gpu: &loadmaster_hw::Gpu,
     req: &PlanRequest,
+    known: &Known,
 ) -> anyhow::Result<RepoPlan> {
     let quants = repo_quants(files);
     if quants.is_empty() {
@@ -239,8 +254,11 @@ pub(crate) fn plan_repo_quants(
                 let ratio = q.size.saturating_sub(header) as f64 / base_weights;
                 loadmaster_plan::alternatives::requantized(&model, &q.label, ratio)
             };
+            let sha = files.iter().find(|f| f.path == q.file);
+            let sha = sha.and_then(|f| f.sha256.as_deref());
+            let req = known.request(req, known.of_sha(sha));
             let (row, plan_warnings) =
-                plan_row(&m, &q.label, &q.file, q.size, exact, snap, gpu, req)?;
+                plan_row(&m, &q.label, &q.file, q.size, exact, snap, gpu, &req)?;
             if exact && let Some(w) = plan_warnings {
                 warnings = w;
             }
@@ -280,12 +298,22 @@ fn repo_table(
         extra_gpus,
         ..PlanRequest::default()
     };
+    let gpus: Vec<&_> = std::iter::once(&gpu).chain(&req.extra_gpus).collect();
+    let known = Known::load(&args.speed, &gpus);
     let RepoPlan {
         model,
         base,
         rows,
         warnings,
-    } = plan_repo_quants(&super::hub(args.offline), spec, files, &snap, &gpu, &req)?;
+    } = plan_repo_quants(
+        &super::hub(args.offline),
+        spec,
+        files,
+        &snap,
+        &gpu,
+        &req,
+        &known,
+    )?;
     let any_fit = rows.iter().any(|r| r.fit != "no");
     if args.json {
         println!(
@@ -317,13 +345,7 @@ fn repo_table(
             }
         };
         let speed = rows.iter().any(|r| r.tok_s_x10.is_some());
-        let tok_s = |r: &RepoRow| match r.tok_s_x10 {
-            Some(t) => format!(
-                "~{}",
-                loadmaster_plan::speed::band_text(t).trim_end_matches(" tok/s")
-            ),
-            None => "-".to_owned(),
-        };
+        let tok_s = |r: &RepoRow| speed_cell(r.tok_s_x10, r.speed_source);
         let w = rows.iter().map(|r| r.quant.len()).max().unwrap_or(5).max(5);
         let fw = rows
             .iter()
@@ -385,6 +407,10 @@ fn repo_table(
                 base.label
             )));
         }
+        for note in known.notes(rows.iter().map(|r| r.speed_source)).lines() {
+            out.push_str(&style.dim(note));
+            out.push('\n');
+        }
         for w in &warnings {
             out.push_str(&format!("{} {}\n", style.yellow("!"), w.short));
         }
@@ -435,6 +461,7 @@ mod tests {
             // At the planned context every quant may crawl; only the 4k speed is judged.
             tok_s_x10: Some((10, 20)),
             short_tok_s_x10: tok_s,
+            speed_source: Source::Estimated,
             limit: None,
             rated: (fit != "no").then(|| Inputs {
                 full_gpu: fit == "gpu",
@@ -444,6 +471,7 @@ mod tests {
                 fills_budget: false,
                 tok_s_x10: tok_s,
                 speed_at: Some(4096),
+                speed_source: Default::default(),
                 ctx: 8192,
                 embedding: false,
                 params: 70_000_000_000,

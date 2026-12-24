@@ -275,7 +275,20 @@ pub fn summary(p: &Plan, style: Style) -> String {
         };
         fact(&mut out, "embeddings", &v);
     }
-    if let Some(a) = p.speed.as_ref().and_then(|s| s.at.last()) {
+    if let Some(m) = p.speed.as_ref().and_then(|s| s.measured) {
+        fact(
+            &mut out,
+            "speed",
+            &format!(
+                "{} {}",
+                crate::speed::band_text(m.tok_s_x10),
+                style.dim(&format!(
+                    "(measured on this machine with `loadmaster bench` at ctx {})",
+                    m.ctx
+                ))
+            ),
+        );
+    } else if let Some((s, a)) = p.speed.as_ref().and_then(|s| Some((s, s.at.last()?))) {
         fact(
             &mut out,
             "speed",
@@ -283,7 +296,13 @@ pub fn summary(p: &Plan, style: Style) -> String {
                 "~{} at {} context {}",
                 crate::speed::band_text(a.tok_s_x10),
                 tokens_k(a.fill),
-                style.dim("(estimate)")
+                style.dim(&match &s.calibration {
+                    Some(c) => format!(
+                        "(estimate, corrected {} by this machine's bench runs)",
+                        c.text()
+                    ),
+                    None => "(estimate)".to_owned(),
+                })
             ),
         );
     }
@@ -369,11 +388,26 @@ fn tokens_k(fill: u32) -> String {
 }
 
 fn speed_section(out: &mut String, s: &crate::speed::Speed) {
-    let band = match s.backend {
-        "Metal" => crate::speed::METAL,
-        _ => crate::speed::CUDA,
-    };
+    use crate::speed::{CUDA, METAL, METAL_M5};
+    let band = [METAL, METAL_M5]
+        .into_iter()
+        .find(|b| b.name == s.backend)
+        .unwrap_or(CUDA);
     writeln!(out).unwrap();
+    if let Some(m) = &s.measured {
+        writeln!(out, "SPEED    generation, measured on this machine").unwrap();
+        writeln!(
+            out,
+            "  {:<18} {} (`loadmaster bench`, slowest and fastest prompt)",
+            format!("at ctx {}", m.ctx),
+            crate::speed::band_text(m.tok_s_x10)
+        )
+        .unwrap();
+        if s.at.is_empty() {
+            return;
+        }
+        writeln!(out).unwrap();
+    }
     writeln!(out, "SPEED    generation, memory-bound (estimate)").unwrap();
     writeln!(
         out,
@@ -394,6 +428,17 @@ fn speed_section(out: &mut String, s: &crate::speed::Speed) {
     .unwrap();
     if let Some(h) = &s.host_basis {
         writeln!(out, "  {:<18} {h}", "CPU-side reads").unwrap();
+    }
+    if let Some(c) = &s.calibration {
+        writeln!(
+            out,
+            "  {:<18} {}; low end x{:.2}, high end x{:.2} (ADR 0036)",
+            "correction",
+            c.basis(),
+            f64::from(c.low_x1000) / 1000.0,
+            f64::from(c.high_x1000) / 1000.0
+        )
+        .unwrap();
     }
     for a in &s.at {
         writeln!(

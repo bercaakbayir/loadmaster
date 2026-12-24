@@ -171,7 +171,12 @@ pub(crate) fn duration(seconds: f64) -> String {
 }
 
 /// A table: the first column on the left, the others on the right.
-fn table(out: &mut String, style: crate::ui::Style, head: &[&str], rows: &[Vec<String>]) {
+pub(crate) fn table(
+    out: &mut String,
+    style: crate::ui::Style,
+    head: &[&str],
+    rows: &[Vec<String>],
+) {
     let width = |i: usize| {
         rows.iter()
             .map(|r| r[i].chars().count())

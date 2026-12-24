@@ -8,6 +8,7 @@ pub mod gc;
 pub mod gpu;
 pub mod history;
 pub mod import;
+pub(crate) mod local;
 pub mod lock;
 pub mod outdated;
 pub mod plan;

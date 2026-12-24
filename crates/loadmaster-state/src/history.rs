@@ -1,7 +1,7 @@
 //! History: what each model was used for and what it cost the machine over time, which
 //! `loadmaster history` shows (ADR 0021).
 //!
-//! Three tables, all written by the running server in [`record`]:
+//! Four tables, all written by the running server in [`record`]:
 //!
 //! - `history_samples`: raw resource samples, one per model about every 10 seconds while
 //!   it is loaded. Kept for [`RAW_KEEP`].
@@ -12,10 +12,16 @@
 //! - `history_events`: loads, unloads and evictions with their time. Kept for
 //!   [`HOURS_KEEP`].
 //!
+//! - `history_last_used`: the time of each model's last request. One row per model, and
+//!   never deleted, so a model that was used before the hour rows begin is not "never
+//!   used".
+//!
 //! The model named [`TOTAL`] holds the resource numbers of all loaded models together.
 //!
 //! No table has a column for a prompt or a response. The only text is a model's name and
 //! an event's kind.
+
+use std::collections::HashMap;
 
 use rusqlite::{Connection, params};
 
@@ -31,7 +37,8 @@ pub const HOURS_KEEP: i64 = 90 * 24 * 3600;
 
 pub(crate) const GROUP: Group = Group {
     name: "history",
-    migrations: &["
+    migrations: &[
+        "
         CREATE TABLE history_samples (
             at INTEGER NOT NULL,
             model TEXT NOT NULL,
@@ -81,7 +88,17 @@ pub(crate) const GROUP: Group = Group {
             planned_bytes INTEGER
         );
         CREATE INDEX history_events_at ON history_events (at);
-    "],
+    ",
+        "
+        CREATE TABLE history_last_used (
+            model TEXT PRIMARY KEY,
+            at INTEGER NOT NULL
+        ) WITHOUT ROWID;
+        INSERT INTO history_last_used (model, at)
+            SELECT model, MAX(hour) FROM history_hours
+            WHERE requests > 0 AND model != '' GROUP BY model;
+    ",
+    ],
 };
 
 /// What one model's processes used at one moment. `None` is unknown.
@@ -333,6 +350,13 @@ fn write(tx: &Connection, batch: &Batch) -> rusqlite::Result<()> {
                 u.ttft_count as i64
             ],
         )?;
+        if u.requests > 0 {
+            tx.execute(
+                "INSERT INTO history_last_used (model, at) VALUES (?1, ?2)
+                 ON CONFLICT (model) DO UPDATE SET at = MAX(at, excluded.at)",
+                params![u.model, batch.at],
+            )?;
+        }
     }
     for e in &batch.events {
         tx.execute(
@@ -378,6 +402,22 @@ pub fn prune(db: &mut Db, now: i64) -> Result<usize, Error> {
         deleted += conn.execute(sql, [before]).map_err(sqlite(db))?;
     }
     Ok(deleted)
+}
+
+/// When each model served its last request, in Unix seconds. A model that is not in it
+/// never served one while a server recorded.
+pub fn last_used(db: &Db) -> Result<HashMap<String, i64>, Error> {
+    db.conn()
+        .prepare("SELECT model, at FROM history_last_used")
+        .and_then(|mut s| s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
+        .map_err(sqlite(db))
+}
+
+/// The first hour that the history still has, in Unix seconds. `None`: nothing recorded.
+pub fn first_hour(db: &Db) -> Result<Option<i64>, Error> {
+    db.conn()
+        .query_row("SELECT MIN(hour) FROM history_hours", [], |r| r.get(0))
+        .map_err(sqlite(db))
 }
 
 const HOUR_COLUMNS: &str = "SUM(loaded_seconds), SUM(requests), SUM(prompt_tokens),
@@ -760,6 +800,24 @@ mod tests {
     }
 
     #[test]
+    fn the_last_use_stays_after_the_hour_rows_are_gone() {
+        let (_dir, mut db) = db();
+        assert_eq!(first_hour(&db).unwrap(), None);
+        let batch = |at, requests| Batch {
+            at,
+            usage: vec![usage("alpha", requests, 0, 0.0)],
+            ..Batch::default()
+        };
+        record(&mut db, &batch(T0 + 5, 1)).unwrap();
+        // Loaded and not used: no use.
+        record(&mut db, &batch(T0 + 900, 0)).unwrap();
+        assert_eq!(first_hour(&db).unwrap(), Some(hour_of(T0)));
+        prune(&mut db, T0 + 2 * HOURS_KEEP).unwrap();
+        assert_eq!(first_hour(&db).unwrap(), None);
+        assert_eq!(last_used(&db).unwrap(), [("alpha".into(), T0 + 5)].into());
+    }
+
+    #[test]
     fn the_tables_have_no_column_for_text() {
         let (_dir, db) = db();
         let columns: Vec<String> = db
@@ -778,6 +836,7 @@ mod tests {
                 "history_events.kind",
                 "history_events.model",
                 "history_hours.model",
+                "history_last_used.model",
                 "history_samples.model"
             ]
         );

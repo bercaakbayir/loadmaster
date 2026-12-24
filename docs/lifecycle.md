@@ -1,8 +1,46 @@
-# Keeping model files in order: `gc` and `outdated`
+# Keeping model files in order: `disk`, `gc` and `outdated`
 
-Two commands look after the model files you already have. `gc` finds the same file on disk
-more than once. `outdated` tells you when a model in `models.lock` changed upstream
+These commands look after the model files you already have. `disk` shows what they take. `gc`
+finds the same file on disk more than once. `outdated` tells you when a model in `models.lock` changed upstream
 ([lockfile.md](lockfile.md#outdated)). To get a model, see [pull.md](pull.md).
+
+## `loadmaster disk`
+
+`disk` shows how much space the local models take, and how much is free. It changes nothing.
+
+```console
+$ lm disk
+VOLUME    MODELS       FREE      TOTAL
+/       12.3 GiB  251.1 GiB  926.3 GiB
+
+STORE       SIZE  MODELS
+hf       5.6 GiB       1
+ollama   6.7 GiB       3
+total   12.3 GiB       4
+
+MODEL                                        STORE     SIZE    LAST USE  IN LOCK AS
+gemma3:12b                                  ollama  5.4 GiB  2026-12-23       gemma
+unsloth/Qwen3-8B-GGUF/Qwen3-8B-Q4_K_M.gguf      hf  4.7 GiB       never           -
+llama3.2:1b                                 ollama  1.2 GiB  2026-11-02           -
+gemma3:latest                               ollama  0.0 MiB       never           -
+gemma3:12b shares 5.4 GiB of its 5.4 GiB with gemma3:latest; counted once
+gemma3:latest shares 5.4 GiB of its 5.4 GiB with gemma3:12b; counted once
+LAST USE is the last request through loadmaster; other use is not seen
+
+OTHER FILES            STORE     KIND  FILES       SIZE
+unsloth/Qwen3-8B-GGUF     hf  partial      1  900.0 MiB
+```
+
+(The layout is real; the numbers are an example.)
+
+- A file that several models or hard links share counts once. The first model of the list has
+  its bytes, and a line below the table names each model that shares it.
+- `OTHER FILES` are in the stores and in no model that loadmaster can run: `unsupported` kinds
+  of model, `unreadable` files, `partial` downloads, and `unlisted` files (an old revision, an
+  Ollama blob without a tag).
+- `--path ~/models` adds a loose directory. `--json` has the same data with exact bytes.
+
+The counting rules are in [ADR 0038](decisions/0038-disk-and-removal.md).
 
 ## `loadmaster gc`
 

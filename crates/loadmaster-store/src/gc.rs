@@ -34,7 +34,7 @@ impl Store {
         }
     }
 
-    fn of(source: &Source) -> Store {
+    pub fn of(source: &Source) -> Store {
         match source {
             Source::HfCache { .. } | Source::HfRemote { .. } => Store::Hf,
             Source::Ollama { .. } => Store::Ollama,
@@ -77,10 +77,13 @@ pub struct Report {
     pub unreadable: Vec<(PathBuf, String)>,
 }
 
+#[cfg(unix)]
+pub(crate) type Identity = (u64, u64, PathBuf);
+
 /// A file as the operating system identifies it: two hard links to one file are one file,
 /// and waste nothing.
 #[cfg(unix)]
-fn identity(real: &Path, meta: &std::fs::Metadata) -> (u64, u64, PathBuf) {
+pub(crate) fn identity(real: &Path, meta: &std::fs::Metadata) -> Identity {
     use std::os::unix::fs::MetadataExt;
     let _ = real;
     (meta.dev(), meta.ino(), PathBuf::new())
@@ -91,14 +94,14 @@ fn identity(real: &Path, meta: &std::fs::Metadata) -> (u64, u64, PathBuf) {
 /// compared (ADR 0032).
 #[cfg(not(unix))]
 #[derive(PartialEq, Eq, Hash)]
-enum Identity {
+pub(crate) enum Identity {
     File(same_file::Handle),
     /// A file that cannot be opened. It is reported as unreadable if its hash is needed.
     Path(PathBuf),
 }
 
 #[cfg(not(unix))]
-fn identity(real: &Path, _meta: &std::fs::Metadata) -> Identity {
+pub(crate) fn identity(real: &Path, _meta: &std::fs::Metadata) -> Identity {
     match same_file::Handle::from_path(real) {
         Ok(file) => Identity::File(file),
         Err(_) => Identity::Path(real.to_owned()),

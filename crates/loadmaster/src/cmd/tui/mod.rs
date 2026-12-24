@@ -16,7 +16,7 @@
 mod bench;
 mod charts;
 mod compare;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod cuts;
 mod dialog;
 mod get;
@@ -188,8 +188,10 @@ fn end_now() -> ! {
     let (tx, done) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         // The UI thread can be in the middle of a long text: each time this makes room for a
-        // part of it, until that thread has written all and stays.
-        for _ in 0..150 {
+        // part of it, until that thread has written all and stays. By the clock and not by
+        // rounds: on Linux a round takes several times longer than on macOS.
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(150) {
             drop_text();
             if UI_STAYS.load(Ordering::SeqCst) {
                 break;
@@ -391,6 +393,8 @@ enum Msg {
     Done(Result<String, String>),
     /// A log line of this program.
     Log(String),
+    /// A signal, or a terminal that closed.
+    #[cfg(unix)]
     Quit,
 }
 
@@ -647,6 +651,7 @@ impl App {
                         bad,
                     });
                 }
+                #[cfg(unix)]
                 Msg::Quit => self.leave_now(),
             }
         }

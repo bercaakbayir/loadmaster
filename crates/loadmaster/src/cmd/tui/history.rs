@@ -335,7 +335,7 @@ impl App {
         self.history.scroll = 0;
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(super) fn history_open(&self) -> Option<&str> {
         self.history.open.as_deref()
     }
@@ -832,6 +832,7 @@ pub(super) mod tests {
     use super::*;
 
     /// Four days of two models at fixed times, for the captures. `open` shows one model.
+    #[cfg(unix)]
     pub(in crate::cmd::tui) fn sample(a: &mut App, names: [&str; 2], open: Option<&str>) {
         // 2026-12-22 12:00 UTC.
         const NOW: i64 = 1_797_940_800;

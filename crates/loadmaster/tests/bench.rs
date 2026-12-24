@@ -98,7 +98,8 @@ fn bench_measures_two_context_sizes_and_stores_them() {
     assert_eq!(contexts.len(), 2);
     for (c, ctx) in contexts.iter().zip([4096, 8192]) {
         assert_eq!(c["ctx"], ctx);
-        assert!(c["load_seconds"].as_f64().unwrap() > 0.0);
+        // The fake runtime can be ready in less than what the one decimal shows.
+        assert!(c["load_seconds"].as_f64().unwrap() >= 0.0);
         // The `plan` estimate is next to the measured numbers.
         let est = c["plan"]["tok_s"].as_array().expect("an estimate");
         assert!(est[0].as_f64().unwrap() < est[1].as_f64().unwrap());

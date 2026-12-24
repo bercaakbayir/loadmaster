@@ -50,6 +50,7 @@ fn event(seq: u64, event: Event) -> Logged {
 }
 
 /// A running server that loaded the model and answered: fixed times, for the captures.
+#[cfg(unix)]
 pub(in crate::cmd::tui) fn answered(a: &mut App, name: &str) {
     a.served_status(Ok(vec![busy(name)]));
     a.served.reader = Some(9);

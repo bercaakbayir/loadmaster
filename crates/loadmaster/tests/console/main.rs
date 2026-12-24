@@ -460,8 +460,12 @@ fn a_terminal_gets_a_live_line_under_the_events() {
     shown("idle · no model loaded · waiting for requests on http://1");
     shown("loading alpha · 0.");
     shown("alpha generating · ");
-    // Measured: the fake runtime is a small process, not the planned 9 GiB.
-    shown("ready · alpha 0.0 GiB · waiting for requests");
+    // Measured: the fake runtime is a small process, not the planned 9 GiB. Its size depends on
+    // the platform.
+    let measured = |l: &String| {
+        l.starts_with("ready · alpha 0.") && l.ends_with(" GiB · waiting for requests")
+    };
+    assert!(live.iter().any(measured), "no measured memory in {live:#?}");
     // Never wider than the terminal, and the terminal is clean at the end.
     assert!(live.iter().all(|l| l.chars().count() < 60), "{live:#?}");
     assert_eq!(lines.last().unwrap(), "", "{lines:#?}");

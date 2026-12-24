@@ -84,3 +84,65 @@ pub(crate) fn known(
     }
     out
 }
+
+/// The local models with no request in the last `days` days.
+pub(crate) struct Unused {
+    /// Index into the scan's entries and size, the largest model first.
+    pub(crate) models: Vec<(usize, u64)>,
+    /// What is free again when all of them are gone.
+    pub(crate) total_bytes: u64,
+    /// What the user must know before trusting the list.
+    pub(crate) warning: Option<String>,
+}
+
+/// Which models of `scan` nobody used in the last `days` days, as the history says.
+/// `known` is from [`known`], `since` the oldest thing the history knows.
+///
+/// Only models that loadmaster can run are in it. It could never see the use of another
+/// one (speech-to-text, say), so it does not call it unused.
+pub(crate) fn unused(
+    roots: &loadmaster_store::Roots,
+    scan: &Scan,
+    known: &[Known],
+    since: Option<i64>,
+    days: u32,
+    now: i64,
+) -> Unused {
+    let from = now - i64::from(days) * super::history::DAY;
+    let sizes = loadmaster_store::usage::usage(roots, scan);
+    let size = |e: &loadmaster_store::Entry| {
+        let mut all = sizes.models.iter();
+        all.find(|m| m.name == e.name && m.path == e.path)
+            .map_or(0, |m| m.size_bytes)
+    };
+    let mut models: Vec<(std::cmp::Reverse<u64>, &str, usize)> = scan
+        .entries
+        .iter()
+        .zip(known)
+        .enumerate()
+        .filter(|(_, (e, k))| e.info.is_ok() && k.last_used.is_none_or(|t| t < from))
+        .map(|(i, (e, _))| (std::cmp::Reverse(size(e)), e.name.as_str(), i))
+        .collect();
+    models.sort();
+    let models: Vec<(usize, u64)> = models.into_iter().map(|(b, _, i)| (i, b.0)).collect();
+    let warning = match since {
+        None => Some("nothing is recorded yet, so each model shows as unused".to_owned()),
+        Some(t) if t > from => Some(format!(
+            "the history starts on {}, less than {days} days ago: a model that was used before that shows as unused",
+            &loadmaster_probe::time::rfc3339(t as u64)[..10]
+        )),
+        Some(_) => None,
+    };
+    Unused {
+        total_bytes: loadmaster_store::usage::bytes_only_in(
+            roots,
+            scan,
+            &models.iter().map(|(i, _)| *i).collect(),
+        ),
+        models,
+        warning,
+    }
+}
+
+/// What `unused` cannot know.
+pub(crate) const NOT_SEEN: &str = "only requests through `loadmaster up` are seen; use by Ollama, LM Studio or another program is not";

@@ -1,11 +1,11 @@
 ---
 source: crates/loadmaster/src/cmd/history.rs
-expression: "render(&[&all[1]], Some((&periods, HOUR, &events)), T0, T0 + 2 * HOUR, plain)"
+expression: "render(&[&all[1]], &f, Some((&periods, HOUR, &events)), T0, T0 + 2 * HOUR,\nplain)"
 ---
 loadmaster history · 2026-12-22 10:00 to 2026-12-22 12:00 UTC
 
-USAGE  LOADED  LOADS  EVICTED  REQUESTS  TOKENS IN  TOKENS OUT     LAST ACTIVE
-alpha  1h 40m      2        0         8       1800        1024  2026-12-22 11h
+USAGE  LOADED  LOADS  EVICTED  REQUESTS  PER DAY  TOKENS IN  TOKENS OUT         LAST USED
+alpha  1h 40m      2        0         8      8.0       1800        1024  2026-12-22 11:00
 
 FINGERPRINT             MEMORY             GPU MEM   PLANNED  OF PLAN          CPU        GPU   LOAD  TOK/S  FIRST TOKEN
 alpha        2.0 GiB / 2.0 GiB  10.0 GiB / 9.0 GiB  10.0 GiB     100%  120% / 120%  80% / 80%  2.5 s   40.0        50 ms

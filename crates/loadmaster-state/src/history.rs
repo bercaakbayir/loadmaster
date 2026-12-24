@@ -413,10 +413,15 @@ pub fn last_used(db: &Db) -> Result<HashMap<String, i64>, Error> {
         .map_err(sqlite(db))
 }
 
-/// The first hour that the history still has, in Unix seconds. `None`: nothing recorded.
-pub fn first_hour(db: &Db) -> Result<Option<i64>, Error> {
+/// The oldest thing that the history still knows, in Unix seconds. `None`: nothing recorded.
+pub fn known_since(db: &Db) -> Result<Option<i64>, Error> {
     db.conn()
-        .query_row("SELECT MIN(hour) FROM history_hours", [], |r| r.get(0))
+        .query_row(
+            "SELECT MIN(at) FROM (SELECT MIN(hour) AS at FROM history_hours
+             UNION ALL SELECT MIN(at) FROM history_last_used)",
+            [],
+            |r| r.get(0),
+        )
         .map_err(sqlite(db))
 }
 
@@ -802,7 +807,7 @@ mod tests {
     #[test]
     fn the_last_use_stays_after_the_hour_rows_are_gone() {
         let (_dir, mut db) = db();
-        assert_eq!(first_hour(&db).unwrap(), None);
+        assert_eq!(known_since(&db).unwrap(), None);
         let batch = |at, requests| Batch {
             at,
             usage: vec![usage("alpha", requests, 0, 0.0)],
@@ -811,9 +816,9 @@ mod tests {
         record(&mut db, &batch(T0 + 5, 1)).unwrap();
         // Loaded and not used: no use.
         record(&mut db, &batch(T0 + 900, 0)).unwrap();
-        assert_eq!(first_hour(&db).unwrap(), Some(hour_of(T0)));
+        assert_eq!(known_since(&db).unwrap(), Some(hour_of(T0)));
         prune(&mut db, T0 + 2 * HOURS_KEEP).unwrap();
-        assert_eq!(first_hour(&db).unwrap(), None);
+        assert_eq!(known_since(&db).unwrap(), Some(T0 + 5));
         assert_eq!(last_used(&db).unwrap(), [("alpha".into(), T0 + 5)].into());
     }
 

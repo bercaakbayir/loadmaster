@@ -299,3 +299,145 @@ fn disk_counts_each_file_once_and_names_who_shares_it() {
         assert!(text.contains(want), "no `{want}` in:\n{text}");
     }
 }
+
+#[test]
+fn unused_lists_the_models_without_a_request_and_what_it_cannot_see() {
+    let m = Machine::new();
+    // A classifier-like model that loadmaster does not plan is never called unused.
+    write(
+        &m.at("models/sd/model_index.json"),
+        br#"{"_class_name":"FluxPipeline"}"#,
+    );
+    // Nothing recorded: each model is unused, and the output says why.
+    let v = m.json(&["history", "--unused", "30", "--json"]);
+    assert_eq!(v["models"].as_array().unwrap().len(), 4, "{v:#}");
+    assert!(
+        v["warning"]
+            .as_str()
+            .unwrap()
+            .contains("nothing is recorded")
+    );
+
+    m.lock(&[
+        ("gemma", "ollama://gemma:b"),
+        ("qwen", &format!("hf://{QWEN_NAME}")),
+    ]);
+    m.used("gemma", 3);
+    let v = m.json(&["history", "--unused", "30", "--json"]);
+    let w = v["warning"].as_str().unwrap();
+    assert!(w.contains("less than 30 days ago"), "{w}");
+
+    // Longer ago than the hour rows are kept, and after the model left the lockfile: the
+    // name that `add` gives it still finds it.
+    m.used("qwen", 200);
+    m.used("qwen3-30b-a3b-q4_k_m", 40);
+    let v = m.json(&["history", "--unused", "30", "--path", "models", "--json"]);
+    assert_eq!(v["warning"], Value::Null, "{v:#}");
+    let names: Vec<&str> = v["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["name"].as_str().unwrap())
+        .collect();
+    let mut want = vec!["gemma:a", "deepseek.gguf", "same.gguf", MOE_NAME, QWEN_NAME];
+    want.sort_unstable();
+    let mut got = names.clone();
+    got.sort_unstable();
+    assert_eq!(got, want, "gemma:b was used 3 days ago");
+    let sizes: Vec<u64> = v["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["bytes"].as_u64().unwrap())
+        .collect();
+    assert!(sizes.is_sorted_by(|a, b| a >= b), "{sizes:?}");
+    let qwen = named(&v["models"], QWEN_NAME);
+    assert_eq!(qwen["lock"], serde_json::json!(["qwen"]));
+    assert!(qwen["last_used"].is_string());
+    assert!(named(&v["models"], MOE_NAME)["last_used"].is_string());
+    assert_eq!(named(&v["models"], "gemma:a")["last_used"], Value::Null);
+    // The blob that gemma:a shares with a used tag, and the second name of a file, add
+    // nothing to the total.
+    let a_only = 100 + std::fs::metadata(m.tag("a")).unwrap().len();
+    let total = len(QWEN) + 10 + len(MOE) + len(MMPROJ) + len(DEEPSEEK) + a_only;
+    let got = v["total_bytes"].as_u64().unwrap();
+    assert!(got == total || got == total - 10, "{got} {total}");
+
+    let (_, text, _) = m.run(&["history", "--unused", "30"]);
+    for want in [
+        "never through loadmaster",
+        "IN LOCK AS",
+        "only requests through `loadmaster up` are seen",
+        "loadmaster rm --unused 30",
+    ] {
+        assert!(text.contains(want), "no `{want}` in:\n{text}");
+    }
+    // One question at a time.
+    let (code, _, _) = m.run(&["history", "--unused", "30", "--by", "project"]);
+    assert_ne!(code, Some(0));
+}
+
+#[test]
+fn history_shows_projects_by_model_and_how_often() {
+    use loadmaster_state::clients::{ProjectUsage, record};
+    let m = Machine::new();
+    let mut db = loadmaster_state::Db::open(&m.at("state/state.db")).unwrap();
+    let used = |project: &str, model: &str, requests| ProjectUsage {
+        project: project.into(),
+        model: model.into(),
+        requests,
+        prompt_tokens: 10 * requests,
+        gen_tokens: 100 * requests,
+        ..ProjectUsage::default()
+    };
+    let day = 86_400;
+    record(&mut db, now() - 4 * day, &[used("shop", "gemma", 30)]).unwrap();
+    record(
+        &mut db,
+        now() - day,
+        &[used("shop", "qwen", 5), used("blog", "gemma", 2)],
+    )
+    .unwrap();
+    drop(db);
+    m.used("gemma", 4);
+
+    let v = m.json(&["history", "--by", "project", "--json"]);
+    let projects = v["projects"].as_array().unwrap();
+    let names: Vec<_> = projects.iter().map(|p| &p["project"]).collect();
+    assert_eq!(names, ["blog", "shop"]);
+    let shop = &projects[1];
+    assert_eq!(
+        (&shop["requests"], &shop["gen_tokens"]),
+        (&35.into(), &3500.into())
+    );
+    let gemma = named(&shop["models"], "gemma");
+    assert_eq!(
+        (&gemma["requests"], &gemma["prompt_tokens"]),
+        (&30.into(), &300.into())
+    );
+    // The history is 4 days old, so that is what a day's share is counted over.
+    let per_day = gemma["requests_per_day"].as_f64().unwrap();
+    assert!((7.0..=7.5).contains(&per_day), "{per_day}");
+
+    // One project, in any case, and one model of it.
+    let v = m.json(&["history", "--project", "Shop", "--json"]);
+    assert_eq!(v["projects"].as_array().unwrap().len(), 1);
+    let v = m.json(&["history", "gemma", "--by", "project", "--json"]);
+    assert_eq!(v["projects"].as_array().unwrap().len(), 2);
+    let (code, _, err) = m.run(&["history", "--project", "nope"]);
+    assert_eq!(code, Some(3));
+    assert!(err.contains("there are some for: blog, shop"), "{err}");
+    let (_, text, _) = m.run(&["history", "--by", "project"]);
+    assert!(
+        text.contains("PER DAY") && text.contains("LAST USED"),
+        "{text}"
+    );
+
+    // Per model: the frequency and the last use.
+    let v = m.json(&["history", "--json"]);
+    let u = &named(&v["models"], "gemma")["usage"];
+    assert!(
+        u["requests_per_day"].is_number() && u["last_used"].is_string(),
+        "{v:#}"
+    );
+}

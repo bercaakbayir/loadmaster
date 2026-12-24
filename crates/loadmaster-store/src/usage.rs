@@ -256,6 +256,28 @@ fn all_files(roots: &Roots) -> Vec<(Store, String, PathBuf)> {
     out
 }
 
+/// The bytes that only the entries in `chosen` (indices into `scan.entries`) use: what is
+/// free again when all of them are gone.
+pub fn bytes_only_in(roots: &Roots, scan: &Scan, chosen: &HashSet<usize>) -> u64 {
+    let tags: HashMap<String, Vec<PathBuf>> =
+        roots.ollama.iter().flat_map(|r| tag_files(r)).collect();
+    // Each file, with its size while only chosen entries use it.
+    let mut files: HashMap<Identity, u64> = HashMap::new();
+    for (i, e) in scan.entries.iter().enumerate() {
+        for p in files_of(e, &tags) {
+            let Ok(real) = std::fs::canonicalize(p) else {
+                continue;
+            };
+            let Ok(meta) = real.metadata() else { continue };
+            let size = files.entry(identity(&real, &meta)).or_insert(meta.len());
+            if !chosen.contains(&i) {
+                *size = 0;
+            }
+        }
+    }
+    files.values().sum()
+}
+
 /// Count what the stores hold. `scan` is the scan of the same `roots`.
 pub fn usage(roots: &Roots, scan: &Scan) -> Usage {
     struct Counted {

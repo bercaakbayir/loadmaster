@@ -5,6 +5,7 @@
 //! that adds to the output fills in its own section file and edits nothing else.
 
 mod group;
+mod memory;
 mod models;
 mod queue;
 mod resources;
@@ -17,6 +18,7 @@ use loadmaster_lock::Lockfile;
 use serde_json::Value;
 
 use super::serve::{admin, runtime};
+use crate::ui::{self, Style};
 
 /// What a section renders from.
 pub(crate) struct Context<'a> {
@@ -25,16 +27,20 @@ pub(crate) struct Context<'a> {
     pub(crate) lock: &'a Lockfile,
     /// For a section that must ask a backend something.
     pub(crate) rt: &'a tokio::runtime::Runtime,
+    pub(crate) style: Style,
+    /// The width of the terminal, if there is one.
+    pub(crate) columns: Option<usize>,
 }
 
 /// A section's text, complete lines ending in `\n`. An empty string prints nothing; a
 /// section that wants a blank line or a heading before it writes them itself.
 type Section = fn(&Context) -> String;
 
-const SECTIONS: [Section; 5] = [
+const SECTIONS: [Section; 6] = [
     models::render,
     group::render,
     traffic::render,
+    memory::render,
     resources::render,
     queue::render,
 ];
@@ -51,9 +57,11 @@ pub fn run(lock_path: &Path, json: bool) -> anyhow::Result<ExitCode> {
         models: v.as_array().map_or(&[], Vec::as_slice),
         lock: &lock,
         rt: &rt,
+        style: ui::style(),
+        columns: ui::columns(std::io::stdout()),
     };
     for section in SECTIONS {
-        print!("{}", section(&cx));
+        ui::print(&section(&cx));
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -81,6 +89,8 @@ mod tests {
             models: models.as_array().unwrap(),
             lock: &lock,
             rt: &rt,
+            style: Style::PLAIN,
+            columns: None,
         };
         let text: String = SECTIONS.iter().map(|s| s(&cx)).collect();
         let expected = concat!(

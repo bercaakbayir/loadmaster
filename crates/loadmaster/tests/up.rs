@@ -617,9 +617,14 @@ fn status_shows_measured_resources_per_loaded_model() {
             .unwrap()["resources"]
             .clone()
     };
-    // Nothing is loaded: nothing is sampled, and `status` has no resources section.
+    // Nothing is loaded: nothing is sampled, and `status` has only the budget.
     assert_eq!(resources("alpha"), serde_json::json!({ "sampled": false }));
-    assert!(!String::from_utf8_lossy(&env.cli(&["status"]).stdout).contains("RESOURCES"));
+    let text = String::from_utf8_lossy(&env.cli(&["status"]).stdout).into_owned();
+    assert!(!text.contains("RESOURCES"), "{text}");
+    assert!(
+        text.contains("MEMORY  budget 22.50 GiB, 22.50 GiB left by plan · not measured while"),
+        "{text}"
+    );
 
     // Load alpha. The sampler reads its process within a few seconds; the second sample
     // has a CPU percent.
@@ -661,27 +666,55 @@ fn status_shows_measured_resources_per_loaded_model() {
     // The model that is not loaded has no numbers.
     assert_eq!(resources("beta"), serde_json::json!({ "sampled": false }));
 
-    // `status`: a row for alpha with the measured memory next to the planned footprint,
-    // a total row and the machine.
-    let text = String::from_utf8_lossy(&env.cli(&["status"]).stdout).into_owned();
-    let section: Vec<&str> = text
-        .lines()
-        .skip_while(|l| !l.starts_with("RESOURCES"))
-        .collect();
+    // `status`: memory as a bar with a row per part, and the CPU and GPU use after it.
+    let out = env.cli(&["--color", "auto", "status"]).stdout;
+    let text = String::from_utf8_lossy(&out).into_owned();
+    assert!(!text.contains('\x1b'), "escape codes in a pipe: {text}");
+    let section = |head: &str| -> Vec<&str> {
+        text.lines()
+            .skip_while(|l| !l.starts_with(head))
+            // A section ends at the first blank line.
+            .take_while(|l| !l.trim().is_empty())
+            .collect()
+    };
+    let memory = section("MEMORY");
+    // Planned: 22.5 GiB for models, 4 of them for alpha.
     assert!(
-        section[0].contains("MEMORY") && section[0].contains("PLANNED"),
+        memory[0].contains("budget 22.50 GiB, 18.50 GiB left by plan"),
         "{text}"
     );
+    // The machine of this test can have a GPU: its memory comes last.
+    let system = memory
+        .iter()
+        .rposition(|l| l.contains(" measured"))
+        .unwrap();
+    let system = &memory[system..];
     assert!(
-        section[1].starts_with("alpha") && section[1].contains("4.00 GiB"),
+        system[1].starts_with("  [#") && system[1].ends_with(']') && system[1].len() == 80,
         "{text}"
     );
-    assert!(section[2].starts_with("total"), "{text}");
-    assert!(
-        section[3].starts_with("machine") && section[3].contains("other processes"),
-        "{text}"
+    assert!(system[2].starts_with("  # alpha "), "{text}");
+    assert!(!memory.iter().any(|l| l.contains("beta")), "{text}");
+    let resources_rows = section("RESOURCES");
+    assert!(!resources_rows[0].contains("MEM"), "{text}");
+    assert!(resources_rows[1].starts_with("alpha"), "{text}");
+    assert!(resources_rows[2].starts_with("total"), "{text}");
+    assert!(resources_rows[3].starts_with("machine"), "{text}");
+
+    // `--json` has the numbers of the bar: the parts add up to the total.
+    let json: serde_json::Value =
+        serde_json::from_slice(&env.cli(&["status", "--json"]).stdout).unwrap();
+    let m = &json[0]["memory"];
+    assert_eq!(m["budget"]["bytes"], 45 * GIB / 2, "{m}");
+    assert_eq!(m["budget"]["planned_bytes"], 4 * GIB, "{m}");
+    assert_eq!(m["budget"]["left_bytes"], 37 * GIB / 2, "{m}");
+    let pool = m["pools"].as_array().unwrap().last().unwrap();
+    let n = |v: &serde_json::Value| v.as_u64().unwrap_or_else(|| panic!("{pool}"));
+    assert_eq!(pool["models"][0]["name"], "alpha");
+    assert_eq!(
+        n(&pool["models"][0]["bytes"]) + n(&pool["other_bytes"]) + n(&pool["free_bytes"]),
+        n(&pool["total_bytes"])
     );
-    assert!(!section.iter().any(|l| l.starts_with("beta")), "{text}");
 
     // `/metrics`: the measured memory of alpha, no sample for beta, and the machine.
     let metrics = http

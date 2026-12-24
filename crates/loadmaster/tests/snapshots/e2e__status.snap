@@ -1,0 +1,110 @@
+---
+source: crates/loadmaster/tests/e2e.rs
+expression: "w.shape(&json, STATUS_MEASURED)"
+---
+[
+  {
+    "error": null,
+    "group": "desk",
+    "in_flight": "[measured]",
+    "keep_warm": false,
+    "log": "[HOME]/state/logs/qwen3-8b-q4_k_m.log",
+    "memory": {
+      "budget": {
+        "bytes": 24384676823,
+        "left_bytes": 9470402888,
+        "planned_bytes": 14914273935
+      },
+      "pools": "[measured]"
+    },
+    "name": "qwen3-8b-q4_k_m",
+    "pid": "[measured]",
+    "port": "[measured]",
+    "queue": {
+      "oldest_wait_ms": "[measured]",
+      "served": "[measured]",
+      "timeouts": 0,
+      "wait_ms_max": "[measured]",
+      "wait_ms_mean": "[measured]",
+      "waiting": "[measured]"
+    },
+    "resident_bytes": 6259914834,
+    "resources": {
+      "cpu_percent": "[measured]",
+      "gpu_memory": "[measured]",
+      "gpu_memory_bytes": "[measured]",
+      "gpu_percent": "[measured]",
+      "machine": "[measured]",
+      "memory_bytes": "[measured]",
+      "processes": "[measured]",
+      "sampled": true
+    },
+    "restarts": 0,
+    "slots": 1,
+    "state": "ready",
+    "traffic": {
+      "avg_tok_s": "[measured]",
+      "avg_ttft_ms": "[measured]",
+      "gen_tokens_total": "[measured]",
+      "last_tok_s": "[measured]",
+      "last_ttft_ms": "[measured]",
+      "live": "[measured]",
+      "prompt_tokens_total": "[measured]",
+      "requests": "[measured]",
+      "requests_total": "[measured]",
+      "tok_s": "[measured]"
+    }
+  },
+  {
+    "error": null,
+    "group": "desk",
+    "in_flight": "[measured]",
+    "keep_warm": false,
+    "log": "[HOME]/state/logs/gemma-3-12b-it-q4_k_m.log",
+    "memory": {
+      "budget": {
+        "bytes": 24384676823,
+        "left_bytes": 9470402888,
+        "planned_bytes": 14914273935
+      },
+      "pools": "[measured]"
+    },
+    "name": "gemma-3-12b-it-q4_k_m",
+    "pid": "[measured]",
+    "port": "[measured]",
+    "queue": {
+      "oldest_wait_ms": "[measured]",
+      "served": "[measured]",
+      "timeouts": 0,
+      "wait_ms_max": "[measured]",
+      "wait_ms_mean": "[measured]",
+      "waiting": "[measured]"
+    },
+    "resident_bytes": 8654359101,
+    "resources": {
+      "cpu_percent": "[measured]",
+      "gpu_memory": "[measured]",
+      "gpu_memory_bytes": "[measured]",
+      "gpu_percent": "[measured]",
+      "machine": "[measured]",
+      "memory_bytes": "[measured]",
+      "processes": "[measured]",
+      "sampled": true
+    },
+    "restarts": 0,
+    "slots": 1,
+    "state": "ready",
+    "traffic": {
+      "avg_tok_s": "[measured]",
+      "avg_ttft_ms": "[measured]",
+      "gen_tokens_total": "[measured]",
+      "last_tok_s": "[measured]",
+      "last_ttft_ms": "[measured]",
+      "live": "[measured]",
+      "prompt_tokens_total": "[measured]",
+      "requests": "[measured]",
+      "requests_total": "[measured]",
+      "tok_s": "[measured]"
+    }
+  }
+]

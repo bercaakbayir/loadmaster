@@ -8,7 +8,7 @@
 use std::fmt::Write;
 use std::sync::Mutex;
 
-use loadmaster_hw::sample::MachineUse;
+use loadmaster_hw::sample::{GpuMemory, MachineUse};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -20,6 +20,8 @@ pub struct Usage {
     /// Resident system memory.
     pub memory_bytes: Option<u64>,
     pub gpu_memory_bytes: Option<u64>,
+    /// The same per GPU; `None` when the platform does not say.
+    pub gpu_memory: Option<Vec<GpuMemory>>,
     /// Percent of one CPU since the sample before: 400 is four busy CPUs. `None` in the
     /// first sample of a process.
     pub cpu_percent: Option<f64>,
@@ -201,6 +203,7 @@ mod tests {
             Some(Usage {
                 memory_bytes: Some(5 << 30),
                 gpu_memory_bytes: Some(9 << 30),
+                gpu_memory: None,
                 cpu_percent: Some(312.5),
                 gpu_percent: Some(87.0),
                 processes: 2,

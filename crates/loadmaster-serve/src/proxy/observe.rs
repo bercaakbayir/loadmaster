@@ -10,13 +10,15 @@
 //! the bytes, keeps numbers only, and never keeps a prompt or generated text.
 
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::Instant;
 
 use axum::body::Bytes;
-use futures_util::{Stream, StreamExt};
+use futures_util::Stream;
 use serde_json::Value;
 
 use super::{App, Request};
+use crate::events::{End, Event};
 use crate::metrics::traffic::Finished;
 use crate::supervisor::Supervisor;
 
@@ -54,6 +56,8 @@ struct Reader {
     buf: Vec<u8>,
     /// Streamed chunks that carried generated text.
     chunks: u64,
+    /// SSE: the end marker `[DONE]` passed.
+    done: bool,
     counts: Counts,
 }
 
@@ -79,6 +83,7 @@ impl Reader {
             kind: Kind::Unknown,
             buf: Vec::new(),
             chunks: 0,
+            done: false,
             counts: Counts::default(),
         }
     }
@@ -138,6 +143,7 @@ impl Reader {
                     let Some(data) = line.strip_prefix(b"data:") else {
                         continue;
                     };
+                    self.done |= data.trim_ascii() == b"[DONE]";
                     let Ok(event) = serde_json::from_slice::<Value>(data) else {
                         continue;
                     };
@@ -182,7 +188,19 @@ pub(super) struct Watch {
     sent: Instant,
     first: Option<Instant>,
     last: Option<Instant>,
+    /// The HTTP status of the backend's answer, once it answered.
+    status: Option<u16>,
+    /// How the body ended; `None` while it streams.
+    end: Option<BodyEnd>,
     reader: Reader,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BodyEnd {
+    Whole,
+    Broken,
+    /// The server stopped first.
+    Cut,
 }
 
 /// Call this just before the request goes to the backend: the time to the first token
@@ -195,11 +213,34 @@ pub(super) fn start(app: &App, req: &Request) -> Watch {
         sent: Instant::now(),
         first: None,
         last: None,
+        status: None,
+        end: None,
         reader: Reader::new(),
     }
 }
 
 impl Watch {
+    /// The server stops and does not wait for the rest.
+    pub(super) fn cut(&mut self) {
+        self.end = Some(BodyEnd::Cut);
+    }
+
+    /// The backend answered with this HTTP status; its body comes next.
+    pub(super) fn answered(&mut self, status: u16) {
+        self.status = Some(status);
+    }
+
+    fn how_it_ended(&self) -> End {
+        match (self.status, self.end) {
+            (_, Some(BodyEnd::Cut)) => End::ServerStopped,
+            (Some(status), Some(BodyEnd::Whole)) => End::Complete(status),
+            // Some clients close the connection at the end marker.
+            (Some(status), None) if self.reader.done => End::Complete(status),
+            (Some(_), None) => End::ClientLeft,
+            (None, _) | (_, Some(BodyEnd::Broken)) => End::Broken,
+        }
+    }
+
     fn see(&mut self, bytes: &[u8]) {
         let seen = self.reader.feed(bytes);
         if seen > 0 {
@@ -260,26 +301,66 @@ impl Drop for Watch {
     fn drop(&mut self) {
         let fin = self.finished();
         self.sup.metrics.traffic.finish(&self.model, self.id, &fin);
+        self.sup.emit(|| Event::Finished {
+            model: self.model.clone(),
+            end: self.how_it_ended(),
+            measured: fin,
+            took: self.sent.elapsed(),
+        });
+    }
+}
+
+/// What a response holds while it streams. The fields drop in this order: the end of the
+/// response is reported before the lease lets another model take its place.
+struct Held<L> {
+    watch: Watch,
+    _lease: L,
+}
+
+impl<L> Held<L> {
+    fn see<E>(&mut self, next: &Poll<Option<Result<Bytes, E>>>) {
+        match next {
+            Poll::Ready(Some(Ok(bytes))) => self.watch.see(bytes),
+            Poll::Ready(Some(Err(_))) => self.watch.end = Some(BodyEnd::Broken),
+            Poll::Ready(None) => {
+                self.watch.end.get_or_insert(BodyEnd::Whole);
+            }
+            Poll::Pending => {}
+        }
     }
 }
 
 /// `stream`, with `lease` held until the stream is dropped, and `watch` reading each chunk
-/// as it passes. `lease` is generic so that a test can pass its own guard.
+/// as it passes. When `cut` is over, the stream ends with an error, so that the client sees
+/// that its response is not whole. `lease` is generic so that a test can pass its own guard.
 pub(super) fn wrap<S, E, L>(
-    mut watch: Watch,
+    watch: Watch,
     lease: L,
     stream: S,
-) -> impl Stream<Item = Result<Bytes, E>> + Send + 'static
+    cut: impl Future<Output = ()> + Send + 'static,
+) -> impl Stream<Item = Result<Bytes, axum::BoxError>> + Send + 'static
 where
     S: Stream<Item = Result<Bytes, E>> + Send + 'static,
+    E: Into<axum::BoxError>,
     L: Send + 'static,
 {
-    stream.map(move |chunk| {
-        let _held = &lease;
-        if let Ok(bytes) = &chunk {
-            watch.see(bytes);
+    let mut held = Held {
+        watch,
+        _lease: lease,
+    };
+    let mut stream = Box::pin(stream);
+    let mut cut = Box::pin(cut);
+    futures_util::stream::poll_fn(move |cx| {
+        if held.watch.end.is_some() {
+            return Poll::Ready(None);
         }
-        chunk
+        if cut.as_mut().poll(cx).is_ready() {
+            held.watch.cut();
+            return Poll::Ready(Some(Err("the server stopped".into())));
+        }
+        let next = stream.as_mut().poll_next(cx);
+        held.see(&next);
+        next.map(|n| n.map(|r| r.map_err(Into::into)))
     })
 }
 
@@ -289,6 +370,8 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
+
+    use futures_util::StreamExt;
 
     use super::*;
     use crate::metrics::traffic::Snapshot;
@@ -364,6 +447,7 @@ mod tests {
             start(&app, &request()),
             Guard(Arc::clone(&released)),
             futures_util::stream::iter(backend),
+            std::future::pending(),
         );
         let rt = tokio::runtime::Builder::new_current_thread()
             .build()
@@ -488,6 +572,7 @@ mod tests {
             start(&app, &request()),
             Guard(Arc::clone(&released)),
             futures_util::stream::iter([Ok::<_, std::io::Error>(Bytes::from_static(b"x"))]),
+            std::future::pending(),
         );
         assert!(!released.load(Ordering::SeqCst));
         assert_eq!(traffic(&app).requests, 1);

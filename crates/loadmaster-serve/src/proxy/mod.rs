@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use tokio::sync::Notify;
 
 use crate::queue::RETRY_AFTER_S;
-use crate::supervisor::{Error, Supervisor};
+use crate::supervisor::{Error, RESPONSE_GRACE, Supervisor};
 
 /// Requests carry images as base64; allow large bodies.
 const MAX_BODY: usize = 64 << 20;
@@ -74,6 +74,8 @@ struct ModelStatus {
     model: crate::supervisor::Status,
     #[serde(flatten)]
     sections: serde_json::Map<String, Value>,
+    /// How memory is shared out. The answer is a list of models, so this repeats in each.
+    memory: crate::memory::Memory,
 }
 
 pub fn router(sup: Arc<Supervisor>, routes: Routes, shutdown: Arc<Notify>) -> Router {
@@ -162,12 +164,14 @@ async fn metrics(State(app): State<App>) -> Response {
 }
 
 async fn status(State(app): State<App>) -> Response {
+    let memory = app.sup.memory();
     let models: Vec<ModelStatus> = app
         .sup
         .status()
         .into_iter()
         .map(|model| ModelStatus {
             sections: app.sup.metrics.status(&model.name),
+            memory: memory.clone(),
             model,
         })
         .collect();
@@ -195,8 +199,14 @@ async fn unload(State(app): State<App>, Path(name): Path<String>) -> Response {
 }
 
 async fn shutdown_now(State(app): State<App>) -> Response {
+    let in_flight = app.sup.in_flight();
     app.shutdown.notify_one();
-    axum::Json(json!({ "shutting_down": true })).into_response()
+    axum::Json(json!({
+        "shutting_down": true,
+        "in_flight": in_flight,
+        "grace_s": RESPONSE_GRACE.as_secs(),
+    }))
+    .into_response()
 }
 
 /// Route by the JSON body's `model`, load if needed, and stream the backend's response
@@ -228,8 +238,15 @@ async fn forward(
             backend = backend.header(k, v);
         }
     }
-    let watch = observe::start(&app, &req);
-    let resp = match backend.send().await {
+    let mut watch = observe::start(&app, &req);
+    let answer = tokio::select! {
+        r = backend.send() => r,
+        _ = app.sup.until_cut() => {
+            watch.cut();
+            return sup_error(Error::Closed);
+        }
+    };
+    let resp = match answer {
         Ok(r) => r,
         Err(e) => {
             return error(
@@ -239,13 +256,14 @@ async fn forward(
             );
         }
     };
+    watch.answered(resp.status().as_u16());
     let mut out = Response::builder().status(resp.status().as_u16());
     for (k, v) in resp.headers() {
         if !HOP.contains(&k.as_str()) {
             out = out.header(k, v);
         }
     }
-    let stream = observe::wrap(watch, lease, resp.bytes_stream());
+    let stream = observe::wrap(watch, lease, resp.bytes_stream(), app.sup.until_cut());
     out.body(Body::from_stream(stream)).unwrap_or_else(|e| {
         error(
             StatusCode::BAD_GATEWAY,

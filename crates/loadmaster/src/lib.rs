@@ -231,6 +231,9 @@ struct UpArgs {
     /// (`plan A B --group NAME` writes one).
     #[arg(long, value_name = "NAME")]
     group: Option<String>,
+    /// Print only the address, warnings and errors: no line per event, no live status.
+    #[arg(long, short)]
+    quiet: bool,
     #[command(flatten)]
     lock: LockArgs,
     #[command(flatten)]
@@ -440,13 +443,13 @@ impl From<Runtime> for loadmaster_plan::Runtime {
 /// Entry point shared by the `loadmaster` and `lm` binaries.
 pub fn main() -> ExitCode {
     let cli = Cli::parse();
-    init_tracing(cli.verbose);
     match cli.color {
         Color::Auto => anstream::ColorChoice::Auto,
         Color::Always => anstream::ColorChoice::Always,
         Color::Never => anstream::ColorChoice::Never,
     }
     .write_global();
+    init_tracing(cli.verbose);
     match run(cli) {
         Ok(code) => code,
         Err(err) => {
@@ -467,7 +470,8 @@ fn init_tracing(verbose: u8) {
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(level));
     tracing_subscriber::fmt()
         .with_env_filter(filter)
-        .with_writer(std::io::stderr)
+        .with_ansi(ui::stderr_style().color)
+        .with_writer(|| ui::LogWriter)
         .init();
 }
 

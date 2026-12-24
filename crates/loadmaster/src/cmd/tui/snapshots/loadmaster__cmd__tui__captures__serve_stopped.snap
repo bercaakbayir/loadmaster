@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+╭ loadmaster ────────────────────────────────────────────────────────── vvvvvv ╮
+│ GPU0 GeForce RTX 3090 … VRAM    ──────────────────  23.5 usable of 24.0 GiB  │
+│ RAM  host memory                ━━━━━─────────────  24.0 free of 32.0 GiB    │
+╰──────────────────────────────────────────── ctx auto  runtime auto  gpu auto ╯
+  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep
+╭ server · /home/ana/desk/models.lock ─────────────────────────────────────────╮
+│ ○ stopped http://127.0.0.1:8080  · 1 model · planned on NVIDIA GeForce RTX 30│
+│ Press u to serve these models on one OpenAI-compatible port.                 │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭ models ───────────────────── ▶ live, else the last answer · MEM, PLAN in GiB ╮
+│ STATE    NAME                   TOK/S 1ST TOK REQ WAIT   CPU  GPU   MEM  PLAN│
+│▌-        qwen3-30b-a3b-q4_k_m       -       -   -    -     -    -     -  19.9│
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭ activity ────────────────────────────────────────────────── v: memory, entry ╮
+│                                                                              │
+│  The server does not run.                                                    │
+│  Press u to start it. Loads, requests and problems then show here,           │
+│  as `lm up` prints them.                                                     │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ u start the server  v other panel  L log  x remove  ↑↓ select  ? keys
+
+100x30
+╭ loadmaster ────────────────────────────────────────────────────────────────────────────── vvvvvv ╮
+│ GPU0 GeForce RTX 3090 … VRAM    ━─────────────────────────────────────  23.5 usable of 24.0 GiB  │
+│ RAM  host memory                ━━━━━━━━━━────────────────────────────  24.0 free of 32.0 GiB    │
+╰──────────────────────────────────────────────────────────────── ctx auto  runtime auto  gpu auto ╯
+  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep
+╭ server · /home/ana/desk/models.lock ─────────────────────────────────────────────────────────────╮
+│ ○ stopped http://127.0.0.1:8080  · 1 model · planned on NVIDIA GeForce RTX 3090 (pretend)        │
+│ Press u to serve these models on one OpenAI-compatible port.                                     │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭ models ───────────────────────────────────────── ▶ live, else the last answer · MEM, PLAN in GiB ╮
+│ STATE    NAME                                       TOK/S 1ST TOK REQ WAIT   CPU  GPU   MEM  PLAN│
+│▌-        qwen3-30b-a3b-q4_k_m                           -       -   -    -     -    -     -  19.9│
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭ activity ────────────────────────────────────────────────────────────────────── v: memory, entry ╮
+│                                                                                                  │
+│  The server does not run.                                                                        │
+│  Press u to start it. Loads, requests and problems then show here,                               │
+│  as `lm up` prints them.                                                                         │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ u start the server  v other panel  L log  x remove  ↑↓ select  ? keys
+
+140x40
+╭ loadmaster ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── vvvvvv ╮
+│ GPU0 GeForce RTX 3090 (pretend)    VRAM    ━───────────────────────────────────────  23.5 usable of 24.0 GiB · 936 GB/s                  │
+│ RAM  host memory                           ━━━━━━━━━━──────────────────────────────  24.0 free of 32.0 GiB                               │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep                                            ctx auto  runtime auto  gpu auto
+╭ server · /home/ana/desk/models.lock ─────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ○ stopped http://127.0.0.1:8080  · 1 model · planned on NVIDIA GeForce RTX 3090 (pretend)                                                │
+│ Press u to serve these models on one OpenAI-compatible port.                                                                             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭ models ───────────────────────────────────────────────────────────────────────────────── ▶ live, else the last answer · MEM, PLAN in GiB ╮
+│ STATE    NAME                                  TOK/S 1ST TOK REQ WAIT   CPU  GPU   MEM  PLAN RUNTIME     CTX  PORT RESTARTS WARM VERIFY  │
+│▌-        qwen3-30b-a3b-q4_k_m                      -       -   -    -     -    -     -  19.9 llama.cpp   40k     -        -      -       │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭ activity ────────────────────────────────────────────────────────────────╮╭ memory ──────────────────────────────────────────────────────╮
+│                                                                          ││                                                              │
+│  The server does not run.                                                ││  No memory to show: the server does not run.                 │
+│  Press u to start it. Loads, requests and problems then show here,       ││  Press u to start it. Each loaded model then has its part of │
+│  as `lm up` prints them.                                                 │╰──────────────────────────────────────────────────────────────╯
+│                                                                          │╭ entry ───────────────────────────────────────────────────────╮
+│                                                                          ││ split    █████████████████████████████████████████████████   │
+│                                                                          ││          49/49 slots on GPU                                  │
+│                                                                          ││ command  llama-server -c 40960 -ngl 49 -fa on -np 1 --jinja  │
+│                                                                          ││ source   /home/ana/models/Qwen3-30B-A3B-Q4_K_M.gguf          │
+│                                                                          ││                                                              │
+│                                                                          ││                                                              │
+│                                                                          ││                                                              │
+│                                                                          ││                                                              │
+│                                                                          ││                                                              │
+│                                                                          ││                                                              │
+│                                                                          ││                                                              │
+│                                                                          ││                                                              │
+│                                                                          ││                                                              │
+│                                                                          ││                                                              │
+│                                                                          ││                                                              │
+│                                                                          ││                                                              │
+│                                                                          ││                                                              │
+│                                                                          ││                                                              │
+│                                                                          ││                                                              │
+╰──────────────────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────────╯
+ u start the server  v other panel  L log  x remove  ↑↓ select  ? keys

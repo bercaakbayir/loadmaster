@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+╭ loadmaster ────────────────────────────────────────────────────────── vvvvvv ╮
+│ GPU0 GeForce RTX 3090 … VRAM    ──────────────────  23.5 usable of 24.0 GiB  │
+│ RAM  host memory                ━━━━━─────────────  24.0 free of 32.0 GiB    │
+╰──────────────────────────────────────────── ctx auto  runtime auto  gpu auto ╯
+  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep
+╭ updates ───────────────────────────────────────────────────── o checks again ╮
+│ ↑ template changed qwen3-8b       hf://bartowski/qwen3-8b-GGUF/qwen3-8b-Q4_K_│
+│ ✓ unchanged        qwen3-30b-a3b  hf://bartowski/qwen3-30b-a3b-GGUF/qwen3-30b│
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭ duplicates · 5.0 GiB wasted ─────────────────────────────────────────────────╮
+│ qwen3-8b · 5.0 GiB each · 5.0 GiB wasted                                     │
+│  stays hf       …23456789abcdef0123456789abcdef01234567/Qwen3-8B-Q4_K_M.gguf │
+│▌  [x]  lmstudio …mstudio/models/bartowski/Qwen3-8B-GGUF/Qwen3-8B-Q4_K_M.gguf │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰ 1 chosen, 5.0 GiB · L links · D deletes ─────────────────────────────────────╯
+ o check updates  d find duplicates  Space choose  L link  D delete  ? keys
+
+100x30
+╭ loadmaster ────────────────────────────────────────────────────────────────────────────── vvvvvv ╮
+│ GPU0 GeForce RTX 3090 … VRAM    ━─────────────────────────────────────  23.5 usable of 24.0 GiB  │
+│ RAM  host memory                ━━━━━━━━━━────────────────────────────  24.0 free of 32.0 GiB    │
+╰──────────────────────────────────────────────────────────────── ctx auto  runtime auto  gpu auto ╯
+  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep
+╭ updates ───────────────────────────────────────────────────────────────────────── o checks again ╮
+│ ↑ template changed qwen3-8b       hf://bartowski/qwen3-8b-GGUF/qwen3-8b-Q4_K_M.gguf              │
+│ ✓ unchanged        qwen3-30b-a3b  hf://bartowski/qwen3-30b-a3b-GGUF/qwen3-30b-a3b-Q4_K_M.gguf    │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭ duplicates · 5.0 GiB wasted ─────────────────────────────────────────────────────────────────────╮
+│ qwen3-8b · 5.0 GiB each · 5.0 GiB wasted                                                         │
+│  stays hf       …8B-GGUF/snapshots/0123456789abcdef0123456789abcdef01234567/Qwen3-8B-Q4_K_M.gguf │
+│▌  [x]  lmstudio /home/ana/.lmstudio/models/bartowski/Qwen3-8B-GGUF/Qwen3-8B-Q4_K_M.gguf          │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+╰ 1 chosen, 5.0 GiB · L links · D deletes ─────────────────────────────────────────────────────────╯
+ o check updates  d find duplicates  Space choose  L link  D delete  ⏎ get update  ? keys
+
+140x40
+╭ loadmaster ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── vvvvvv ╮
+│ GPU0 GeForce RTX 3090 (pretend)    VRAM    ━───────────────────────────────────────  23.5 usable of 24.0 GiB · 936 GB/s                  │
+│ RAM  host memory                           ━━━━━━━━━━──────────────────────────────  24.0 free of 32.0 GiB                               │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep                                            ctx auto  runtime auto  gpu auto
+╭ updates ───────────────────────────────────────────────────────────────────────────────────────────────────────────────── o checks again ╮
+│ ↑ template changed qwen3-8b       hf://bartowski/qwen3-8b-GGUF/qwen3-8b-Q4_K_M.gguf                                                      │
+│ ✓ unchanged        qwen3-30b-a3b  hf://bartowski/qwen3-30b-a3b-GGUF/qwen3-30b-a3b-Q4_K_M.gguf                                            │
+│                                                                                                                                          │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭ duplicates · 5.0 GiB wasted ─────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ qwen3-8b · 5.0 GiB each · 5.0 GiB wasted                                                                                                 │
+│  stays hf       …uggingface/hub/models--bartowski--Qwen3-8B-GGUF/snapshots/0123456789abcdef0123456789abcdef01234567/Qwen3-8B-Q4_K_M.gguf │
+│▌  [x]  lmstudio /home/ana/.lmstudio/models/bartowski/Qwen3-8B-GGUF/Qwen3-8B-Q4_K_M.gguf                                                  │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+╰ 1 chosen, 5.0 GiB · L links · D deletes ─────────────────────────────────────────────────────────────────────────────────────────────────╯
+ o check updates  d find duplicates  Space choose  L link  D delete  ⏎ get update  e details  ? keys

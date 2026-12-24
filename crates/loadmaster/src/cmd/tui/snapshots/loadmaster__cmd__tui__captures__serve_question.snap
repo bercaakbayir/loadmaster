@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+╭ loadmaster ────────────────────────────────────────────────────────── vvvvvv ╮
+│ GPU0 GeForce RTX 3090 … VRAM    ──────────────────  23.5 usable of 24.0 GiB  │
+│ RAM  host memory                ━━━━━─────────────  24.0 free of 32.0 GiB    │
+╰──────────────────────────────────────────── ctx auto  runtime auto  gpu auto ╯
+  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep
+╭ server · /home/ana/desk/models.lock ─────────────────────────────────────────╮
+│ ● running http://127.0.0.1:8080  · 1 model · planned on NVIDIA GeForce RTX 30│
+│ qwen3-30b-a3b-q4_k_m generating · 42 tok/s · 2 requests · 3 waiting          │
+╰─╭ stop the server? ────────────────────────────────────────────────────────╮─╯
+╭ │                                                                          │ ╮
+│ │ 2 answers run now. The server lets the answers finish for some seconds,  │N│
+│▌│   then cuts them.                                                        │0│
+╰─│ 3 requests in the queue gets an error.                                   │─╯
+╭ │ Unloads qwen3-30b-a3b-q4_k_m.                                            │ ╮
+│ │                                                                          │ │
+│ ╰ y yes  n / Esc no ───────────────────────────────────────────────────────╯ │
+│ live     CPU 87%  ·  memory 1.0 GiB  ·  GPU memory 5.0 GiB  ·  GPU 64%  ·    │
+│          pid 1                                                               │
+│ command  llama-server -c 40960 -ngl 49 -fa on -np 1 --jinja                  │
+│ source   /home/ana/models/Qwen3-30B-A3B-Q4_K_M.gguf                          │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ ⏎ load  o unload  d stop  v other panel  L log  x remove  ↑↓ select  ? keys
+
+100x30
+╭ loadmaster ────────────────────────────────────────────────────────────────────────────── vvvvvv ╮
+│ GPU0 GeForce RTX 3090 … VRAM    ━─────────────────────────────────────  23.5 usable of 24.0 GiB  │
+│ RAM  host memory                ━━━━━━━━━━────────────────────────────  24.0 free of 32.0 GiB    │
+╰──────────────────────────────────────────────────────────────── ctx auto  runtime auto  gpu auto ╯
+  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep
+╭ server · /home/ana/desk/models.lock ─────────────────────────────────────────────────────────────╮
+│ ● running http://127.0.0.1:8080  · 1 model · planned on NVIDIA GeForce RTX 3090 (pretend)        │
+│ qwen3-30b-a3b-q4_k_m generating · 42 tok/s · 2 requests · 3 waiting · memory 5.0 GiB             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭ models ───────────────────────────────────────── ▶ live, else the last answer · MEM, PLAN in GiB ╮
+│ STATE    NAME                                       TOK/S 1ST TOK REQ WAIT   CPU  GPU   MEM  PLAN│
+│▌● ╭ stop the server? ────────────────────────────────────────────────────────────────────────╮6.0│
+╰───│                                                                                          │───╯
+╭ en│ 2 answers run now. The server lets the answers finish for some seconds, then cuts them.  │ry ╮
+│ sp│ 3 requests in the queue gets an error.                                                   │   │
+│ li│ Unloads qwen3-30b-a3b-q4_k_m.                                                            │   │
+│ co│                                                                                          │   │
+│ so╰ y yes  n / Esc no ───────────────────────────────────────────────────────────────────────╯   │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ ⏎ load  o unload  d stop  v other panel  L log  x remove  ↑↓ select  ? keys
+
+140x40
+╭ loadmaster ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── vvvvvv ╮
+│ GPU0 GeForce RTX 3090 (pretend)    VRAM    ━───────────────────────────────────────  23.5 usable of 24.0 GiB · 936 GB/s                  │
+│ RAM  host memory                           ━━━━━━━━━━──────────────────────────────  24.0 free of 32.0 GiB                               │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep                                            ctx auto  runtime auto  gpu auto
+╭ server · /home/ana/desk/models.lock ─────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ● running http://127.0.0.1:8080  · 1 model · planned on NVIDIA GeForce RTX 3090 (pretend)                                                │
+│ qwen3-30b-a3b-q4_k_m generating · 42 tok/s · 2 requests · 3 waiting · memory qwen3-30b-a3b-q4_k_m 5.0 GiB                                │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭ models ───────────────────────────────────────────────────────────────────────────────── ▶ live, else the last answer · MEM, PLAN in GiB ╮
+│ STATE    NAME                                  TOK/S 1ST TOK REQ WAIT   CPU  GPU   MEM  PLAN RUNTIME     CTX  PORT RESTARTS WARM VERIFY  │
+│▌● ready  qwen3-30b-a3b-q4_k_m                  ▶41.5  312 ms   2    3   87%  64%   5.0   6.0 llama.cpp   40k 41001        0      -       │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭ activity ────────────────────────────────────────────────────────────────╮╭ memory ──────────────────────────────────────────────────────╮
+│12:00:00  qwen3-30b-a3b-q4_k_m  loading for a request · 6.0 GiB planned   ││MEMORY  24.00 GiB measured · budget 22.00 GiB, 16.00 GiB left │
+│12:00:00  memory                qwen3-30b-a3b-q4_k_m 5.00 GiB · budget    ││  by plan                                                     │
+│          22.00 GiB, 16╭ stop the server? ────────────────────────────────────────────────────────────────────────╮......................]│
+│12:00:00  qwen3-30b-a3b│                                                                                          │1%   planned 6.00 GiB  │
+│12:00:00  qwen3-30b-a3b│ 2 answers run now. The server lets the answers finish for some seconds, then cuts them.  │8%                     │
+│          token 0.31 s │ 3 requests in the queue gets an error.                                                   │1%                     │
+│                       │ Unloads qwen3-30b-a3b-q4_k_m.                                                            │───────────────────────╯
+│                       │                                                                                          │───────────────────────╮
+│                       ╰ y yes  n / Esc no ───────────────────────────────────────────────────────────────────────╯████████████████████   │
+│                                                                          ││          49/49 slots on GPU                                  │
+│                                                                          ││ live     CPU 87%  ·  memory 1.0 GiB  ·  GPU memory 5.0 GiB  ·│
+│                                                                          ││           GPU 64%  ·  pid 1                                  │
+│                                                                          ││ command  llama-server -c 40960 -ngl 49 -fa on -np 1 --jinja  │
+│                                                                          ││ source   /home/ana/models/Qwen3-30B-A3B-Q4_K_M.gguf          │
+│                                                                          ││                                                              │
+│                                                                          ││                                                              │
+│                                                                          ││                                                              │
+│                                                                          ││                                                              │
+│                                                                          ││                                                              │
+│                                                                          ││                                                              │
+│                                                                          ││                                                              │
+│                                                                          ││                                                              │
+│                                                                          ││                                                              │
+│                                                                          ││                                                              │
+╰──────────────────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────────╯
+ ⏎ load  o unload  d stop  v other panel  L log  x remove  ↑↓ select  ? keys

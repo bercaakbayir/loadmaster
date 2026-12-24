@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+╭ loadmaster ────────────────────────────────────────────────────────── vvvvvv ╮
+│ GPU0 GeForce RTX 3090 … VRAM    ──────────────────  23.5 usable of 24.0 GiB  │
+│ RAM  host memory                ━━━━━─────────────  24.0 free of 32.0 GiB    │
+╰──────────────────────────────────────────── ctx auto  runtime auto  gpu auto ╯
+  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep
+╭ models · 2 of 2 ──────────────────────────────────────── sort fit · show all ╮
+│ FIT       MODEL                       QUANT      SIZE   CTX   GPU     TOK/S  │
+│▌● GPU     qwen3-30b-a3b               Q4_K_M     16.1   40k  20.7   128-231  │
+│ ● GPU     qwen3-8b                    Q4_K_M      4.9   40k  11.3    98-136  │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭ qwen3-30b-a3b ───────────────────────────────────────────────────────────────╮
+│ qwen3moe · 30.5B params · Q4_K_M · trained ctx 40k · path                    │
+│                                                                              │
+│ ✓ Fits on RTX 3090 (pretend)                                                 │
+│                                                                              │
+│ GPU memory 20.7 GiB of 23.5 GiB budget                                       │
+│ ████████████████████████████████████████████████████▓▓▓▓▓▓▓▓▓▓▓▓▒+++░░░░░░░░ │
+│ █ weights 16.0 GiB  ▓ KV cache 3.8 GiB  ▒ compute 0.2 GiB                    │
+│ + headroom 0.8 GiB  ░ free 2.8 GiB                                           │
+│ host RAM   0.2 GiB (token embeddings and buffers)                            │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ ✗ the server did not start (exit status: 3); its log is /home… · m shows it all
+
+100x30
+╭ loadmaster ────────────────────────────────────────────────────────────────────────────── vvvvvv ╮
+│ GPU0 GeForce RTX 3090 … VRAM    ━─────────────────────────────────────  23.5 usable of 24.0 GiB  │
+│ RAM  host memory                ━━━━━━━━━━────────────────────────────  24.0 free of 32.0 GiB    │
+╰──────────────────────────────────────────────────────────────── ctx auto  runtime auto  gpu auto ╯
+  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep
+╭ models · 2 of 2 ──────────────────────────────────────────────────────────── sort fit · show all ╮
+│ FIT       MODEL                                    KIND   QUANT      SIZE   CTX   GPU     TOK/S  │
+│▌● GPU     qwen3-30b-a3b                            chat   Q4_K_M     16.1   40k  20.7   128-231  │
+│ ● GPU     qwen3-8b                                 chat   Q4_K_M      4.9   40k  11.3    98-136  │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭ qwen3-30b-a3b ───────────────────────────────────────────────────────────────────────────────────╮
+│ qwen3moe · 30.5B params · Q4_K_M · trained ctx 40k · path                                        │
+│                                                                                                  │
+│ ✓ Fits on RTX 3090 (pretend)                                                                     │
+│                                                                                                  │
+│ GPU memory 20.7 GiB of 23.5 GiB budget                                                           │
+│ █████████████████████████████████████████████████████████████████▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▒+++░░░░░░░░░░░░ │
+│ █ weights 16.0 GiB  ▓ KV cache 3.8 GiB  ▒ compute 0.2 GiB  + headroom 0.8 GiB  ░ free 2.8 GiB    │
+│ host RAM   0.2 GiB (token embeddings and buffers)                                                │
+│                                                                                                  │
+│ context    40960 tokens                                                                          │
+│ layers     all 48 on GPU                                                                         │
+│ KV cache   f16                                                                                   │
+│ runtime    llama.cpp                                                                             │
+│ speed      128-231 tok/s estimated                                                               │
+│ ! incomplete download?                                                                           │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ ✗ the server did not start (exit status: 3); its log is /home/ana/.loadmaster/log… · m shows it all
+
+140x40
+╭ loadmaster ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── vvvvvv ╮
+│ GPU0 GeForce RTX 3090 (pretend)    VRAM    ━───────────────────────────────────────  23.5 usable of 24.0 GiB · 936 GB/s                  │
+│ RAM  host memory                           ━━━━━━━━━━──────────────────────────────  24.0 free of 32.0 GiB                               │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep                                            ctx auto  runtime auto  gpu auto
+╭ models · 2 of 2 ───────────────────────────────────────── sort fit · show all ╮╭ qwen3-30b-a3b ──────────────────────────────────────────╮
+│ FIT       MODEL                        QUANT      SIZE   CTX   GPU     TOK/S  ││ qwen3moe · 30.5B params · Q4_K_M · trained ctx 40k ·    │
+│▌● GPU     qwen3-30b-a3b                Q4_K_M     16.1   40k  20.7   128-231  ││   path                                                  │
+│ ● GPU     qwen3-8b                     Q4_K_M      4.9   40k  11.3    98-136  ││                                                         │
+│                                                                               ││ ✓ Fits on RTX 3090 (pretend)                            │
+│                                                                               ││                                                         │
+│                                                                               ││ GPU memory 20.7 GiB of 23.5 GiB budget                  │
+│                                                                               ││ █████████████████████████████████████▓▓▓▓▓▓▓▓▓▒++░░░░░░ │
+│                                                                               ││ █ weights 16.0 GiB  ▓ KV cache 3.8 GiB                  │
+│                                                                               ││ ▒ compute 0.2 GiB  + headroom 0.8 GiB  ░ free 2.8 GiB   │
+│                                                                               ││ host RAM   0.2 GiB (token embeddings and buffers)       │
+│                                                                               ││                                                         │
+│                                                                               ││ context    40960 tokens                                 │
+│                                                                               ││ layers     all 48 on GPU                                │
+│                                                                               ││ KV cache   f16                                          │
+│                                                                               ││ runtime    llama.cpp                                    │
+│                                                                               ││ speed      128-231 tok/s estimated                      │
+│                                                                               ││ ! incomplete download?                                  │
+│                                                                               ││                                                         │
+│                                                                               ││ launch                                                  │
+│                                                                               ││ llama-server -m /home/ana/models/Qwen3-30B-A3B-Q4_K_M.gg│
+│                                                                               ││   uf -c 40960 -ngl 49 -fa on -np 1 --jinja              │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+╰───────────────────────────────────────────────────────────────────────────────╯╰─────────────────────────────────────────────────────────╯
+ ✗ the server did not start (exit status: 3); its log is /home/ana/.loadmaster/logs/up.log, and it says that another program has the port

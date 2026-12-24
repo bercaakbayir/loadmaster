@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+╭ loadmaster ────────────────────────────────────────────────────────── vvvvvv ╮
+│ GPU0 GeForce RTX 3090 … VRAM    ──────────────────  23.5 usable of 24.0 GiB  │
+│ RAM  host memory                ━━━━━─────────────  24.0 free of 32.0 GiB    │
+╰──────────────────────────────────────────── ctx auto  runtime auto  gpu auto ╯
+  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep
+╭ layers · qwen3-30b-a3b ───────────────────────── split chosen by the planner ╮
+│ ✓ everything on the GPU   speed 128-231 tok/s   ctx 40960  KV f16            │
+│                                                                              │
+│ ■ GPU0 GeForce RTX 3090 …━━━━━━━─  20.7 GiB of 23.5 GiB  · 48 layers + out   │
+│ ■ CPU  host RAM          ────────  0.2 GiB of 24.0 GiB  · 0 layers           │
+│                                                                              │
+│ layer map first layer top-left · the last layers go to the GPU first         │
+│    0 ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██    │
+│   23 ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██    │
+│   46 ██ ██                                                                   │
+│  out ██ output head                                                          │
+│      ■ GPU0  ░ CPU  ▀▀ attention on GPU, experts on CPU                      │
+│                                                                              │
+│ -ngl 49  (48 of 48 layers + output head)   --n-cpu-moe 0                     │
+│ llama-server -m /home/ana/models/Qwen3-30B-A3B-Q4_K_M.gguf -c 40960 -ngl 49  │
+│ + − layer to GPU / CPU   G all on GPU   C all on CPU                         │
+│ [ ] experts back to GPU / to CPU   0 planner's split   a add to models.lock  │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ ↑↓ model  a add to lock  ⏎ print & quit  ? keys
+
+100x30
+╭ loadmaster ────────────────────────────────────────────────────────────────────────────── vvvvvv ╮
+│ GPU0 GeForce RTX 3090 … VRAM    ━─────────────────────────────────────  23.5 usable of 24.0 GiB  │
+│ RAM  host memory                ━━━━━━━━━━────────────────────────────  24.0 free of 32.0 GiB    │
+╰──────────────────────────────────────────────────────────────── ctx auto  runtime auto  gpu auto ╯
+  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep
+╭ layers · qwen3-30b-a3b ───────────────────────────────────────────── split chosen by the planner ╮
+│ ✓ everything on the GPU   speed 128-231 tok/s   ctx 40960  KV f16                                │
+│                                                                                                  │
+│ ■ GPU0 GeForce RTX 3090 (prete…━━━━━━━━━━━━━━━━━━━───  20.7 GiB of 23.5 GiB  · 48 layers + out   │
+│ ■ CPU  host RAM                ──────────────────────  0.2 GiB of 24.0 GiB  · 0 layers           │
+│                                                                                                  │
+│ layer map first layer top-left · the last layers go to the GPU first                             │
+│    0 ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██   │
+│   30 ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██                                       │
+│  out ██ output head                                                                              │
+│      ■ GPU0  ░ CPU  ▀▀ attention on GPU, experts on CPU                                          │
+│                                                                                                  │
+│ -ngl 49  (48 of 48 layers + output head)   --n-cpu-moe 0                                         │
+│ llama-server -m /home/ana/models/Qwen3-30B-A3B-Q4_K_M.gguf -c 40960 -ngl 49 -fa on -np 1 --jinja │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│ + − layer to GPU / CPU   G all on GPU   C all on CPU   [ ] experts back to GPU / to CPU          │
+│ 0 planner's split   a add to models.lock   c copy                                                │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ ↑↓ model  a add to lock  ⏎ print & quit  ? keys
+
+140x40
+╭ loadmaster ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── vvvvvv ╮
+│ GPU0 GeForce RTX 3090 (pretend)    VRAM    ━───────────────────────────────────────  23.5 usable of 24.0 GiB · 936 GB/s                  │
+│ RAM  host memory                           ━━━━━━━━━━──────────────────────────────  24.0 free of 32.0 GiB                               │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep                                            ctx auto  runtime auto  gpu auto
+╭ layers · qwen3-30b-a3b ───────────────────────────────────────────────────────────────────────────────────── split chosen by the planner ╮
+│ ✓ everything on the GPU   speed 128-231 tok/s   ctx 40960  KV f16                                                                        │
+│                                                                                                                                          │
+│ ■ GPU0 GeForce RTX 3090 (prete…━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━──────  20.7 GiB of 23.5 GiB  · 48 layers + out               │
+│ ■ CPU  host RAM                ──────────────────────────────────────────────────  0.2 GiB of 24.0 GiB  · 0 layers                       │
+│                                                                                                                                          │
+│ layer map first layer top-left · the last layers go to the GPU first                                                                     │
+│    0 ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██                                     │
+│   32 ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██                                                                                     │
+│  out ██ output head                                                                                                                      │
+│      ■ GPU0  ░ CPU  ▀▀ attention on GPU, experts on CPU                                                                                  │
+│                                                                                                                                          │
+│ -ngl 49  (48 of 48 layers + output head)   --n-cpu-moe 0                                                                                 │
+│ llama-server -m /home/ana/models/Qwen3-30B-A3B-Q4_K_M.gguf -c 40960 -ngl 49 -fa on -np 1 --jinja                                         │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│ + − layer to GPU / CPU   G all on GPU   C all on CPU   [ ] experts back to GPU / to CPU   0 planner's split   a add to models.lock       │
+│ c copy                                                                                                                                   │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ ↑↓ model  a add to lock  ⏎ print & quit  ? keys

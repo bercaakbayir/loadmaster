@@ -14,7 +14,7 @@ fn with_model(dir: &Path) -> (App, String) {
 }
 
 /// The model as the server reports it while it answers.
-fn busy(name: &str) -> Value {
+pub(in crate::cmd::tui) fn busy(name: &str) -> Value {
     const GIB: u64 = 1 << 30;
     json!({
         "name": name, "state": "ready", "pid": 1, "port": 41001,
@@ -42,6 +42,47 @@ fn event(seq: u64, event: Event) -> Logged {
             .unwrap()
             .as_millis() as u64,
         event,
+    }
+}
+
+/// A running server that loaded the model and answered: fixed times, for the captures.
+pub(in crate::cmd::tui) fn answered(a: &mut App, name: &str) {
+    a.served_status(Ok(vec![busy(name)]));
+    a.served.reader = Some(9);
+    let at = |seq, event| Logged {
+        seq,
+        at_ms: 1_798_000_000_000 + seq * 1000,
+        event,
+    };
+    let share: Memory = serde_json::from_value(busy(name)["memory"].clone()).unwrap();
+    let model = name.to_owned();
+    for (i, e) in [
+        Event::Loading {
+            model: model.clone(),
+            cause: Cause::Request,
+            bytes: 6 << 30,
+        },
+        Event::Memory(share),
+        Event::Ready {
+            model: model.clone(),
+            took: Duration::from_millis(3200),
+        },
+        Event::Finished {
+            model,
+            end: loadmaster_serve::events::End::Complete(200),
+            measured: loadmaster_serve::metrics::traffic::Finished {
+                gen_tokens: Some(256),
+                prompt_tokens: Some(1200),
+                gen_tok_s: Some(41.2),
+                ttft: Some(Duration::from_millis(312)),
+            },
+            took: Duration::from_millis(6800),
+        },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        a.served_event(9, at(i as u64 + 1, e));
     }
 }
 

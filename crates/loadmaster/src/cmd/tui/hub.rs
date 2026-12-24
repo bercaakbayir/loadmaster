@@ -8,16 +8,35 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState};
 
-use super::super::suggest::{Found, Suggestion};
+use super::super::suggest::{self, Suggestion};
 use super::widgets::{self, bold, ctx_label, fg, g1, pal};
 use super::{App, Msg};
+
+/// What the screen shows of a finished search.
+pub(super) struct Found {
+    pub(super) results: Vec<Suggestion>,
+    pub(super) searched: usize,
+    pub(super) hw: String,
+    pub(super) rate_limited: bool,
+}
+
+impl From<suggest::Found> for Found {
+    fn from(f: suggest::Found) -> Self {
+        Found {
+            results: f.results,
+            searched: f.searched,
+            hw: f.hw,
+            rate_limited: f.rate_limited,
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct State {
     query: String,
     pub(super) editing: bool,
     /// The search running now: its id (older results are dropped) and start.
-    running: Option<(u64, Instant)>,
+    pub(super) running: Option<(u64, Instant)>,
     found: Option<Found>,
     error: Option<String>,
     table: TableState,
@@ -74,7 +93,9 @@ impl App {
         self.hub.error = None;
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let r = super::super::suggest::find(&args).map_err(|e| format!("{e:#}"));
+            let r = suggest::find(&args)
+                .map(Found::from)
+                .map_err(|e| format!("{e:#}"));
             let _ = tx.send(Msg::Hub(id, r));
         });
     }

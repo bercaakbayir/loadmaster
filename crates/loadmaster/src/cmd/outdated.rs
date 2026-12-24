@@ -78,12 +78,12 @@ pub(crate) struct Row {
     pub(crate) reason: Option<String>,
     /// The sha256 the lockfile (or the file on disk) has; several for a split model.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    locked_sha256: Vec<String>,
+    pub(crate) locked_sha256: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    upstream_sha256: Vec<String>,
+    pub(crate) upstream_sha256: Vec<String>,
     /// The upstream commit that was compared (Hub models).
     #[serde(skip_serializing_if = "Option::is_none")]
-    revision: Option<String>,
+    pub(crate) revision: Option<String>,
     /// `- ` and `+ ` lines, when the chat template changed.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) template_diff: Vec<String>,

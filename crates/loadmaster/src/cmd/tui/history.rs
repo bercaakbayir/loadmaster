@@ -405,11 +405,91 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use loadmaster_state::history::{Batch, Event, EventKind, Sample, Usage, record};
 
     use super::super::tests::{app, at_home, last_said, press, shows, small, wait, wait_for};
     use super::*;
+
+    /// Four days of two models at fixed times, for the captures. `open` shows one model.
+    pub(in crate::cmd::tui) fn sample(a: &mut App, names: [&str; 2], open: Option<&str>) {
+        // 2026-12-22 12:00 UTC.
+        const NOW: i64 = 1_797_940_800;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("state.db");
+        let state = StateArgs {
+            state_db: Some(file),
+        };
+        let mut db = state.open().unwrap();
+        for day in 0..4 {
+            for (i, model) in names.into_iter().enumerate() {
+                let n = (4 - day) as u64 * (i as u64 + 1);
+                let at = NOW - day * DAY - i as i64 * HOUR;
+                let sample = |model: &str| Sample {
+                    model: model.into(),
+                    memory_bytes: Some(1 << 30),
+                    gpu_memory_bytes: Some((3 + i as u64) << 30),
+                    cpu_percent: Some(50.0 + day as f64),
+                    gpu_percent: Some(80.0),
+                    planned_bytes: 6 << 30,
+                    tok_s: Some(40.0),
+                };
+                let batch = Batch {
+                    at,
+                    samples: vec![sample(model), sample(TOTAL)],
+                    usage: vec![Usage {
+                        model: model.into(),
+                        loaded_seconds: 600.0 * n as f64,
+                        requests: 7 * n,
+                        prompt_tokens: 12_340 * n,
+                        gen_tokens: 4000 * n,
+                        gen_seconds: 100.0 * n as f64,
+                        timed_tokens: 4000 * n,
+                        ttft_seconds: 0.7 * n as f64,
+                        ttft_count: 7 * n,
+                    }],
+                    events: vec![Event {
+                        at,
+                        model: model.into(),
+                        kind: EventKind::Load,
+                        load_ms: Some(2500),
+                        planned_bytes: Some(6 << 30),
+                    }],
+                };
+                record(&mut db, &batch).unwrap();
+            }
+        }
+        let (since, until) = (NOW - 7 * DAY, NOW);
+        a.history.open = open.map(str::to_owned);
+        a.history.data = Some(Ok(Data {
+            since,
+            until,
+            path: "/home/ana/.loadmaster/state.db".into(),
+            exists: true,
+            all: store::summaries(&db, since, until).unwrap(),
+            detail: open.map(|m| {
+                let step = step(since, until);
+                let periods = store::periods(&db, m, since, until, step).unwrap();
+                (
+                    m.to_owned(),
+                    periods,
+                    store::events(&db, m, since, until).unwrap(),
+                )
+            }),
+        }));
+    }
+
+    /// A range without any use, or no database at all.
+    pub(in crate::cmd::tui) fn nothing(a: &mut App, exists: bool) {
+        a.history.data = Some(Ok(Data {
+            since: 0,
+            until: 0,
+            path: "/home/ana/.loadmaster/state.db".into(),
+            exists,
+            all: Vec::new(),
+            detail: None,
+        }));
+    }
 
     #[test]
     fn usage_and_fingerprints_per_model_and_in_total() {

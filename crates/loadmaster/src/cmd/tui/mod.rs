@@ -280,7 +280,7 @@ enum Msg {
     EventsEnd(u64, Option<String>),
     /// What each loaded model's log says it allocated.
     Logs(std::collections::HashMap<String, super::report::llama_log::LoadLog>),
-    Hub(u64, Result<super::suggest::Found, String>),
+    Hub(u64, Result<hub::Found, String>),
     Quants(u64, Result<super::pull::Listing, String>),
     Prepared(u64, Result<Box<super::pull::Download>, String>),
     History(u64, Result<history::Data, String>),
@@ -1164,6 +1164,8 @@ fn short_path(path: &Path, w: usize) -> String {
     format!("…{end}")
 }
 
+#[cfg(all(test, unix))]
+mod captures;
 #[cfg(test)]
 mod tests;
 

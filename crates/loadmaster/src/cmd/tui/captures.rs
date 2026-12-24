@@ -1,0 +1,335 @@
+//! Every screen and dialog as text at three terminal sizes, as snapshots (ADR 0042). A
+//! change of a screen is a diff of its snapshot.
+
+use loadmaster_store::gc;
+
+use super::tests::{at_home, fake_hub, keys, press, screen_at, wait_for};
+use super::*;
+
+/// The smallest terminal that must read well, a common one, and a large one.
+pub(super) const SIZES: [(u16, u16); 3] = [(80, 24), (100, 30), (140, 40)];
+
+/// What differs between two runs, as fixed text of the same width: the version, the time of
+/// day, the spinner, and the home directory of the user who runs the tests.
+fn fixed(text: &str) -> String {
+    const SPIN: &str = "⣾⣽⣻⢿⡿⣟⣯⣷";
+    let version = format!("v{}", env!("CARGO_PKG_VERSION"));
+    let same = |c: char, n: usize| std::iter::repeat_n(c, n).collect::<String>();
+    let text = text.replace(&version, &same('v', version.len()));
+    let mut out: Vec<char> = text
+        .chars()
+        .map(|c| if SPIN.contains(c) { '⣾' } else { c })
+        .collect();
+    let digit = |c: char| c.is_ascii_digit();
+    for i in 0..out.len().saturating_sub(7) {
+        let at = &out[i..i + 8];
+        if at.iter().enumerate().all(|(k, &c)| match k {
+            2 | 5 => c == ':',
+            _ => digit(c),
+        }) {
+            out.splice(i..i + 8, "12:00:00".chars());
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// Draw the app at each size and compare with the snapshot `name`.
+#[track_caller]
+fn capture_with(name: &str, a: &mut App, clean: impl Fn(String) -> String) {
+    let mut all = String::new();
+    for (w, h) in SIZES {
+        let text = clean(fixed(&screen_at(a, w, h)));
+        all.push_str(&format!("{w}x{h}\n{text}\n\n"));
+    }
+    insta::assert_snapshot!(name, all);
+}
+
+#[track_caller]
+fn capture(name: &str, a: &mut App) {
+    capture_with(name, a, |s| s);
+}
+
+/// The app of the other tests, with its models under a path that is the same everywhere.
+fn app_in(pretend: &str, lock: PathBuf) -> App {
+    let mut a = super::tests::app_in(pretend, lock);
+    for m in &mut a.models.models {
+        let file = m.info.path.file_name().unwrap();
+        m.info.path = Path::new("/home/ana/models").join(file);
+    }
+    a.replan();
+    a
+}
+
+fn app(pretend: &str) -> App {
+    app_in(pretend, "/home/ana/desk/models.lock".into())
+}
+
+/// A lockfile with one model, open on the screen that serves it, under a fixed path.
+fn serving(dir: &Path) -> (App, String) {
+    let mut a = app_in("rtx 3090", dir.join("models.lock"));
+    press(&mut a, KeyCode::Char('a'));
+    press(&mut a, KeyCode::Char('2'));
+    a.toast = None;
+    let name = a.served_names()[0].clone();
+    a.lock_path = "/home/ana/desk/models.lock".into();
+    (a, name)
+}
+
+#[test]
+fn local_models() {
+    let mut a = app("rtx 3090");
+    capture("library", &mut a);
+    press(&mut a, KeyCode::Char('e'));
+    capture("library_explain", &mut a);
+    press(&mut a, KeyCode::Esc);
+    press(&mut a, KeyCode::Char('/'));
+    keys(&mut a, "8b");
+    capture("library_filter", &mut a);
+    press(&mut a, KeyCode::Esc);
+    press(&mut a, KeyCode::Char(' '));
+    press(&mut a, KeyCode::Char(' '));
+    capture("library_marked", &mut a);
+    press(&mut a, KeyCode::Char('P'));
+    capture("library_set", &mut a);
+
+    // A context that the models are not trained for, a model that is too large, and a
+    // machine with two GPUs.
+    let mut a = app("rtx 3090");
+    a.settings.ctx = CTXS.len() - 2;
+    a.replan();
+    capture("library_no_plan", &mut a);
+    capture("library_no_fit", &mut app("m1 8gb"));
+    capture("library_two_gpus", &mut app("2x rtx 3090"));
+
+    let mut a = app("rtx 3090");
+    a.models_replace(Vec::new(), Vec::new(), None);
+    capture("library_empty", &mut a);
+}
+
+#[test]
+fn the_layer_map() {
+    let mut a = app("rtx 3090");
+    press(&mut a, KeyCode::Char('4'));
+    capture("layers", &mut a);
+    for _ in 0..10 {
+        press(&mut a, KeyCode::Char('-'));
+    }
+    press(&mut a, KeyCode::Char(']'));
+    a.toast = None;
+    capture("layers_by_hand", &mut a);
+}
+
+#[test]
+fn the_clean_up() {
+    use crate::cmd::outdated::{Row, Status};
+    let mut a = app("rtx 3090");
+    press(&mut a, KeyCode::Char('6'));
+    capture("cleanup_empty", &mut a);
+    let row = |name: &str, status, template_diff: &[&str]| Row {
+        name: name.into(),
+        source: format!("hf://bartowski/{name}-GGUF/{name}-Q4_K_M.gguf"),
+        status,
+        reason: None,
+        locked_sha256: vec!["a".repeat(64)],
+        upstream_sha256: vec!["b".repeat(64)],
+        revision: Some("0123456789abcdef".into()),
+        template_diff: template_diff.iter().map(|s| (*s).to_owned()).collect(),
+    };
+    a.upkeep_outdated(vec![
+        row(
+            "qwen3-8b",
+            Status::TemplateChanged,
+            &["- {% if tools %}", "+ {% if tools is defined %}"],
+        ),
+        row("qwen3-30b-a3b", Status::Unchanged, &[]),
+    ]);
+    let copy = |path: &str, store, keep| gc::Copy {
+        path: path.into(),
+        real: path.into(),
+        store,
+        model: "qwen3-8b".into(),
+        keep,
+    };
+    a.upkeep_duplicates(gc::Report {
+        duplicates: vec![gc::Group {
+            sha256: "c".repeat(64),
+            size_bytes: 5 << 30,
+            wasted_bytes: 5 << 30,
+            copies: vec![
+                copy(
+                    "/home/ana/.cache/huggingface/hub/models--bartowski--Qwen3-8B-GGUF/snapshots/0123456789abcdef0123456789abcdef01234567/Qwen3-8B-Q4_K_M.gguf",
+                    gc::Store::Hf,
+                    true,
+                ),
+                copy(
+                    "/home/ana/.lmstudio/models/bartowski/Qwen3-8B-GGUF/Qwen3-8B-Q4_K_M.gguf",
+                    gc::Store::LmStudio,
+                    false,
+                ),
+            ],
+        }],
+        wasted_bytes: 5 << 30,
+        unreadable: Vec::new(),
+    });
+    press(&mut a, KeyCode::Down);
+    press(&mut a, KeyCode::Char(' '));
+    a.toast = None;
+    capture("cleanup", &mut a);
+    press(&mut a, KeyCode::Char('D'));
+    capture("cleanup_question", &mut a);
+}
+
+#[test]
+fn the_search() {
+    use crate::cmd::suggest::Suggestion;
+    let mut a = app("rtx 3090");
+    press(&mut a, KeyCode::Char('3'));
+    capture("find_empty", &mut a);
+    press(&mut a, KeyCode::Char('/'));
+    keys(&mut a, "qwen coder");
+    capture("find_typing", &mut a);
+    press(&mut a, KeyCode::Esc);
+    let hit = |repo: &str, fit, gib: u64| Suggestion {
+        repo: repo.into(),
+        params: Some(gib * 1_700_000_000),
+        kind: "chat",
+        quant: "Q4_K_M".into(),
+        file: Some("model-Q4_K_M.gguf".into()),
+        size_bytes: gib << 30,
+        fit,
+        ctx: 32768,
+        gpu_bytes: (gib + 2) << 30,
+        short_by: None,
+        exact: gib > 10,
+        tok_s_x10: Some((410, 580)),
+        plan: format!("loadmaster plan hf://{repo}"),
+        rank: 0,
+    };
+    a.hub.running = Some((7, Instant::now()));
+    a.hub_done(
+        7,
+        Ok(hub::Found {
+            results: vec![
+                hit("bartowski/Qwen3-30B-A3B-GGUF", "gpu", 17),
+                hit("unsloth/Qwen3-Coder-30B-A3B-Instruct-1M-GGUF", "gpu", 18),
+                hit("Qwen/Qwen3-8B-GGUF", "gpu", 5),
+                hit("ggml-org/gpt-oss-120b-GGUF", "offload", 60),
+            ],
+            searched: 40,
+            hw: "RTX 3090 (22.8 GiB usable)".into(),
+            rate_limited: true,
+        }),
+    );
+    capture("find_results", &mut a);
+}
+
+#[test]
+fn the_quants_and_the_question_before_a_download() {
+    let hub = |_: &Path| {
+        let file = |f: &str| fake_hub::fixture(f);
+        let mut hub = fake_hub::Hub::default();
+        hub.repos.insert(
+            "fx/qwen3-8b-GGUF".into(),
+            fake_hub::Repo {
+                files: vec![(
+                    "Qwen3-8B-Q4_K_M.gguf".into(),
+                    file("qwen3-8b/Qwen3-8B-Q4_K_M.gguf"),
+                )],
+                ..Default::default()
+            },
+        );
+        vec![("HF_ENDPOINT", fake_hub::serve(hub).0)]
+    };
+    at_home(
+        "captures::the_quants_and_the_question_before_a_download",
+        hub,
+        |home| {
+            let mut a = app("rtx 3090");
+            a.get_open("hf://fx/qwen3-8b-GGUF".into());
+            wait_for(&mut a, "← recommended");
+            // Until the second list, which the first plan asked for.
+            capture("find_quants", &mut a);
+            press(&mut a, KeyCode::Enter);
+            wait_for(&mut a, "download it?");
+            let home = home.display().to_string();
+            capture_with("find_question", &mut a, |s| {
+                // The home and the free space are of this machine.
+                let cut = |l: &str| match (l.find("to  "), l.find("disk  ")) {
+                    (Some(i), _) | (_, Some(i)) if l.contains(&home) || l.contains(" free, ") => {
+                        format!("{}<of this machine>", &l[..i + 9])
+                    }
+                    _ => l.to_owned(),
+                };
+                s.lines().map(cut).collect::<Vec<_>>().join("\n")
+            });
+        },
+    );
+}
+
+#[test]
+fn the_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app_in("rtx 3090", dir.path().join("none"));
+    a.lock_path = "/home/ana/desk/models.lock".into();
+    press(&mut a, KeyCode::Char('2'));
+    capture("serve_no_lockfile", &mut a);
+
+    let (mut a, name) = serving(dir.path());
+    a.served_status(Err("refused".into()));
+    capture("serve_stopped", &mut a);
+    served::tests::answered(&mut a, &name);
+    capture("serve", &mut a);
+    press(&mut a, KeyCode::Char('v'));
+    capture("serve_memory", &mut a);
+    press(&mut a, KeyCode::Char('v'));
+    capture("serve_entry", &mut a);
+    press(&mut a, KeyCode::Char('d'));
+    capture("serve_question", &mut a);
+}
+
+#[test]
+fn the_history() {
+    let mut a = app("rtx 3090");
+    press(&mut a, KeyCode::Char('5'));
+    history::tests::nothing(&mut a, false);
+    capture("history_no_database", &mut a);
+    history::tests::nothing(&mut a, true);
+    capture("history_unused", &mut a);
+    let names = ["qwen3-30b-a3b", "qwen3-8b"];
+    history::tests::sample(&mut a, names, None);
+    press(&mut a, KeyCode::Down);
+    capture("history", &mut a);
+    history::tests::sample(&mut a, names, Some("qwen3-8b"));
+    capture("history_model", &mut a);
+}
+
+#[test]
+fn what_opens_over_a_screen() {
+    let mut a = app("rtx 3090");
+    press(&mut a, KeyCode::Char('?'));
+    capture("keys", &mut a);
+    press(&mut a, KeyCode::Esc);
+    a.say("added qwen3-8b (ctx 40960, 9.2 GiB) to /home/ana/desk/models.lock");
+    a.warn("the server did not start (exit status: 3); its log is /home/ana/.loadmaster/logs/up.log, and it says that another program has the port");
+    capture("message", &mut a);
+    press(&mut a, KeyCode::Char('m'));
+    capture("messages", &mut a);
+    press(&mut a, KeyCode::Esc);
+    a.toast = None;
+    a.dialog = Some(Dialog::GroupName {
+        text: "desk".into(),
+    });
+    a.lock_path = "/home/ana/desk/models.lock".into();
+    capture("group_name", &mut a);
+    a.dialog = Some(Dialog::pick(
+        "start the server with",
+        vec![
+            ("every model on its first request".into(), Act::Start(None)),
+            (
+                "group desk: load qwen3-30b-a3b, qwen3-8b together".into(),
+                Act::Start(Some("desk".into())),
+            ),
+        ],
+    ));
+    capture("pick", &mut a);
+}

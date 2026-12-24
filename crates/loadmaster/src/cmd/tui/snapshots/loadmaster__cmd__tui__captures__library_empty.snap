@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+╭ loadmaster ────────────────────────────────────────────────────────── vvvvvv ╮
+│ GPU0 GeForce RTX 3090 … VRAM    ──────────────────  23.5 usable of 24.0 GiB  │
+│ RAM  host memory                ━━━━━─────────────  24.0 free of 32.0 GiB    │
+╰──────────────────────────────────────────── ctx auto  runtime auto  gpu auto ╯
+  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep
+╭ models · 0 of 0 ──────────────────────────────────────── sort fit · show all ╮
+│                                                                              │
+│  No local models found.                                                      │
+│  Looked in the HF cache, Ollama, LM Studio and --path directories.           │
+│  Press 3 to find models on the Hub that fit this machine.                    │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭ plan ────────────────────────────────────────────────────────────────────────╮
+│ nothing selected                                                             │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ a add to lock  e explain  ←→ ctx  b bench  Space mark  P plan set  ? keys
+
+100x30
+╭ loadmaster ────────────────────────────────────────────────────────────────────────────── vvvvvv ╮
+│ GPU0 GeForce RTX 3090 … VRAM    ━─────────────────────────────────────  23.5 usable of 24.0 GiB  │
+│ RAM  host memory                ━━━━━━━━━━────────────────────────────  24.0 free of 32.0 GiB    │
+╰──────────────────────────────────────────────────────────────── ctx auto  runtime auto  gpu auto ╯
+  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep
+╭ models · 0 of 0 ──────────────────────────────────────────────────────────── sort fit · show all ╮
+│                                                                                                  │
+│  No local models found.                                                                          │
+│  Looked in the HF cache, Ollama, LM Studio and --path directories.                               │
+│  Press 3 to find models on the Hub that fit this machine.                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭ plan ────────────────────────────────────────────────────────────────────────────────────────────╮
+│ nothing selected                                                                                 │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ a add to lock  e explain  ←→ ctx  b bench  Space mark  P plan set  / filter  p layers  ? keys
+
+140x40
+╭ loadmaster ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── vvvvvv ╮
+│ GPU0 GeForce RTX 3090 (pretend)    VRAM    ━───────────────────────────────────────  23.5 usable of 24.0 GiB · 936 GB/s                  │
+│ RAM  host memory                           ━━━━━━━━━━──────────────────────────────  24.0 free of 32.0 GiB                               │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+  1 Models   2 Served   3 Hub   4 Layers   5 History   6 Upkeep                                            ctx auto  runtime auto  gpu auto
+╭ models · 0 of 0 ───────────────────────────────────────── sort fit · show all ╮╭ plan ───────────────────────────────────────────────────╮
+│                                                                               ││ nothing selected                                        │
+│  No local models found.                                                       ││                                                         │
+│  Looked in the HF cache, Ollama, LM Studio and --path directories.            ││                                                         │
+│  Press 3 to find models on the Hub that fit this machine.                     ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+╰───────────────────────────────────────────────────────────────────────────────╯╰─────────────────────────────────────────────────────────╯
+ a add to lock  e explain  ←→ ctx  b bench  Space mark  P plan set  / filter  ⏎ print & quit  p layers  c copy cmd  s sort  f show  ? keys

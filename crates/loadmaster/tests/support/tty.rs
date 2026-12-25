@@ -311,6 +311,14 @@ impl Tty {
         self.wait_until(text, |s| s.contains(text))
     }
 
+    /// Wait until the screen has each of `words`. The program draws in parts, so the first word
+    /// can be there before the others.
+    #[track_caller]
+    pub fn wait_for_all(&mut self, words: &[&str]) -> String {
+        let text = words.join("`, `");
+        self.wait_until(&text, |s| words.iter().all(|w| s.contains(w)))
+    }
+
     #[track_caller]
     pub fn wait_until(&mut self, text: &str, done: impl Fn(&str) -> bool) -> String {
         let start = Instant::now();

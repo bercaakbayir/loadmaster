@@ -152,9 +152,8 @@ fn a_new_user_serves_a_model_with_the_keys_on_the_screen() {
     press_shown(&mut t, "Enter load", "\r");
     t.wait_for("● ready");
     // The address on the screen answers with the name on the screen.
-    let screen = t.wait_for(&format!("http://{}/v1", m.listen));
     let name = "qwen3-8b-q4_k_m";
-    assert!(screen.contains(name), "{screen}");
+    t.wait_for_all(&[&format!("http://{}/v1", m.listen), name]);
     let r = reqwest::blocking::Client::new()
         .post(format!("http://{}/v1/chat/completions", m.listen))
         .json(&serde_json::json!({"model": name, "messages": [{"role": "user", "content": "Hi"}]}))
@@ -207,20 +206,12 @@ fn one_model_is_found_tested_served_and_compared_and_an_unused_one_goes() {
     t.wait_for("No model on this machine yet");
     press_shown(&mut t, "Press 1 for Find", "1");
     // Find opens with the models that run here and their scores: no key, no search.
-    let found = t.wait_for("2 of 2 repos");
-    assert!(
-        found.contains("SCORE") && found.contains("capability") && found.contains("GiB free"),
-        "{found}"
-    );
+    t.wait_for_all(&["2 of 2 repos", "SCORE", "capability", "GiB free"]);
     for _ in 0..2 {
         press_shown(&mut t, "Enter quants", "\r");
         t.wait_for("← recommended");
         press_shown(&mut t, "Enter download", "\r");
-        let question = t.wait_for("download it?");
-        assert!(
-            question.contains("GiB free,") && question.contains("after it"),
-            "{question}"
-        );
+        t.wait_for_all(&["download it?", "GiB free,", "after it"]);
         press_shown(&mut t, "y yes", "y");
         t.wait_for("← recommended, on disk");
         press_shown(&mut t, "Esc back", "\x1b");
@@ -235,10 +226,7 @@ fn one_model_is_found_tested_served_and_compared_and_an_unused_one_goes() {
     press_shown(&mut t, "t test", "t");
     t.wait_for("test the model?");
     press_shown(&mut t, "y yes", "y");
-    let result = t.wait_for("verdict: ");
-    for part in ["load", "speed", "tools   pass", "output  pass"] {
-        assert!(result.contains(part), "{result}");
-    }
+    t.wait_for_all(&["verdict: ", "load", "speed", "tools   pass", "output  pass"]);
     press_shown(&mut t, "Esc close", "\x1b");
     t.wait_until("the result is closed", |s| !s.contains("Esc close"));
 
@@ -280,11 +268,13 @@ fn one_model_is_found_tested_served_and_compared_and_an_unused_one_goes() {
     t.wait_for("2 of 2");
     t.send("\x1b[H \x1b[B ");
     press_shown(&mut t, "C compare the marked", "C");
-    let compare = t.wait_for("further out is better");
-    for text in ["compare · 2 models", "pass 7/7", "tool calls", "capability"] {
-        assert!(compare.contains(text), "no {text} in:\n{compare}");
-    }
-    assert!(compare.contains("not tested: tool calls"), "{compare}");
+    t.wait_for_all(&[
+        "further out is better",
+        "compare · 2 models",
+        "pass 7/7",
+        "capability",
+        "not tested: tool calls",
+    ]);
     press_shown(&mut t, "Esc back", "\x1b");
 
     // Clean: only the model without a request is in the list of the unused ones, and it goes.
@@ -297,8 +287,7 @@ fn one_model_is_found_tested_served_and_compared_and_an_unused_one_goes() {
         .join(small);
     assert!(file.exists());
     press_shown(&mut t, "D remove", "D");
-    let question = t.wait_for("remove these files?");
-    assert!(question.contains(small), "{question}");
+    t.wait_for_all(&["remove these files?", small]);
     press_shown(&mut t, "y yes", "y");
     t.wait_for("0 of 1");
     assert!(!file.exists());
@@ -331,12 +320,13 @@ fn a_server_from_another_terminal_shows_and_its_curl_line_works() {
     t.send("3");
     t.wait_for("● serving");
     t.wait_for(&format!("http://{}/v1", m.listen));
-    let screen = t.wait_for("○ idle");
-    let row = screen.lines().find(|l| l.contains("○ idle")).unwrap();
-    assert!(
-        row.contains("qwen3-8b-q4_k_m") && row.contains("chat") && row.contains("○ idle"),
-        "{screen}"
-    );
+    t.wait_until("the row of the model", |s| {
+        s.lines().any(|l| {
+            ["○ idle", "qwen3-8b-q4_k_m", "chat"]
+                .iter()
+                .all(|w| l.contains(w))
+        })
+    });
     press_shown(&mut t, "c copy curl", "c");
     t.wait_for("copied");
     let line = std::fs::read_to_string(m.home().join("clipboard")).unwrap();
@@ -389,12 +379,7 @@ fn an_unused_model_leaves_the_hugging_face_cache_and_a_locked_one_stays() {
         s.lines().any(|l| l.contains('▌') && l.contains("0.8B"))
     });
     press_shown(&mut t, "D remove", "D");
-    // The terminal can have a part of the question only.
-    t.wait_until("the whole question", |s| {
-        ["remove these files?", "frees", "There is no undo"]
-            .iter()
-            .all(|w| s.contains(w))
-    });
+    t.wait_for_all(&["remove these files?", "frees", "There is no undo"]);
     assert!(link.exists());
     press_shown(&mut t, "y yes", "y");
     t.wait_for("1 of 1");

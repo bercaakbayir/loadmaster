@@ -131,98 +131,6 @@ pub(super) fn identical(a: &mut App) {
     });
 }
 
-/// What a search found: a mixture of experts, one that was measured, one that the disk has no
-/// room for and that is partly on the CPU, and one that hears.
-pub(super) fn found() -> Vec<crate::cmd::suggest::Repo> {
-    use crate::cmd::disk_fit::DiskFit;
-    use crate::cmd::plan::RepoRow;
-    use crate::cmd::suggest::{Quant, Repo};
-    use loadmaster_plan::score::Inputs;
-    use loadmaster_plan::speed::Source;
-    let hit = |id: &str, kind, fit, gib: u64| {
-        let params = gib * 1_700_000_000;
-        let active = (gib > 10).then_some(params / 9);
-        let measured = gib == 5;
-        let speed_source = if measured {
-            Source::Measured
-        } else {
-            Source::Estimated
-        };
-        let tok_s_x10 = Some(if measured { (612, 612) } else { (410, 580) });
-        let quant = |name: &str, bits_x100: u32, size_bytes: u64| Quant {
-            row: RepoRow {
-                quant: name.into(),
-                file: format!("model-{name}.gguf"),
-                size_bytes,
-                fit,
-                ctx: 32768,
-                kv: None,
-                gpu_bytes: size_bytes + (2 << 30),
-                short_by: None,
-                exact: gib > 10,
-                tok_s_x10,
-                short_tok_s_x10: tok_s_x10,
-                speed_source,
-                limit: None,
-                params_active: active,
-                n_cpu_moe: None,
-                memory_bytes: size_bytes,
-                files: Vec::new(),
-                rated: Some(Inputs {
-                    full_gpu: fit == "gpu",
-                    gpu_share_pct: if fit == "gpu" { 100 } else { 35 },
-                    needed_bytes: size_bytes + (2 << 30),
-                    budget_bytes: if fit == "gpu" { 24 << 30 } else { 90 << 30 },
-                    fills_budget: false,
-                    tok_s_x10,
-                    speed_at: Some(4096),
-                    speed_source,
-                    ctx: 32768,
-                    embedding: false,
-                    params,
-                    params_active: active,
-                    bits_x100,
-                }),
-            },
-            disk: DiskFit {
-                need: size_bytes,
-                free: Some(40 << 30),
-                fits: Some(size_bytes <= 40 << 30),
-            },
-            change: None,
-        };
-        Repo {
-            id: id.into(),
-            params: Some(params),
-            kind,
-            gguf: true,
-            rank: 0,
-            quants: vec![
-                quant("Q2_K", 250, (gib << 30) * 6 / 10),
-                quant("Q4_K_M", 468, gib << 30),
-            ],
-        }
-    };
-    vec![
-        hit("bartowski/Qwen3-30B-A3B-GGUF", "chat", "gpu", 17),
-        hit(
-            "unsloth/Qwen3-Coder-30B-A3B-Instruct-1M-GGUF",
-            "chat",
-            "gpu",
-            18,
-        ),
-        hit("Qwen/Qwen3-8B-GGUF", "chat", "gpu", 5),
-        hit("ggml-org/gpt-oss-120b-GGUF", "chat", "offload", 70),
-        hit("ggml-org/ultravox-4b-GGUF", "audio", "gpu", 2),
-    ]
-}
-
-pub(super) fn results(a: &mut App) {
-    let mut answer = hub::tests::answer(found(), 40);
-    answer.rate_limited = true;
-    hub::tests::ended(a, answer);
-}
-
 #[test]
 fn local_models() {
     let mut a = app("rtx 3090");
@@ -351,7 +259,7 @@ fn the_search() {
     keys(&mut a, "qwen coder");
     capture("find_typing", &mut a);
     press(&mut a, KeyCode::Esc);
-    results(&mut a);
+    hub::tests::results(&mut a);
     capture("find_results", &mut a);
     press(&mut a, KeyCode::Down);
     press(&mut a, KeyCode::Down);

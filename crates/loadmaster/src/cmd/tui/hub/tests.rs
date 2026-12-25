@@ -1,7 +1,7 @@
 //! Find against a Hub of this process.
 
 use super::super::tests::fake_hub::{self, Hub, Repo as Stored, fixture};
-use super::super::tests::{app, at_home, last_said, model, press, screen, shows, wait, wait_for};
+use super::super::tests::{app, at_home, last_said, model, press, screen, shows, wait};
 use super::*;
 
 /// `i` on a model of the Library: lighter and stronger ones, and Esc goes back to it.
@@ -40,10 +40,12 @@ fn a_model_of_the_library_finds_its_alternatives() {
         press(&mut a, KeyCode::Char('i'));
         assert_eq!(a.screen, Screen::Find);
         shows(&mut a, &["lighter and stronger models than", "gemma-3-12b"]);
-        wait_for(&mut a, "GiB of memory,");
+        // The first model shows before the search ends, and the given one is known at its end.
+        loaded(&mut a);
         shows(
             &mut a,
             &[
+                "GiB of memory,",
                 "11.8B parameters",
                 "Qwen/Qwen3-8B-GGUF",
                 "lighter",
@@ -55,7 +57,9 @@ fn a_model_of_the_library_finds_its_alternatives() {
         assert_eq!(a.screen, Screen::Library);
         // The popular models come now, without the first one of the Library.
         press(&mut a, KeyCode::Char('1'));
-        wait_for(&mut a, "3 shown · 3 read");
+        a.tick();
+        loaded(&mut a);
+        shows(&mut a, &["3 shown · 3 read"]);
         // They are still there after the alternatives to a model.
         press(&mut a, KeyCode::Char('2'));
         press(&mut a, KeyCode::Char('i'));
@@ -66,6 +70,99 @@ fn a_model_of_the_library_finds_its_alternatives() {
         assert!(a.hub.running.is_none());
         shows(&mut a, &["3 shown · 3 read"]);
     });
+}
+
+/// What a search found: a mixture of experts, one that was measured, one that the disk has no
+/// room for and that is partly on the CPU, and one that hears.
+fn found() -> Vec<crate::cmd::suggest::Repo> {
+    use crate::cmd::disk_fit::DiskFit;
+    use crate::cmd::plan::RepoRow;
+    use crate::cmd::suggest::{Quant, Repo};
+    use loadmaster_plan::score::Inputs;
+    use loadmaster_plan::speed::Source;
+    let hit = |id: &str, kind, fit, gib: u64| {
+        let params = gib * 1_700_000_000;
+        let active = (gib > 10).then_some(params / 9);
+        let measured = gib == 5;
+        let speed_source = if measured {
+            Source::Measured
+        } else {
+            Source::Estimated
+        };
+        let tok_s_x10 = Some(if measured { (612, 612) } else { (410, 580) });
+        let quant = |name: &str, bits_x100: u32, size_bytes: u64| Quant {
+            row: RepoRow {
+                quant: name.into(),
+                file: format!("model-{name}.gguf"),
+                size_bytes,
+                fit,
+                ctx: 32768,
+                kv: None,
+                gpu_bytes: size_bytes + (2 << 30),
+                short_by: None,
+                exact: gib > 10,
+                tok_s_x10,
+                short_tok_s_x10: tok_s_x10,
+                speed_source,
+                limit: None,
+                params_active: active,
+                n_cpu_moe: None,
+                memory_bytes: size_bytes,
+                files: Vec::new(),
+                rated: Some(Inputs {
+                    full_gpu: fit == "gpu",
+                    gpu_share_pct: if fit == "gpu" { 100 } else { 35 },
+                    needed_bytes: size_bytes + (2 << 30),
+                    budget_bytes: if fit == "gpu" { 24 << 30 } else { 90 << 30 },
+                    fills_budget: false,
+                    tok_s_x10,
+                    speed_at: Some(4096),
+                    speed_source,
+                    ctx: 32768,
+                    embedding: false,
+                    params,
+                    params_active: active,
+                    bits_x100,
+                }),
+            },
+            disk: DiskFit {
+                need: size_bytes,
+                free: Some(40 << 30),
+                fits: Some(size_bytes <= 40 << 30),
+            },
+            change: None,
+        };
+        Repo {
+            id: id.into(),
+            params: Some(params),
+            kind,
+            gguf: true,
+            rank: 0,
+            quants: vec![
+                quant("Q2_K", 250, (gib << 30) * 6 / 10),
+                quant("Q4_K_M", 468, gib << 30),
+            ],
+        }
+    };
+    vec![
+        hit("bartowski/Qwen3-30B-A3B-GGUF", "chat", "gpu", 17),
+        hit(
+            "unsloth/Qwen3-Coder-30B-A3B-Instruct-1M-GGUF",
+            "chat",
+            "gpu",
+            18,
+        ),
+        hit("Qwen/Qwen3-8B-GGUF", "chat", "gpu", 5),
+        hit("ggml-org/gpt-oss-120b-GGUF", "chat", "offload", 70),
+        hit("ggml-org/ultravox-4b-GGUF", "audio", "gpu", 2),
+    ]
+}
+
+/// The answer to a search, with the models of [`found`].
+pub(in super::super) fn results(a: &mut App) {
+    let mut answer = answer(found(), 40);
+    answer.rate_limited = true;
+    ended(a, answer);
 }
 
 /// Three models of known publishers.
@@ -399,7 +496,7 @@ fn k_stops_the_search_and_exl3_starts_none() {
 #[test]
 fn each_model_shows_when_its_header_is_read() {
     let mut a = app("rtx 3090");
-    let of = super::super::captures::found();
+    let of = found();
     let add = |a: &mut App, id: u64, i: usize| {
         a.hub_repo(id, &of[i].id, Some(of[i].clone()));
         a.tick();
@@ -450,7 +547,7 @@ fn each_model_shows_when_its_header_is_read() {
 fn the_filters_that_hide_models_search_nothing() {
     let mut a = app("rtx 3090");
     press(&mut a, KeyCode::Char('1'));
-    super::super::captures::results(&mut a);
+    results(&mut a);
     a.tick();
     let short = |a: &App| -> Vec<String> {
         let mut names: Vec<String> = a
@@ -728,7 +825,7 @@ fn a_short_first_list_reads_more_by_itself() {
         |_| {
             let mut a = app("rtx 3090");
             press(&mut a, KeyCode::Char('1'));
-            let mut few = answer(super::super::captures::found(), 80);
+            let mut few = answer(found(), 80);
             few.more = true;
             ended(&mut a, few);
             let search = a.hub.search.as_ref().unwrap();

@@ -1,7 +1,8 @@
 //! Every feature of the TUI before ADR 0042 is still there. The table of the ADR says where
 //! each went; this test presses the key that the table has for it, and checks what it does.
 
-use super::captures::{changed, identical, results};
+use super::captures::{changed, identical};
+use super::hub::tests::results;
 use super::tests::{app, app_in, at_home, last_said, press, screen, shows};
 use super::*;
 

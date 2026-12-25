@@ -213,10 +213,23 @@ pub fn ollama_notes(remote: &loadmaster_store::remote_ollama::Remote) {
     }
 }
 
+/// A unit test must not use the real Hub, nor write to the home of the user. `at_home` in the
+/// tests of the TUI gives it both.
+#[cfg(test)]
+pub(crate) fn only_a_fake_hub() {
+    let has = |k: &str| std::env::var_os(k).is_some();
+    assert!(
+        has("HF_ENDPOINT") && has("LOADMASTER_HOME"),
+        "this test uses the real Hub: run it with `at_home`"
+    );
+}
+
 /// The Hub client: `$HF_ENDPOINT`, a token from `$HF_TOKEN` or the `huggingface-cli login`
 /// file, and the header cache under the state directory.
 pub fn hub(offline: bool) -> loadmaster_store::remote::Hub {
     use loadmaster_store::remote::{DEFAULT_ENDPOINT, Hub};
+    #[cfg(test)]
+    only_a_fake_hub();
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     let endpoint = env("HF_ENDPOINT").unwrap_or_else(|| DEFAULT_ENDPOINT.into());
     let token = env("HF_TOKEN").or_else(|| {

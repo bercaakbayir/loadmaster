@@ -145,16 +145,24 @@ pub(super) fn check(name: &str, a: &mut App) {
         ..Config::default()
     });
     let over = a.dialog.is_some() || a.overlay.is_some();
+    let filters = !over && a.hub.panel.is_some();
     let a = RefCell::new(a);
     let sizes = (60u16..=200, 16u16..=50);
     let result = runner.run(&sizes, |(w, h)| {
         let mut g = grid(&mut a.borrow_mut(), w, h);
-        if over {
+        if over || filters {
             // Only the panel in the middle: it cuts what is behind it.
             let (x, y) = (usize::from(w / 2), usize::from(h / 2));
+            let titled = |p: &Panel| {
+                let title: String = g[p.top][p.left..p.right].iter().collect();
+                title.contains(" filters ")
+            };
             let panel = panels(&g)
                 .into_iter()
-                .filter(|p| (p.left..=p.right).contains(&x) && (p.top..=p.bottom).contains(&y))
+                .filter(|p| match filters {
+                    true => titled(p),
+                    false => (p.left..=p.right).contains(&x) && (p.top..=p.bottom).contains(&y),
+                })
                 .find(|p| {
                     let line = |y: usize| &g[y][p.left + 1..p.right];
                     let whole = !line(p.top).contains(&'│') && !line(p.bottom).contains(&'│');

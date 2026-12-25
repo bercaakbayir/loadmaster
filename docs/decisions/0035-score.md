@@ -38,9 +38,14 @@ platform's `log2` may differ in the last bit.
 - **vLLM** fills its memory with KV cache by design, so its free share is not judged.
 - **The quant to recommend** is the largest within 2 points of the best score of the model.
   Quants all on the GPU that reach 5 tok/s go first, as before.
-- **`suggest`** plans in fixed batches, biggest model first, and stops when no model of the next
-  size can reach the score of the last row. Batches make the answer independent of which
-  download ends first.
+- **`suggest`** plans every candidate, in the order of the Hub, and then sorts. So the answer does not
+  depend on which download ends first. (Amended on 2026-12-25. Before, it planned the biggest
+  models first and stopped early. Headers are cheap to read now (ADR 0014), and the filters need
+  the small models too.)
+- **Filters** (added on 2026-12-25): `--kind all`, `--size`, `--fit gpu|offload`, `--moe`,
+  `--min-tok-s` and `--quants`. They hide rows after the plan and never change a score. The size
+  classes are 4B, 12B and 30B parameters, our choice: about what 4, 8 to 12 and 24 GB of memory
+  hold at 4 bits. The speed is the middle of the estimate, or the measured one.
 
 ## Where the constants come from
 

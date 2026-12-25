@@ -44,6 +44,8 @@ pub struct Hub {
     pub stall: bool,
     /// After this many searches, every other one gets a 503.
     pub searches: Option<usize>,
+    /// Models on one page of a search, with a link to the next page. `None`: all on one.
+    pub page: Option<usize>,
 }
 
 impl Hub {
@@ -59,7 +61,7 @@ fn respond(mut stream: std::net::TcpStream, hub: &Hub) {
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
     let target = line.split_whitespace().nth(1).unwrap_or("/").to_owned();
-    let (mut range, mut auth) = (None, None);
+    let (mut range, mut auth, mut host) = (None, None, String::new());
     loop {
         let mut h = String::new();
         if reader.read_line(&mut h).unwrap() == 0 || h == "\r\n" {
@@ -68,6 +70,7 @@ fn respond(mut stream: std::net::TcpStream, hub: &Hub) {
         let (k, v) = h.split_once(':').unwrap_or((&h, ""));
         match k.to_ascii_lowercase().as_str() {
             "range" => range = Some(v.trim().to_owned()),
+            "host" => host = v.trim().to_owned(),
             "authorization" => auth = Some(v.trim().to_owned()),
             _ => {}
         }
@@ -76,11 +79,13 @@ fn respond(mut stream: std::net::TcpStream, hub: &Hub) {
         .lock()
         .unwrap()
         .push(format!("{target} {}", range.as_deref().unwrap_or("-")));
+    let link = std::cell::RefCell::new(String::new());
     // `sent` bytes of a body that claims to be `body.len()` long: a cut connection.
     let mut send = |status: &str, body: &[u8], sent: usize| {
         let _ = write!(
             stream,
-            "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+            "HTTP/1.1 {status}\r\n{}content-length: {}\r\nconnection: close\r\n\r\n",
+            link.borrow(),
             body.len()
         );
         let _ = stream.write_all(&body[..sent]);
@@ -102,6 +107,18 @@ fn respond(mut stream: std::net::TcpStream, hub: &Hub) {
             .map(|(id, r)| serde_json::json!({"id": id, "tags": r.tags}))
             .collect();
         hits.sort_by_key(|h| h["id"].as_str().map(str::to_owned));
+        if let Some(page) = hub.page {
+            let from = query.split_once("&cursor=");
+            let from: usize = from.map_or(0, |(_, n)| n.parse().unwrap());
+            let rest = hits.split_off(from.min(hits.len()));
+            if rest.len() > page {
+                let query = query.split("&cursor=").next().unwrap();
+                let next = from + page;
+                let url = format!("http://{host}/api/models?{query}&cursor={next}");
+                link.replace(format!("link: <{url}>; rel=\"next\"\r\n"));
+            }
+            hits = rest.into_iter().take(page).collect();
+        }
         let body = serde_json::to_vec(&hits).unwrap();
         return send("200 OK", &body, body.len());
     }

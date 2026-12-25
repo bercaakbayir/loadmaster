@@ -206,7 +206,7 @@ fn one_model_is_found_tested_served_and_compared_and_an_unused_one_goes() {
     t.wait_for("No model on this machine yet");
     press_shown(&mut t, "Press 1 for Find", "1");
     // Find opens with the models that run here and their scores: no key, no search.
-    t.wait_for_all(&["2 of 2 repos", "SCORE", "capability", "GiB free"]);
+    t.wait_for_all(&["2 shown · 2 read", "SCORE", "capability", "GiB free"]);
     for _ in 0..2 {
         press_shown(&mut t, "Enter quants", "\r");
         t.wait_for("← recommended");
@@ -215,7 +215,7 @@ fn one_model_is_found_tested_served_and_compared_and_an_unused_one_goes() {
         press_shown(&mut t, "y yes", "y");
         t.wait_for("← recommended, on disk");
         press_shown(&mut t, "Esc back", "\x1b");
-        t.wait_for("2 of 2 repos");
+        t.wait_for("2 shown · 2 read");
         t.send("\x1b[B");
     }
 

@@ -37,15 +37,8 @@ pub(super) fn bold(c: Color) -> Style {
 /// A rounded panel with a title in the accent colour. Its text keeps one empty column at
 /// each border, so nothing looks cut by it.
 pub(super) fn panel(title: impl Into<String>) -> Block<'static> {
-    Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(fg(pal::FAINT))
-        .padding(ratatui::widgets::Padding::horizontal(1))
-        .title(Span::styled(
-            format!(" {} ", title.into()),
-            bold(pal::ACCENT),
-        ))
+    let title = format!(" {} ", title.into());
+    titled(Line::from(Span::styled(title, bold(pal::ACCENT))))
 }
 
 /// The columns for text in a [`panel`] of this size.
@@ -77,13 +70,18 @@ pub(super) fn views(names: &[&str], open: &str) -> Line<'static> {
 
 /// A panel with views instead of a title.
 pub(super) fn view_panel(names: &[&str], open: &str) -> Block<'static> {
+    titled(views(names, open))
+        .title_top(Line::from(Span::styled(" v next view ", fg(pal::MUTED))).right_aligned())
+}
+
+/// A panel with a title of several styles.
+pub(super) fn titled(title: Line<'static>) -> Block<'static> {
     Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(fg(pal::FAINT))
         .padding(ratatui::widgets::Padding::horizontal(1))
-        .title(views(names, open))
-        .title_top(Line::from(Span::styled(" v next view ", fg(pal::MUTED))).right_aligned())
+        .title(title)
 }
 
 /// Text in at most `width` columns; `…` stands for what is left out.

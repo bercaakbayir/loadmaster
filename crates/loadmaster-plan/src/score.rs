@@ -223,20 +223,6 @@ pub fn capability(params: u64, bits_x100: u32) -> u32 {
         .clamp(0.0, 100.0) as u32
 }
 
-/// The best total that any model of `params` parameters can reach: full marks on every other
-/// part, at full precision.
-pub fn ceiling(params: u64, goal: Goal) -> u32 {
-    total(
-        Parts {
-            fit: 100,
-            speed: Some(100),
-            context: 100,
-            capability: capability(params, 1600),
-        },
-        goal,
-    )
-}
-
 /// The weighted mean of the parts as shown, rounded.
 fn total(p: Parts, goal: Goal) -> u32 {
     let w = goal.weights();

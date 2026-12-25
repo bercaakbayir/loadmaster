@@ -379,9 +379,9 @@ enum Msg {
     EventsEnd(u64, Option<String>),
     /// What each loaded model's log says it allocated.
     Logs(std::collections::HashMap<String, super::report::llama_log::LoadLog>),
-    Hub(u64, Result<hub::Found, String>),
-    /// One more repo of a search that goes on.
-    HubRows(u64, Vec<Vec<super::suggest::Suggestion>>),
+    Hub(u64, Result<hub::Answer, String>),
+    /// A search that goes on has read one more repo: its name, and the models in it.
+    HubRepo(u64, String, Option<Box<super::suggest::Repo>>),
     Quants(u64, Result<super::pull::Listing, String>),
     Prepared(u64, Result<Box<super::pull::Download>, String>),
     History(u64, Result<history::Data, String>),
@@ -628,7 +628,7 @@ impl App {
                 Msg::EventsEnd(reader, why) => self.served_events_end(reader, why),
                 Msg::Logs(logs) => self.served_logs(logs),
                 Msg::Hub(id, r) => self.hub_done(id, r),
-                Msg::HubRows(id, rows) => self.hub_rows(id, rows),
+                Msg::HubRepo(id, name, repo) => self.hub_repo(id, &name, repo.map(|r| *r)),
                 Msg::Quants(id, r) => self.get_listed(id, r),
                 Msg::Prepared(id, r) => self.get_prepared(id, r),
                 Msg::History(id, r) => self.history_read(id, r),
@@ -746,8 +746,8 @@ impl App {
             }
             return;
         }
-        // Text entry owns the keyboard.
-        if self.models.filtering || self.hub.editing {
+        // Text entry owns the keyboard, and so does the filter panel.
+        if self.models.filtering || self.hub.owns_keys(self.screen) {
             match self.screen {
                 Screen::Find => self.hub_key(key),
                 _ => self.models_key(key),
@@ -856,7 +856,7 @@ impl App {
             && self.dialog.is_none()
             && self.overlay.is_none()
             && !self.models.filtering
-            && !self.hub.editing
+            && !self.hub.owns_keys(screen)
     }
 
     fn go(&mut self, screen: Screen) {
@@ -966,7 +966,14 @@ impl App {
                 &[
                     ("/", "search, or type hf://org/repo or ollama://name"),
                     ("Enter", "the quants of the model; with no list: search"),
+                    ("v", "type: all, chat, vision, audio, embed"),
+                    (
+                        "f",
+                        "filters: size, fit, disk, quants, MoE, speed, publisher, order",
+                    ),
+                    ("0", "clear all filters"),
                     ("s", "best for: balanced, speed, capability"),
+                    ("↓", "at the end of the list: read more models"),
                     ("R", "search again; it also reads the hardware again"),
                     ("c", "copy the pull command"),
                     ("C", "copy the `loadmaster plan` command"),
@@ -1089,6 +1096,14 @@ impl App {
     fn screen_keys(&self) -> Vec<(&'static str, &'static str)> {
         let mut keys: Vec<(&str, &str)> = match self.screen {
             _ if self.hub.editing => return vec![("Enter", "search"), ("Esc", "stop typing")],
+            Screen::Find if self.hub.panel.is_some() => {
+                return vec![
+                    ("↑↓", "filter"),
+                    ("←→", "change"),
+                    ("0", "clear all"),
+                    ("Esc", "close"),
+                ];
+            }
             _ if self.models.filtering => return vec![("Enter", "done"), ("Esc", "clear")],
             Screen::Find if self.get.is_some() => vec![
                 ("Enter", "download"),
@@ -1103,12 +1118,19 @@ impl App {
                     keys.push(("Enter", "quants"));
                 } else if self.hub.failed() {
                     keys.push(("Enter", "try again"));
-                } else if self.hub.running.is_none() {
+                } else if self.hub.running.is_none() && self.hub.list.is_none() {
                     keys.push(("Enter", "list models"));
                 }
                 keys.push(("/", "search"));
                 if self.hub.running.is_some() {
                     keys.push(("K", "stop"));
+                }
+                if self.hub.instead.is_none() {
+                    keys.push(("v", "type"));
+                }
+                keys.push(("f", "filters"));
+                if self.hub.filtered() {
+                    keys.push(("0", "clear"));
                 }
                 if results {
                     keys.extend([("s", "best for"), ("c", "copy pull"), ("C", "copy plan")]);

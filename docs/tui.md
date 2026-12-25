@@ -74,14 +74,19 @@ It also goes on when the terminal of the TUI closes.
 
 ## 1 Find
 
-Find opens with the popular models of the Hugging Face Hub that run on this machine, as
-[`suggest`](suggest.md). The search starts by itself when you open Find for the first time, and
-runs in the background: each model shows when its header is read. `K` stops it. `/` searches for a name. To open the quants of a model without a
-search, type `hf://org/repo` or `ollama://name` after `/`.
+Find is a browser of what this machine can run. It opens with the popular models of the Hugging
+Face Hub, of all types, as [`suggest`](suggest.md) `--kind all`. The search starts by itself when you
+open Find for the first time, and runs in the background: each model shows when its header is
+read. `K` stops it. `/` searches for a name. To open the quants of a model without a search, type
+`hf://org/repo` or `ollama://name` after `/`.
 
-- **The first search is the slow one.** It reads the headers of up to 40 repos, often 5 MB each. That
-  can be more than 100 MB, so it takes a minute or more on a slow connection. The headers stay on
-  disk, and the next search needs only the new ones.
+- **The first list** reads 80 repos of the Hub. When fewer than 40 of them run here, it goes on by
+  itself, up to 240 repos. The title says how many models show and how many repos were read:
+  `65 shown · 80 read`.
+- **More models**: press `↓`, `PgDn` or `End` at the end of the list. Find then reads 80 more repos.
+- **The first search is the slow one.** It reads a part of each header, about 60 MB for 80 repos. The
+  first models show after a few seconds. The parts stay on disk, and the next search needs only
+  the new ones.
 - **The list stays** until you quit, also when you go to another screen. `R`, or `/` and `Enter` with
   no text, searches again. The Hub's own list of models can be up to an hour old, as in `suggest`.
 - **Other settings**: `←` `→`, `r` and `g` do not change a list that is on the screen. Press `R` to
@@ -90,6 +95,36 @@ search, type `hf://org/repo` or `ollama://name` after `/`.
   below the list says how old they are. The new results replace them when they arrive.
 - **No network**: the screen says that the search failed and why. `Enter` tries again. With results from
   the cache the list stays, and `R` tries again.
+
+### Types and filters
+
+`v` shows the next type: `all`, `chat`, `vision`, `audio`, `embed`. The title of the list has them all,
+with the open one in brackets. The models that are known already show at once, and a search in the
+background adds more of that type. The KIND column says what each model is. The types are those of
+`suggest --kind`: `audio` is speech input, and rerankers are in `embed`. Models that make speech,
+music, images, video or 3D are not there, because loadmaster has no plan for them.
+
+`f` opens the filters. `↑` `↓` go to a filter and `←` `→` change it. The list changes at once behind
+the panel. The line above the list always shows the state of each filter, also with the panel
+closed. `0` clears them all.
+
+| Filter | Values | Searches again | `suggest` |
+|---|---|---|---|
+| type | all, chat, vision, audio, embed | yes | `--kind` |
+| size in parameters | any, up to 4B, 4-12B, 12-30B, over 30B | no | `--size` |
+| fit | all, runs here, all on the GPU, with offload | no | `--fit` |
+| disk | all, has room | no | `--fits-disk` |
+| quants of a model | the best one, every one | no | `--quants` |
+| architecture | any, MoE only | no | `--moe` |
+| speed | any, 10, 20, 40, 80 tok/s or more | no | `--min-tok-s` |
+| publisher | known, anyone | yes | `--any-publisher` |
+| order of the Hub | trending, downloads, newest | yes | `--sort` |
+
+A filter that does not search only hides rows, and uses no network. A filter that searches keeps the
+old list on the screen until new models arrive. When a filter hides every model, the list says
+so.
+
+### The list
 
 The best [score](suggest.md) comes first. `s` changes what "best" means: `balanced`, `speed` or
 `capability`, as `suggest --for`. The title of the list shows the choice. The new order comes at once,
@@ -118,6 +153,10 @@ Library. To resume a download that was stopped, choose the same quant again.
 |---|---|
 | `/` | Search, or a name |
 | `Enter` | The quants of a model; download a quant; with no list, search |
+| `v` | The next type of model |
+| `f` | The filters. `↑` `↓` choose, `←` `→` change, `Esc` closes |
+| `0` | Clear the type and all filters |
+| `↓` at the end | Read more models |
 | `s` | Best for: balanced, speed, capability |
 | `R` | Search again |
 | `K` | Stop the search |

@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::process::ExitCode;
 
 use loadmaster_plan::score::{Goal, Inputs, Score};
@@ -160,11 +161,12 @@ pub(crate) const SAME_SCORE: u32 = 2;
 /// (the fast end of the 4k band at least [`MIN_TOK_S`]) go first, then all on the GPU, then
 /// all that run. 4k, not the planned context: a long KV cache slows every quant alike, while
 /// the weights decide which one crawls.
-pub(crate) fn best_fit(rows: &[RepoRow], goal: Goal) -> Option<usize> {
+pub(crate) fn best_fit<R: Borrow<RepoRow>>(rows: &[R], goal: Goal) -> Option<usize> {
+    let rows: Vec<&RepoRow> = rows.iter().map(Borrow::borrow).collect();
     let usable = |r: &RepoRow| r.short_tok_s_x10.is_none_or(|(_, hi)| hi >= MIN_TOK_S * 10);
     let scores: Vec<Option<u32>> = rows.iter().map(|r| Some(r.score(goal)?.total)).collect();
     let pick = |among: &dyn Fn(&RepoRow) -> bool| {
-        let of = |i: usize| scores[i].filter(|_| among(&rows[i]));
+        let of = |i: usize| scores[i].filter(|_| among(rows[i]));
         let top = (0..rows.len()).filter_map(of).max()?;
         (0..rows.len()).rfind(|&i| of(i).is_some_and(|s| s + SAME_SCORE >= top))
     };

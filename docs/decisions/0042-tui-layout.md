@@ -108,24 +108,58 @@ Find wants to see the options for this machine, so the search for popular models
 - **When.** Find is open, and it has no list, no failure and no search that the user stopped. So it
   starts once in a session. Library, Serve and History never use the network for it. With the runtime
   exl3 it does not start, because the search does not cover exl3.
-- **One by one.** A first search with no cache read 140 MB and took 97 seconds on a connection of
-  about 2.5 MB/s. So each model shows when its header is read, in the order of the score. The whole
-  result replaces them at the end, so the list does not depend on which download ends first.
-  The alternatives to one model show together, because they come in two groups.
+- **One by one.** Each model shows when its header is read, in the order of the score.
 - **The list stays** for the session. `R`, or `/` and `Enter` with no text, makes it again, and the old
   list shows until the answer. A new context, runtime or GPU does not change a list, as before:
-  each search reads up to 40 headers, so the user decides when. `Esc` from the alternatives to a
+  each search reads many headers, so the user decides when. `Esc` from the alternatives to a
   model (`i` in Library) brings the list back.
 - **The cache first.** With no list on the screen, the search first runs as `suggest --offline`. Its
   result shows with its age, and then the search with the network replaces it. When the network
   fails, the list from the cache stays, and the reason is a message.
 - **`s` changes what is best**: `balanced`, `speed`, `capability` (ADR 0035). `s` is the key that sorts
   Library, so it keeps one meaning. The search ranks the models for all three from the same
-  headers, so `s` needs no network, and each list is the one of `suggest --for`. The cost: `suggest`
-  can stop early when no smaller model can reach the list, and Find then reads the headers of the
-  small models too, because these can be the best for speed. The limit is 40 repos for both.
+  headers, so `s` needs no network, and each list is the one of `suggest --for`.
 - **`K` stops the search** with no question, because nothing is lost. On Find it stops the
   search first and a job after that.
+
+### Find is a browser
+
+Amended on 2026-12-25. The first list had 13 models, and its first row came after 49 seconds. A user
+wants to see many models of all types, and to filter them, as in llmfit. llmfit has a static table
+of models. We keep the live search of ADR 0014, so the list is never old.
+
+- **More models.** The first list reads 80 repos of all types. It goes on by itself up to 240, until
+  40 models run here. After that the user asks for more: `↓`, `PgDn` or `End` at the end of the list
+  reads 80 more. A search with no end would use up the rate limit of the Hub (500 requests in 5
+  minutes, one or more for each repo).
+- **Types.** `v` goes through `all`, `chat`, `vision`, `audio`, `embed`, the values of `suggest --kind`.
+  `v` is the next view of a panel on every screen, and a type is a view of the list. A type of the
+  Hub that loadmaster cannot plan is not offered: a choice that is always empty helps nobody.
+- **Filters.** `f` opens a panel, because nine filters need more keys than there are. In Library `f`
+  changes what the list shows, so it keeps its meaning. `0` goes back to the default, as in the
+  layer map. A line above the list always shows the state, because a filter that nobody sees
+  looks like a missing model.
+- **Two sorts of filter.** Size, fit, disk, quants, architecture and speed hide rows and use no
+  network. Type, publisher and order ask the Hub, 0.4 seconds after the last change, so a user who
+  goes through the values starts one search. The old list stays until then.
+- **One code path.** `suggest` has the same filters as options (ADR 0035). Both use
+  `suggest/pick.rs`, so the two lists agree.
+- **Speed.** Find reads only a part of each header (ADR 0014), 16 repos at a time. On the same
+  connection with an empty cache (Apple M5 Pro, 2026-12-25):
+
+| | Before | Now |
+|---|---|---|
+| First model | 49 s | 3.4, 4.0 and 9.0 s |
+| 10 models | 89 s | 5.9, 6.8 and 11.2 s |
+| 40 models | never (13 in all) | 11.1, 11.4 and 19.6 s |
+| End of the first list | 95 s | 23, 24 and 52 s |
+| Received | 140 MB for 40 repos | 58 MB for 80 repos |
+
+The three numbers are three runs; the third one was at a slower moment of the network or the Hub. Its
+list had 63 models, and 54 of them run on that machine.
+
+The listings take the first 1 to 2 seconds. Then each repo needs its file list and some small
+requests of about 0.5 seconds each. That sets the limit now, not the size of the headers.
 
 ### The end
 

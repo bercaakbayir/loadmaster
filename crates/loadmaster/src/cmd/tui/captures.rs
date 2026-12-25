@@ -132,13 +132,14 @@ pub(super) fn identical(a: &mut App) {
 }
 
 /// What a search found: a mixture of experts, one that was measured, one that the disk has no
-/// room for, and one that is partly on the CPU.
-pub(super) fn results(a: &mut App) {
+/// room for and that is partly on the CPU, and one that hears.
+pub(super) fn found() -> Vec<crate::cmd::suggest::Repo> {
     use crate::cmd::disk_fit::DiskFit;
-    use crate::cmd::suggest::Suggestion;
-    use loadmaster_plan::score::{Goal, Inputs};
+    use crate::cmd::plan::RepoRow;
+    use crate::cmd::suggest::{Quant, Repo};
+    use loadmaster_plan::score::Inputs;
     use loadmaster_plan::speed::Source;
-    let hit = |repo: &str, fit, gib: u64, goal: Goal| {
+    let hit = |id: &str, kind, fit, gib: u64| {
         let params = gib * 1_700_000_000;
         let active = (gib > 10).then_some(params / 9);
         let measured = gib == 5;
@@ -148,74 +149,78 @@ pub(super) fn results(a: &mut App) {
             Source::Estimated
         };
         let tok_s_x10 = Some(if measured { (612, 612) } else { (410, 580) });
-        let score = Inputs {
-            full_gpu: fit == "gpu",
-            gpu_share_pct: if fit == "gpu" { 100 } else { 35 },
-            needed_bytes: (gib + 2) << 30,
-            budget_bytes: if fit == "gpu" { 24 << 30 } else { 90 << 30 },
-            fills_budget: false,
-            tok_s_x10,
-            speed_at: Some(4096),
-            speed_source,
-            ctx: 32768,
-            embedding: false,
-            params,
-            params_active: active,
-            bits_x100: 468,
-        }
-        .score(goal);
-        Suggestion {
-            repo: repo.into(),
-            params: Some(params),
-            kind: "chat",
-            quant: "Q4_K_M".into(),
-            file: Some("model-Q4_K_M.gguf".into()),
-            size_bytes: gib << 30,
-            fit,
-            ctx: 32768,
-            gpu_bytes: (gib + 2) << 30,
-            short_by: None,
-            exact: gib > 10,
-            tok_s_x10,
-            speed_source,
-            params_active: active,
-            n_cpu_moe: None,
+        let quant = |name: &str, bits_x100: u32, size_bytes: u64| Quant {
+            row: RepoRow {
+                quant: name.into(),
+                file: format!("model-{name}.gguf"),
+                size_bytes,
+                fit,
+                ctx: 32768,
+                kv: None,
+                gpu_bytes: size_bytes + (2 << 30),
+                short_by: None,
+                exact: gib > 10,
+                tok_s_x10,
+                short_tok_s_x10: tok_s_x10,
+                speed_source,
+                limit: None,
+                params_active: active,
+                n_cpu_moe: None,
+                memory_bytes: size_bytes,
+                files: Vec::new(),
+                rated: Some(Inputs {
+                    full_gpu: fit == "gpu",
+                    gpu_share_pct: if fit == "gpu" { 100 } else { 35 },
+                    needed_bytes: size_bytes + (2 << 30),
+                    budget_bytes: if fit == "gpu" { 24 << 30 } else { 90 << 30 },
+                    fills_budget: false,
+                    tok_s_x10,
+                    speed_at: Some(4096),
+                    speed_source,
+                    ctx: 32768,
+                    embedding: false,
+                    params,
+                    params_active: active,
+                    bits_x100,
+                }),
+            },
             disk: DiskFit {
-                need: gib << 30,
+                need: size_bytes,
                 free: Some(40 << 30),
-                fits: Some(gib <= 40),
+                fits: Some(size_bytes <= 40 << 30),
             },
             change: None,
-            fields: Some(&score).into(),
-            score: Some(score),
-            plan: format!("loadmaster plan hf://{repo}"),
+        };
+        Repo {
+            id: id.into(),
+            params: Some(params),
+            kind,
+            gguf: true,
             rank: 0,
+            quants: vec![
+                quant("Q2_K", 250, (gib << 30) * 6 / 10),
+                quant("Q4_K_M", 468, gib << 30),
+            ],
         }
     };
-    a.hub.running = Some((7, Instant::now()));
-    a.hub_done(
-        7,
-        Ok(hub::Found {
-            given: None,
-            lists: hub::GOALS.map(|goal| {
-                vec![
-                    hit("bartowski/Qwen3-30B-A3B-GGUF", "gpu", 17, goal),
-                    hit(
-                        "unsloth/Qwen3-Coder-30B-A3B-Instruct-1M-GGUF",
-                        "gpu",
-                        18,
-                        goal,
-                    ),
-                    hit("Qwen/Qwen3-8B-GGUF", "gpu", 5, goal),
-                    hit("ggml-org/gpt-oss-120b-GGUF", "offload", 60, goal),
-                ]
-            }),
-            cached: None,
-            partial: false,
-            searched: 40,
-            rate_limited: true,
-        }),
-    );
+    vec![
+        hit("bartowski/Qwen3-30B-A3B-GGUF", "chat", "gpu", 17),
+        hit(
+            "unsloth/Qwen3-Coder-30B-A3B-Instruct-1M-GGUF",
+            "chat",
+            "gpu",
+            18,
+        ),
+        hit("Qwen/Qwen3-8B-GGUF", "chat", "gpu", 5),
+        hit("ggml-org/gpt-oss-120b-GGUF", "chat", "offload", 70),
+        hit("ggml-org/ultravox-4b-GGUF", "audio", "gpu", 2),
+    ]
+}
+
+pub(super) fn results(a: &mut App) {
+    let mut answer = hub::tests::answer(found(), 40);
+    answer.rate_limited = true;
+    hub::tests::ended(a, answer);
 }
 
 #[test]
@@ -353,8 +358,24 @@ fn the_search() {
     capture("find_measured", &mut a);
     press(&mut a, KeyCode::Down);
     capture("find_no_disk", &mut a);
+
+    // Another type, the panel, some filters, and each quant.
+    press(&mut a, KeyCode::Char('v'));
+    capture("find_chat", &mut a);
+    press(&mut a, KeyCode::Char('f'));
+    press(&mut a, KeyCode::Down);
+    capture("find_panel", &mut a);
+    press(&mut a, KeyCode::Esc);
+    press(&mut a, KeyCode::Char('0'));
+    hub::tests::set(&mut a, "quants", 1);
+    hub::tests::set(&mut a, "arch", 1);
+    capture("find_every_quant", &mut a);
+    hub::tests::set(&mut a, "size", 1);
+    capture("find_all_hidden", &mut a);
+    press(&mut a, KeyCode::Char('0'));
+    a.hub.running = None;
     // A list from the cache, and a Hub that does not answer.
-    a.hub.found.as_mut().unwrap().cached = Some(Duration::from_secs(3 * 3600));
+    a.hub.list.as_mut().unwrap().cached = Some(Duration::from_secs(3 * 3600));
     a.hub.running = Some((8, Instant::now()));
     a.hub_done(
         8,
@@ -383,7 +404,7 @@ fn find_when_it_opens() {
     at_home("captures::find_when_it_opens", hub, |_| {
         let mut a = app("rtx 3090");
         press(&mut a, KeyCode::Char('1'));
-        wait_for(&mut a, "3 of 3 repos");
+        super::hub::tests::loaded(&mut a);
         capture("find_opens", &mut a);
         press(&mut a, KeyCode::Char('s'));
         capture("find_speed", &mut a);

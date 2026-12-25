@@ -378,7 +378,7 @@ fn list(
             sort: "downloads",
             limit: ALL_REPOS_LIMIT,
         })?;
-        for m in found {
+        for m in found.models {
             if repos.iter().any(|(r, _)| *r == m.id) {
                 continue;
             }

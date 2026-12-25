@@ -8,7 +8,9 @@ expression: all
 ╭ search the Hub ──────────────────────────────────────────────────────────────╮
 │ / press / and type a name, hf://org/repo or ollama://name                    │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-╭ models that run here ────────────────────────────────── s best for: balanced ╮
+ f size any · fit all · disk all · quants best · arch any · speed any ·
+   by known · order trending  s best for: balanced
+╭ [all] chat  vision  audio  embed  v type ────────────────── 0 shown · 0 read ╮
 │                                                                              │
 │ No model is listed yet.                                                      │
 │ Enter lists the models that fit this machine, the best score first.          │
@@ -23,10 +25,8 @@ expression: all
 │                                                                              │
 │                                                                              │
 │                                                                              │
-│                                                                              │
-│                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
- Enter list models  / search  ? all keys
+ Enter list models  / search  v type  f filters  ? all keys
 
 100x30
  loadmaster  [1 Find]  2 Library   3 Serve   4 History                                    ○ stopped
@@ -34,7 +34,9 @@ expression: all
 ╭ search the Hub ──────────────────────────────────────────────────────────────────────────────────╮
 │ / press / and type a name, hf://org/repo or ollama://name                                        │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭ models that run here ────────────────────────────────────────────────────── s best for: balanced ╮
+ f size any · fit all · disk all · quants best · arch any · speed any · by known · order trending
+   s best for: balanced
+╭ [all] chat  vision  audio  embed  v type ────────────────────────────────────── 0 shown · 0 read ╮
 │                                                                                                  │
 │ No model is listed yet.                                                                          │
 │ Enter lists the models that fit this machine, the best score first.                              │
@@ -55,10 +57,8 @@ expression: all
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
- Enter list models  / search  ? all keys
+ Enter list models  / search  v type  f filters  ? all keys
 
 140x40
  loadmaster  [1 Find]  2 Library   3 Serve   4 History                                                                            ○ stopped
@@ -66,7 +66,8 @@ expression: all
 ╭ search the Hub ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ / press / and type a name, hf://org/repo or ollama://name                                                                                │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭ models that run here ────────────────────────────────────────────────────────────────────────────────────────────── s best for: balanced ╮
+ f size any · fit all · disk all · quants best · arch any · speed any · by known · order trending  s best for: balanced
+╭ [all] chat  vision  audio  embed  v type ────────────────────────────────────────────────────────────────────────────── 0 shown · 0 read ╮
 │                                                                                                                                          │
 │ No model is listed yet.                                                                                                                  │
 │ Enter lists the models that fit this machine, the best score first.                                                                      │
@@ -98,6 +99,5 @@ expression: all
 │                                                                                                                                          │
 │                                                                                                                                          │
 │                                                                                                                                          │
-│                                                                                                                                          │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- Enter list models  / search  ? all keys
+ Enter list models  / search  v type  f filters  ? all keys

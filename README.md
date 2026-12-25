@@ -101,7 +101,7 @@ $ lm plan hf://city96/FLUX.2-dev-gguf --pretend "rtx 4090"
 error: hf://city96/FLUX.2-dev-gguf/flux2-dev-Q4_K_M.gguf: image generation model (flux): not supported, see docs/known-issues.md
 ```
 
-`lm suggest qwen`, `--kind vision|audio|embed`, `--runtime vllm` and `--sort downloads` narrow it.
+`lm suggest qwen`, `--kind vision|audio|embed|all`, `--size 4-12b`, `--moe`, `--runtime vllm` and `--sort downloads` narrow it.
 
 **Find what you already have.** `scan` reads the HF cache, Ollama and LM Studio:
 
@@ -632,7 +632,7 @@ same way tomorrow.
 | `loadmaster plan <model> [--ctx N] [--parallel N\|auto] [--runtime llama.cpp\|vllm\|exl3] [--explain\|--json\|--command]` | Memory budget, the exact launch command, alternatives |
 | `loadmaster plan <model> <model>... [--ctx N] [--offload] [--group NAME]` | Plan models to stay in memory together ([guide](docs/co-residency.md)); `--group` writes them to `models.lock` |
 | `loadmaster plan hf://org/repo[/file.gguf] [--offline]` | The same from Hub headers only; a bare GGUF repo compares every quant |
-| `loadmaster suggest [QUERY] [--kind chat\|vision\|audio\|embed] [--for speed\|capability] [--runtime vllm]` | Hub models that run on this machine, best score first |
+| `loadmaster suggest [QUERY] [--kind all\|chat\|vision\|audio\|embed] [--for speed\|capability] [--runtime vllm]` | Hub models that run on this machine, best score first |
 | `loadmaster pull hf://org/repo[/file.gguf] [--list] [--quant Q] [--yes] [--all-repos]` | The quants of a model with their fit on this machine, then a checked, resumable download into the HF cache ([docs/pull.md](docs/pull.md)) |
 | `loadmaster pull ollama://name[:tag] [--list]` | The same from the Ollama registry, into Ollama's store; no daemon needed |
 | `loadmaster init <names…\|--all>` / `add <model>` | Write `models.lock` with frozen flags and footprints |

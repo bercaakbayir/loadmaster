@@ -386,7 +386,7 @@ struct SuggestArgs {
     /// Search term, matched against repo names (e.g. `qwen`, `gemma 12b`).
     query: Option<String>,
     /// `chat` (text generation, vision and audio models included), `vision`, `audio`
-    /// (speech input) or `embed`.
+    /// (speech input), `embed`, or `all` of them.
     #[arg(long, value_enum, default_value_t = SuggestKind::Chat)]
     kind: SuggestKind,
     /// llama.cpp searches GGUF repos and compares every quant; vllm searches safetensors.
@@ -411,7 +411,7 @@ struct SuggestArgs {
     #[arg(long, default_value_t = 10)]
     limit: usize,
     /// Repos to consider from the Hub (each costs a listing and, if it may fit, a header).
-    #[arg(long, default_value_t = 40, value_parser = clap::value_parser!(u32).range(1..=100))]
+    #[arg(long, default_value_t = 40, value_parser = clap::value_parser!(u32).range(1..=MAX_CANDIDATES as i64))]
     candidates: u32,
     /// Also list models that do not fit.
     #[arg(long)]
@@ -419,6 +419,21 @@ struct SuggestArgs {
     /// Hide models that are larger than the free disk space.
     #[arg(long)]
     fits_disk: bool,
+    /// Only models of this size, in parameters (all of them for a mixture of experts).
+    #[arg(long, value_enum)]
+    size: Option<SizeClass>,
+    /// Only models that are all on the GPU, or only those with a part on the CPU.
+    #[arg(long, value_enum, conflicts_with = "all")]
+    fit: Option<SuggestFit>,
+    /// Only mixture-of-experts models.
+    #[arg(long)]
+    moe: bool,
+    /// Only models with this many tokens per second or more (the middle of the estimate).
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=100_000))]
+    min_tok_s: Option<u32>,
+    /// One row for each quant, and not only the best one of each model. `--limit` counts models.
+    #[arg(long)]
+    quants: bool,
     /// Compare with a model you run (a name from `loadmaster scan`, a file, or `hf://...`):
     /// list lighter models, and stronger ones that need the same memory.
     #[arg(long, value_name = "MODEL")]
@@ -438,12 +453,41 @@ struct SuggestArgs {
     hw: HwArgs,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+/// The most repos that one search reads.
+const MAX_CANDIDATES: u32 = 500;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum SuggestKind {
+    All,
     Chat,
     Vision,
     Audio,
     Embed,
+}
+
+/// Parameters, in whole billions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum SizeClass {
+    /// Up to 4B
+    #[value(name = "4b")]
+    Small,
+    /// Over 4B, up to 12B
+    #[value(name = "4-12b")]
+    Medium,
+    /// Over 12B, up to 30B
+    #[value(name = "12-30b")]
+    Large,
+    /// Over 30B
+    #[value(name = "30b+")]
+    Huge,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum SuggestFit {
+    /// Everything on the GPU
+    Gpu,
+    /// A part on the CPU
+    Offload,
 }
 
 /// What a score favours (`--for`).
@@ -464,7 +508,7 @@ impl From<For> for loadmaster_plan::score::Goal {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum SuggestSort {
     Trending,
     Downloads,
@@ -478,7 +522,7 @@ enum Color {
     Never,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum Runtime {
     #[value(name = "llama.cpp")]
     LlamaCpp,

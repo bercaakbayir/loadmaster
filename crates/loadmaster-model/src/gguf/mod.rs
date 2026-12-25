@@ -2,6 +2,7 @@
 //!
 //! Format reference: <https://github.com/ggml-org/ggml/blob/master/docs/gguf.md>.
 
+pub mod sparse;
 mod types;
 pub mod writer;
 
@@ -380,32 +381,7 @@ fn parse<R: Read>(r: &mut Reader<R>, file_size: u64) -> Result<Gguf, RawError> {
 
     let mut tensors = Vec::with_capacity(n_tensors as usize);
     for _ in 0..n_tensors {
-        let name = r.string()?;
-        let n_dims = r.u32()?;
-        if n_dims == 0 || n_dims > MAX_DIMS {
-            return Err(r.malformed(format!("tensor `{name}` has {n_dims} dimensions")));
-        }
-        let mut dims = Vec::with_capacity(n_dims as usize);
-        for _ in 0..n_dims {
-            dims.push(r.u64()?);
-        }
-        let ty_id = r.u32()?;
-        let ty = GgmlType::from_id(ty_id)
-            .ok_or_else(|| r.malformed(format!("tensor `{name}` has unknown ggml type {ty_id}")))?;
-        let offset = r.u64()?;
-        let n_bytes = tensor_bytes(ty, &dims).ok_or_else(|| {
-            r.malformed(format!(
-                "tensor `{name}` has invalid shape {dims:?} for {}",
-                ty.name()
-            ))
-        })?;
-        tensors.push(TensorInfo {
-            name,
-            dims,
-            ty,
-            offset,
-            n_bytes,
-        });
+        tensors.push(tensor_info(r)?);
     }
 
     let data_offset = r.pos.next_multiple_of(alignment);
@@ -417,6 +393,36 @@ fn parse<R: Read>(r: &mut Reader<R>, file_size: u64) -> Result<Gguf, RawError> {
         alignment,
         data_offset,
         file_size,
+    })
+}
+
+/// One entry of the tensor table.
+fn tensor_info<R: Read>(r: &mut Reader<R>) -> Result<TensorInfo, RawError> {
+    let name = r.string()?;
+    let n_dims = r.u32()?;
+    if n_dims == 0 || n_dims > MAX_DIMS {
+        return Err(r.malformed(format!("tensor `{name}` has {n_dims} dimensions")));
+    }
+    let mut dims = Vec::with_capacity(n_dims as usize);
+    for _ in 0..n_dims {
+        dims.push(r.u64()?);
+    }
+    let ty_id = r.u32()?;
+    let ty = GgmlType::from_id(ty_id)
+        .ok_or_else(|| r.malformed(format!("tensor `{name}` has unknown ggml type {ty_id}")))?;
+    let offset = r.u64()?;
+    let n_bytes = tensor_bytes(ty, &dims).ok_or_else(|| {
+        r.malformed(format!(
+            "tensor `{name}` has invalid shape {dims:?} for {}",
+            ty.name()
+        ))
+    })?;
+    Ok(TensorInfo {
+        name,
+        dims,
+        ty,
+        offset,
+        n_bytes,
     })
 }
 

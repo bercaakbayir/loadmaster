@@ -15,7 +15,7 @@ bartowski/TheDrummer_Amuse-Glummer-30B-v1-GGUF     69               27.9B  Q4_K_
 unsloth/Qwen3.8-27B-GGUF                           68               27.3B  UD-Q5_K_S  17.5 GiB  ~gpu  32768    ~35-44        90/78/80/56
 google/gemma-4-12B-it-qat-q4_0-gguf                68               11.9B  q4_0        6.5 GiB  gpu   32768   ~74-103      100/100/80/46
 
-searched 120 repos · 1 too large · 2 duplicates · 94 by other publishers (--any-publisher) · 1 unreadable · 5 too small to score higher · 7 gated (set HF_TOKEN)
+searched 120 repos · 1 too large · 2 duplicates · 94 by other publishers (--any-publisher) · 1 unreadable · 7 gated (set HF_TOKEN)
 exact plan: loadmaster plan hf://unsloth/Qwen4-35B-A3B-GGUF/UD-Q4_K_S/Qwen4-35B-A3B-UD-Q4_K_S-00001-of-00002.gguf
 ```
 
@@ -31,6 +31,12 @@ exact plan: loadmaster plan hf://unsloth/Qwen4-35B-A3B-GGUF/UD-Q4_K_S/Qwen4-35B-
 | Something lighter or stronger than a model you run | `lm suggest --instead-of llama3.2:1b` |
 | Why a model has its score | `lm suggest --explain` |
 | Vision, speech-input or embedding models | `lm suggest --kind vision`, `--kind audio`, `--kind embed` |
+| Every type in one list | `lm suggest --kind all` (adds a KIND column) |
+| Only one class of size | `lm suggest --size 4b`, `--size 4-12b`, `--size 12-30b`, `--size 30b+` |
+| Only what is all on the GPU, or what needs offload | `lm suggest --fit gpu`, `--fit offload` |
+| Only mixture-of-experts models | `lm suggest --moe` |
+| Only models of 20 tok/s or more | `lm suggest --min-tok-s 20` |
+| Each quant of each model | `lm suggest --quants` (`--limit` counts models, not rows) |
 | vLLM instead of llama.cpp | `lm suggest --runtime vllm` |
 | Only what fits on the disk | `lm suggest --fits-disk` |
 | A GPU you don't have | `lm suggest --pretend "2x rtx 3090"` |
@@ -116,14 +122,16 @@ Before you change models, pull the new one, run `lm test` on it, and run `lm com
 
 ## How it works
 
-1. **Search.** One request to the Hub's model listing (GGUF repos for llama.cpp, safetensors
-   for vLLM), sorted by trending (default), downloads or newest. The listing already carries
-   each model's parameter count and base model.
+1. **Search.** The Hub's model listing (GGUF repos for llama.cpp, safetensors for vLLM), sorted
+   by trending (default), downloads or newest. It gives up to 300 repos in one request. When
+   the first page has too few candidates, `suggest` reads more pages. `--kind all` reads one
+   listing for each type at the same time, so that no type hides another.
 2. **Pick candidates.** By default only known publishers: quantizers (ggml-org, unsloth,
    bartowski, lmstudio-community) and model makers (Qwen, google, meta-llama, mistralai,
-   nvidia, ...; the list is `MAKERS` in `crates/loadmaster/src/cmd/suggest.rs`, a one-line PR
-   to extend). Trending GGUF is otherwise dominated by community fine-tunes. One repo per base
-   model; gated repos only with `HF_TOKEN`. The first 40 (`--candidates`) are kept.
+   nvidia, ...; the list is `MAKERS` in `crates/loadmaster/src/cmd/suggest/candidates.rs`, a
+   one-line PR to extend). Trending GGUF is otherwise dominated by community fine-tunes. One
+   repo per base model; gated repos only with `HF_TOKEN`. The first 40 (`--candidates`, up to
+   500) are kept.
 3. **Rule out by size.** Each repo's file list (one small request) gives every quant's size;
    if the smallest is bigger than the GPUs plus free RAM (on a Mac: the RAM free now), the
    repo is skipped without downloading anything else.
@@ -141,17 +149,26 @@ Before you change models, pull the new one, run `lm test` on it, and run `lm com
    alike, while the weights decide which one crawls. With no bandwidth known (a raw size
    without `@`, or a GPU missing from the catalog) there is no speed, and the largest that
    fits is kept as before. `lm plan hf://org/repo` says when the floor skipped larger quants.
-5. **Rank.** The best score first. Planning goes biggest first and stops when no model of the
-   next size could score as high as the last row of the table.
+5. **Filter and rank.** `--size`, `--fit`, `--moe`, `--min-tok-s` and `--fits-disk` hide
+   models after the plan. They do not read more repos: use `--candidates` for that. The line
+   below the table says how many models they hide. Then the best score comes first.
+
+**Size** is the number of parameters. For a mixture of experts it is all of them, not the active
+ones. The classes use whole billions, so a 4B model with 4.6 billion parameters is in `4b`.
+**Speed** is the middle of the estimate, or the measured speed when there is one. A model
+with no known speed is hidden by `--min-tok-s`.
 
 ## Cost
 
-- **Network:** a first run downloads up to 40 GGUF headers (a header holds the
-  tokenizer, often 5-15 MB) and takes about a minute; `--candidates 20` halves that; vLLM runs read every shard's header and take
-  longer. Searches are cached for an hour, file lists for a day, headers for good
+- **Network:** a GGUF header is often 5-15 MB, and nearly all of it is the vocabulary, which a
+  plan does not need. So `suggest` reads the parts before and after the vocabulary, often less than
+  1 MB. When it does not know the layout of a header, it reads the whole header. The first list of
+  Find reads 80 repos: that was 58 MB, and 23 to 52 seconds on a connection of about 2.5 MB/s
+  (2026-12-25). vLLM runs read every shard's header and take longer.
+- **Cache:** searches are cached for an hour, file lists for a day, headers for good
   (`~/.loadmaster/hf`; delete it to reclaim the space), so repeat runs take seconds.
 - **Rate limits:** anonymous users get 500 Hub API requests per 5 minutes; a run uses about
-  40-50. On HTTP 429 `suggest` stops and says so; `HF_TOKEN` raises the limit.
+  50, and the first list of Find about 90. On HTTP 429 `suggest` stops and says so; `HF_TOKEN` raises the limit.
 
 ## Free disk space
 
@@ -182,8 +199,13 @@ openai/gpt-oss-20b-GGUF     54  20.9B, 4.2B active  Q2_K     5.6 GiB  ~gpu      
 
 ## Limits
 
-- **PARAMS is the Hub's count.** For packed formats (NVFP4, some AWQ) it counts packed
-  values, so a 35B model can show as 18B. The score counts the parameters in the header.
+- **PARAMS with `--runtime vllm` is the Hub's count.** For packed formats (NVFP4, some AWQ) it
+  counts packed values, so a 35B model can show as 18B. The score, and PARAMS for GGUF, count the
+  parameters in the header.
+- **Types with no plan.** loadmaster plans text, vision, speech-input and embedding models. Models
+  that make speech, music, images, video or 3D are not in the list, because loadmaster has no
+  plan for them. The search skips these types of the Hub before it reads a header.
+- **Rerankers** have no type of their own. They show under `--kind embed`.
 - **Unreadable repos** are counted, not shown: image generation and speech-to-text models
   in GGUF (Whisper, Parakeet), and files using ggml types loadmaster does not know yet (some
   new NVIDIA formats).
@@ -192,7 +214,7 @@ openai/gpt-oss-20b-GGUF     54  20.9B, 4.2B active  Q2_K     5.6 GiB  ~gpu      
   encoder. Models with vision and audio (Gemma 4, Qwen2.5-Omni) match `--kind vision` too.
   llama.cpp only.
 - **Small machines:** trending candidates are often too large; when few fit, `suggest` says
-  so. A search term (`lm suggest 1b`) or `--candidates 100` looks further.
+  so. A search term (`lm suggest 1b`) or `--candidates 200` looks further.
 - exl3 is not searched yet.
 
 Design: [ADR 0014](decisions/0014-suggest-live-search.md), and

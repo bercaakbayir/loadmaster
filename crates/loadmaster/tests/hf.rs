@@ -774,6 +774,54 @@ fn suggest_filters_by_kind_and_runtime() {
     assert_eq!(v["skipped"]["too_large"], 1);
 }
 
+/// The filters of the Find screen, on the command line.
+#[test]
+fn suggest_filters_by_size_fit_speed_and_quant() {
+    let url = serve();
+    let home = tempfile::tempdir().unwrap();
+    let rows = |args: &[&str]| -> (Vec<String>, String) {
+        let (_, out, err) = suggest(&url, home.path(), args);
+        let rows = table_rows(&out).iter().map(|r| (*r).to_owned()).collect();
+        (rows, out + &err)
+    };
+    // Every type, with a column for it.
+    let (all, out) = rows(&["--kind", "all"]);
+    assert_eq!(all.len(), 3, "{out}");
+    assert!(out.contains("KIND"), "{out}");
+    for kind in [" vision ", " chat ", " audio "] {
+        assert!(all.iter().any(|r| r.contains(kind)), "{kind}: {out}");
+    }
+    assert!(!rows(&[]).1.contains("KIND"));
+
+    let (medium, out) = rows(&["--size", "4-12b"]);
+    assert_eq!(medium.len(), 3, "{out}");
+    let (small, out) = rows(&["--size", "4b"]);
+    assert!(small.is_empty(), "{out}");
+    assert!(out.contains("3 hidden by the filters"), "{out}");
+
+    // About 100 tok/s for 8B, and less for 12B.
+    let (fast, out) = rows(&["--min-tok-s", "90"]);
+    assert_eq!(fast.len(), 2, "{out}");
+    assert!(fast.iter().all(|r| r.contains("8b-GGUF")), "{out}");
+
+    let (gpu, _) = rows(&["--fit", "gpu"]);
+    let (offload, _) = rows(&["--fit", "offload"]);
+    assert_eq!((gpu.len(), offload.len()), (3, 0));
+
+    // One row for each quant, and the best one is what stands for the model without it.
+    let (quants, out) = rows(&["qwen3-8b", "--quants", "--limit", "1"]);
+    assert!(quants.len() > 1, "{out}");
+    let (best, _) = rows(&["qwen3-8b"]);
+    let quant = |r: &String| r.split_whitespace().nth(3).unwrap().to_owned();
+    assert!(quants.iter().any(|q| quant(q) == quant(&best[0])), "{out}");
+    let mut names: Vec<_> = quants.iter().map(quant).collect();
+    names.dedup();
+    assert_eq!(names.len(), quants.len(), "{out}");
+
+    let moe = |text| rows(&[text, "--moe"]).0.len();
+    assert_eq!((moe("gpt-oss"), moe("qwen3-8b")), (1, 0));
+}
+
 #[test]
 fn suggest_names_the_rate_limit() {
     let url = serve();

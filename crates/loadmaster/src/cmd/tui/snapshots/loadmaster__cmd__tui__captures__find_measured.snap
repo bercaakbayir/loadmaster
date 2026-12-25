@@ -8,25 +8,25 @@ expression: all
 ╭ search the Hub ──────────────────────────────────────────────────────────────╮
 │ / press / and type a name, hf://org/repo or ollama://name                    │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-╭ models that run here ────────────────────────────────── s best for: balanced ╮
-│  FIT       SCORE MODEL                QUANT           PARAMS  SIZE     TOK/S │
-│  ● GPU        70 Qwen3-30B-A3B        Q4_K_M      28.9B/3.2B  17.0    ~41-58 │
-│  ● GPU        71 Qwen3-Coder-30B-A3B… Q4_K_M      30.6B/3.4B  18.0    ~41-58 │
-│ ▌● GPU        64 Qwen3-8B             Q4_K_M~           8.5B   5.0       61* │
-│  ✗ DISK       67 gpt-oss-120b         Q4_K_M    102.0B/11.3B  60.0    ~41-58 │
+ f size any · fit all · disk all · quants best · arch any · speed any ·
+   by known · order trending  s best for: balanced
+╭ [all] chat  vision  audio  embed  v type ───────────────── 5 shown · 40 read ╮
+│  FIT       SCORE MODEL            QUANT        PARAMS KIND    SIZE     TOK/S │
+│  ● GPU        71 Qwen3-Coder-30B… Q4_K_M   30.6B/3.4B chat    18.0    ~41-58 │
+│  ● GPU        70 Qwen3-30B-A3B    Q4_K_M   28.9B/3.2B chat    17.0    ~41-58 │
+│ ▌● GPU        64 Qwen3-8B         Q4_K_M~        8.5B chat     5.0       61* │
+│  ● GPU        57 ultravox-4b      Q4_K_M~        3.4B audio    2.0    ~41-58 │
+│  ✗ DISK       67 gpt-oss-120b     Q4_K_M   119B/13.2B chat    70.0    ~41-58 │
 │                                                                              │
-╰  4 of 40 repos · disk: 40.0 GiB free · rate limited: HF_TOKEN gives more · … ╯
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰  disk: 40.0 GiB free · rate limited: HF_TOKEN gives more · sizes in GiB  ────╯
 ╭ score 64 of 100 ─────────────────────────────────────────────────────────────╮
 │ Qwen/Qwen3-8B-GGUF                                                           │
-│ fit        100 ████████████████████████████████████████████ 15% of score     │
-│ speed       90 ████████████████████████████████████████░░░░ 20% of score     │
-│ context     80 ███████████████████████████████████░░░░░░░░░ 10% of score     │
-│ capability  42 ██████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░ 55% of score     │
-│ 8.5B parameters                                                              │
-│ 61* tok/s measured on this machine                                           │
 │ 5.0 GiB to download · 7.0 GiB of GPU memory · ctx 32k                        │
 ╰──────────────────────────────────────────────────────────────────────────────╯
- Enter quants  / search  s best for  c copy pull  C copy plan  ? all keys
+ Enter quants  / search  v type  f filters  s best for  c copy pull  ? all keys
 
 100x30
  loadmaster  [1 Find]  2 Library   3 Serve   4 History                                    ○ stopped
@@ -34,20 +34,21 @@ expression: all
 ╭ search the Hub ──────────────────────────────────────────────────────────────────────────────────╮
 │ / press / and type a name, hf://org/repo or ollama://name                                        │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭ models that run here ────────────────────────────────────────────────────── s best for: balanced ╮
-│  FIT       SCORE MODEL                           QUANT              PARAMS  SIZE   CTX     TOK/S │
-│  ● GPU        70 Qwen3-30B-A3B                   Q4_K_M         28.9B/3.2B  17.0   32k    ~41-58 │
-│  ● GPU        71 Qwen3-Coder-30B-A3B-Instruct-1M Q4_K_M         30.6B/3.4B  18.0   32k    ~41-58 │
-│ ▌● GPU        64 Qwen3-8B                        Q4_K_M~              8.5B   5.0   32k       61* │
-│  ✗ DISK       67 gpt-oss-120b                    Q4_K_M       102.0B/11.3B  60.0   32k    ~41-58 │
+ f size any · fit all · disk all · quants best · arch any · speed any · by known · order trending
+   s best for: balanced
+╭ [all] chat  vision  audio  embed  v type ───────────────────────────────────── 5 shown · 40 read ╮
+│  FIT       SCORE MODEL                    QUANT              PARAMS KIND    SIZE   CTX     TOK/S │
+│  ● GPU        71 Qwen3-Coder-30B-A3B-Ins… Q4_K_M         30.6B/3.4B chat    18.0   32k    ~41-58 │
+│  ● GPU        70 Qwen3-30B-A3B            Q4_K_M         28.9B/3.2B chat    17.0   32k    ~41-58 │
+│ ▌● GPU        64 Qwen3-8B                 Q4_K_M~              8.5B chat     5.0   32k       61* │
+│  ● GPU        57 ultravox-4b              Q4_K_M~              3.4B audio    2.0   32k    ~41-58 │
+│  ✗ DISK       67 gpt-oss-120b             Q4_K_M         119B/13.2B chat    70.0   32k    ~41-58 │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-╰  4 of 40 repos · disk: 40.0 GiB free · rate limited: HF_TOKEN gives more · sizes in GiB  ────────╯
+╰  disk: 40.0 GiB free · rate limited: HF_TOKEN gives more · sizes in GiB  ────────────────────────╯
 ╭ score 64 of 100 ─────────────────────────────────────────────────────────────────────────────────╮
 │ Qwen/Qwen3-8B-GGUF                                                                               │
 │ fit        100 ██████████████████████████████████████████████████ 15% of score                   │
@@ -56,9 +57,8 @@ expression: all
 │ capability  42 █████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ 55% of score                   │
 │ 8.5B parameters                                                                                  │
 │ 61* tok/s measured on this machine                                                               │
-│ 5.0 GiB to download · 7.0 GiB of GPU memory · ctx 32k                                            │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
- Enter quants  / search  s best for  c copy pull  C copy plan  ? all keys
+ Enter quants  / search  v type  f filters  s best for  c copy pull  C copy plan  ? all keys
 
 140x40
  loadmaster  [1 Find]  2 Library   3 Serve   4 History                                                                            ○ stopped
@@ -66,13 +66,14 @@ expression: all
 ╭ search the Hub ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ / press / and type a name, hf://org/repo or ollama://name                                                                                │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭ models that run here ───────────────────────────────────────── s best for: balanced ╮╭ score 64 of 100 ──────────────────────────────────╮
-│  FIT       SCORE MODEL                       QUANT           PARAMS  SIZE     TOK/S ││ Qwen/Qwen3-8B-GGUF                                │
-│  ● GPU        70 Qwen3-30B-A3B               Q4_K_M      28.9B/3.2B  17.0    ~41-58 ││ fit        100 █████████████████ 15% of score     │
-│  ● GPU        71 Qwen3-Coder-30B-A3B-Instru… Q4_K_M      30.6B/3.4B  18.0    ~41-58 ││ speed       90 ███████████████░░ 20% of score     │
-│ ▌● GPU        64 Qwen3-8B                    Q4_K_M~           8.5B   5.0       61* ││ context     80 ██████████████░░░ 10% of score     │
-│  ✗ DISK       67 gpt-oss-120b                Q4_K_M    102.0B/11.3B  60.0    ~41-58 ││ capability  42 ███████░░░░░░░░░░ 55% of score     │
-│                                                                                     ││ 8.5B parameters                                   │
+ f size any · fit all · disk all · quants best · arch any · speed any · by known · order trending  s best for: balanced
+╭ [all] chat  vision  audio  embed  v type ──────────────────────── 5 shown · 40 read ╮╭ score 64 of 100 ──────────────────────────────────╮
+│  FIT       SCORE MODEL                   QUANT        PARAMS KIND    SIZE     TOK/S ││ Qwen/Qwen3-8B-GGUF                                │
+│  ● GPU        71 Qwen3-Coder-30B-A3B-In… Q4_K_M   30.6B/3.4B chat    18.0    ~41-58 ││ fit        100 █████████████████ 15% of score     │
+│  ● GPU        70 Qwen3-30B-A3B           Q4_K_M   28.9B/3.2B chat    17.0    ~41-58 ││ speed       90 ███████████████░░ 20% of score     │
+│ ▌● GPU        64 Qwen3-8B                Q4_K_M~        8.5B chat     5.0       61* ││ context     80 ██████████████░░░ 10% of score     │
+│  ● GPU        57 ultravox-4b             Q4_K_M~        3.4B audio    2.0    ~41-58 ││ capability  42 ███████░░░░░░░░░░ 55% of score     │
+│  ✗ DISK       67 gpt-oss-120b            Q4_K_M   119B/13.2B chat    70.0    ~41-58 ││ 8.5B parameters                                   │
 │                                                                                     ││ 61* tok/s measured on this machine                │
 │                                                                                     ││ 5.0 GiB to download · 7.0 GiB of GPU memory · ctx │
 │                                                                                     ││   32k                                             │
@@ -98,6 +99,5 @@ expression: all
 │                                                                                     ││                                                   │
 │                                                                                     ││                                                   │
 │                                                                                     ││                                                   │
-│                                                                                     ││                                                   │
-╰  4 of 40 repos · disk: 40.0 GiB free · rate limited: HF_TOKEN gives more · sizes i… ╯╰───────────────────────────────────────────────────╯
- Enter quants  / search  s best for  c copy pull  C copy plan  ? all keys
+╰  disk: 40.0 GiB free · rate limited: HF_TOKEN gives more · sizes in GiB  ───────────╯╰───────────────────────────────────────────────────╯
+ Enter quants  / search  v type  f filters  s best for  c copy pull  C copy plan  ? all keys

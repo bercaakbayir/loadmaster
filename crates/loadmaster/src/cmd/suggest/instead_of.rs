@@ -2,7 +2,7 @@
 
 use loadmaster_model::ModelInfo;
 use loadmaster_plan::PlanRequest;
-use loadmaster_plan::alternatives::{CLASS, Difference, Instead, Weighed};
+use loadmaster_plan::alternatives::{Difference, Instead, Weighed};
 use loadmaster_plan::explain;
 use loadmaster_plan::score::Goal;
 use loadmaster_plan::speed::Source;
@@ -147,17 +147,13 @@ impl Given {
         })
     }
 
-    /// The lowest capability part that can stand in for this model.
-    pub(super) fn least_capability(&self) -> u32 {
-        self.weighed.capability.saturating_sub(CLASS)
-    }
-
     /// The same model, maybe in another quant or tuned further: `plan` compares quants.
     pub(super) fn same_model(&self, m: &ModelInfo) -> bool {
         m.arch == self.arch && m.n_layer == self.n_layer && m.params_total() == self.params
     }
 
-    fn change(&self, r: &RepoRow) -> Option<Change> {
+    /// How a quant differs, when it is lighter or stronger.
+    pub(super) fn change(&self, r: &RepoRow) -> Option<Change> {
         let w = weigh(r)?;
         Some(Change {
             why: w.instead_of(&self.weighed)?,
@@ -165,23 +161,6 @@ impl Given {
             capability: w.capability,
             difference: w.minus(&self.weighed),
         })
-    }
-
-    /// The best quant of a repo for each group it has one in.
-    pub(super) fn choose(&self, rows: &[RepoRow], goal: Goal) -> Vec<(usize, Change)> {
-        [Instead::Lighter, Instead::Stronger]
-            .into_iter()
-            .filter_map(|why| {
-                let of: Vec<(usize, Change)> = rows
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, r)| Some((i, self.change(r)?)))
-                    .filter(|(_, c)| c.why == why)
-                    .collect();
-                let among: Vec<RepoRow> = of.iter().map(|(i, _)| rows[*i].clone()).collect();
-                best_fit(&among, goal).map(|i| of[i])
-            })
-            .collect()
     }
 
     fn speed(&self) -> String {

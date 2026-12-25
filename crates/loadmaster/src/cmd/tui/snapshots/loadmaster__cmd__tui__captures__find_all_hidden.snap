@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+ loadmaster  [1 Find]  2 Library   3 Serve   4 History                ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable     ←→ ctx auto  r runtime auto  g GPU auto
+╭ search the Hub ──────────────────────────────────────────────────────────────╮
+│ / press / and type a name, hf://org/repo or ollama://name                    │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ f size up to 4B · fit all · disk all · quants every one · arch MoE only ·
+   speed any · by known · order trending  s best for: balanced
+╭ [all] chat  vision  audio  embed  v type ───────────────── 0 shown · 40 read ╮
+│                                                                              │
+│ The filters hide the 5 models that were read.                                │
+│ 0 clears all filters. f changes them.                                        │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ / search  v type  f filters  0 clear  ? all keys
+
+100x30
+ loadmaster  [1 Find]  2 Library   3 Serve   4 History                                    ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                         ←→ ctx auto  r runtime auto  g GPU auto
+╭ search the Hub ──────────────────────────────────────────────────────────────────────────────────╮
+│ / press / and type a name, hf://org/repo or ollama://name                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ f size up to 4B · fit all · disk all · quants every one · arch MoE only · speed any · by known ·
+   order trending  s best for: balanced
+╭ [all] chat  vision  audio  embed  v type ───────────────────────────────────── 0 shown · 40 read ╮
+│                                                                                                  │
+│ The filters hide the 5 models that were read.                                                    │
+│ 0 clears all filters. f changes them.                                                            │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ / search  v type  f filters  0 clear  ? all keys
+
+140x40
+ loadmaster  [1 Find]  2 Library   3 Serve   4 History                                                                            ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                                                                 ←→ ctx auto  r runtime auto  g GPU auto
+╭ search the Hub ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ / press / and type a name, hf://org/repo or ollama://name                                                                                │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ f size up to 4B · fit all · disk all · quants every one · arch MoE only · speed any · by known · order trending  s best for: balanced
+╭ [all] chat  vision  audio  embed  v type ───────────────────────────────────────────────────────────────────────────── 0 shown · 40 read ╮
+│                                                                                                                                          │
+│ The filters hide the 5 models that were read.                                                                                            │
+│ 0 clears all filters. f changes them.                                                                                                    │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ / search  v type  f filters  0 clear  ? all keys

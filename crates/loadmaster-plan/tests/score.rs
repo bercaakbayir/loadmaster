@@ -3,7 +3,7 @@
 mod common;
 
 use loadmaster_hw::{FakeHw, GIB, MIB};
-use loadmaster_plan::score::{Goal, Inputs, ceiling};
+use loadmaster_plan::score::{Goal, Inputs};
 use loadmaster_plan::{Error, PlanRequest, plan};
 use proptest::prelude::*;
 
@@ -39,7 +39,6 @@ proptest! {
                 prop_assert!(part <= 100);
             }
             prop_assert_eq!(s.parts.speed.is_some(), gbs.is_some());
-            prop_assert!(s.total <= ceiling(m.n_params, GOALS[goal]));
             let again = rate().unwrap();
             prop_assert_eq!(serde_json::to_string(&s.inputs).unwrap(), serde_json::to_string(&again.inputs).unwrap());
             prop_assert_eq!(s.explain(), again.explain());

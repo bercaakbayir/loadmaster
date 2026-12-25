@@ -1,5 +1,8 @@
 //! The Find screen: `suggest` in the background.
 
+mod filters;
+
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -15,75 +18,187 @@ use loadmaster_plan::explain;
 use loadmaster_plan::score::Goal;
 use loadmaster_plan::speed::Source;
 
-use super::super::suggest::{self, Suggestion};
+use super::super::suggest::{self, Filters, Fit, Repo, Suggestion};
 use super::widgets::{self, Col, bold, ctx_label, fg, g1, pal};
 use super::{App, Msg, Screen, charts};
 use crate::cmd::measured::speed_cell;
 use crate::cmd::pull::size;
+use crate::{SuggestKind, SuggestSort};
 
 /// What the score favours, in the order of `s`: the weights of `suggest --for` (ADR 0035).
 /// One search ranks the models for each of them.
 pub(super) const GOALS: [Goal; 3] = [Goal::Balanced, Goal::Speed, Goal::Capability];
 
-/// What the screen shows of a finished search.
-pub(super) struct Found {
-    /// The ranked models for each of [`GOALS`].
-    pub(super) lists: [Vec<Suggestion>; 3],
-    pub(super) searched: usize,
-    pub(super) rate_limited: bool,
-    /// What the model costs that the results are to replace.
-    pub(super) given: Option<String>,
-    /// These are from the cache, and the Hub gave them this long ago.
-    pub(super) cached: Option<Duration>,
-    /// The search has not ended: these are the models that it read until now.
-    pub(super) partial: bool,
+/// Repos that the first search reads, and each time that the user asks for more.
+const PAGE: u32 = 80;
+/// A first list goes on by itself until this many models run here, but not past [`ENOUGH`]
+/// repos.
+const FIRST_ROWS: usize = 40;
+const ENOUGH: u32 = 240;
+/// A search waits this long after a filter changed: the user may press the key again.
+const SETTLE: Duration = Duration::from_millis(400);
+
+/// Which repos a search asks the Hub for: the filters that need it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Scope {
+    kind: SuggestKind,
+    anyone: bool,
 }
 
-impl From<suggest::Found> for Found {
-    fn from(f: suggest::Found) -> Self {
-        let given = f.given_line();
-        let mut lists = std::iter::once(f.results).chain(f.others);
-        Found {
-            given,
-            lists: std::array::from_fn(|_| lists.next().unwrap_or_default()),
-            searched: f.searched,
-            rate_limited: f.rate_limited,
-            cached: f.age,
-            partial: false,
+/// What a list was planned with. Rows of two of these do not go into one list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Key {
+    query: String,
+    runtime: crate::Runtime,
+    ctx: Option<u32>,
+    gpu: String,
+    sort: SuggestSort,
+}
+
+/// One search that has ended.
+struct Read {
+    scope: Scope,
+    candidates: u32,
+    /// The Hub has others.
+    more: bool,
+}
+
+/// How the rows of a search go into the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// Next to the ones that are there.
+    Add,
+    /// They replace a list with other settings, as soon as there is one.
+    Replace,
+    /// They replace the list at the end: `R`.
+    Again,
+}
+
+/// The search that runs now.
+struct Search {
+    scope: Scope,
+    candidates: u32,
+    key: Key,
+    mode: Mode,
+    /// It has replaced the list.
+    began: bool,
+}
+
+/// The models that the searches found.
+#[derive(Default)]
+pub(super) struct List {
+    repos: Vec<Repo>,
+    /// The name of each repo that was looked at.
+    read: BTreeSet<String>,
+    done: Vec<Read>,
+    key: Option<Key>,
+    rate_limited: bool,
+    /// What the model costs that the results are to replace.
+    given: Option<String>,
+    /// These are from the cache, and the Hub gave them this long ago.
+    pub(super) cached: Option<Duration>,
+}
+
+impl List {
+    fn done(&self, scope: Scope) -> Option<&Read> {
+        self.done.iter().find(|r| r.scope == scope)
+    }
+
+    fn add(&mut self, name: &str, repo: Option<Repo>) {
+        self.read.insert(name.to_owned());
+        let Some(repo) = repo else { return };
+        match self.repos.iter_mut().find(|r| r.id == repo.id) {
+            Some(r) => *r = repo,
+            None => self.repos.push(repo),
         }
     }
 }
 
-/// Rows of a list: `suggest` has more only with `--limit`.
-const ROWS: usize = 25;
+/// What a search gives at its end, or first from the cache.
+pub(super) struct Answer {
+    pub(super) repos: Vec<Repo>,
+    read: Vec<String>,
+    pub(super) more: bool,
+    pub(super) rate_limited: bool,
+    given: Option<String>,
+    cached: Option<Duration>,
+}
 
-#[derive(Default)]
+impl From<suggest::Loaded> for Answer {
+    fn from(l: suggest::Loaded) -> Self {
+        Answer {
+            given: l.given_line(),
+            repos: l.repos,
+            read: l.read,
+            more: l.more,
+            rate_limited: l.rate_limited,
+            cached: l.age,
+        }
+    }
+}
+
 pub(super) struct State {
     /// The text in the search box.
     query: String,
     /// The text of the last search: what the list is for. Empty: the popular models.
     asked: String,
     pub(super) editing: bool,
+    /// The row of the open filter panel.
+    pub(super) panel: Option<usize>,
+    filters: Filters,
+    sort: SuggestSort,
     /// Look for lighter and stronger models than this one: its name and its file.
     pub(super) instead: Option<(String, String)>,
     /// The search running now: its id (older results are dropped) and start.
     pub(super) running: Option<(u64, Instant)>,
+    search: Option<Search>,
     /// Ends the thread of that search.
     stop: Arc<AtomicBool>,
     /// The user stopped the search, so it does not start again by itself.
     stopped: bool,
-    pub(super) found: Option<Found>,
+    /// No search starts before this.
+    settles: Option<Instant>,
+    pub(super) list: Option<List>,
     /// The list that the alternatives to one model replaced: `Esc` shows it again.
-    before: Option<Found>,
+    before: Option<List>,
     error: Option<String>,
     /// Index into [`GOALS`].
     goal: usize,
+    /// The rows of `list` that pass the filters, and whether they are of an older list.
+    rows: Vec<Suggestion>,
+    stale: bool,
     table: TableState,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        State {
+            query: String::new(),
+            asked: String::new(),
+            editing: false,
+            panel: None,
+            filters: filters::NONE,
+            sort: SuggestSort::Trending,
+            instead: None,
+            running: None,
+            search: None,
+            stop: Arc::default(),
+            stopped: false,
+            settles: None,
+            list: None,
+            before: None,
+            error: None,
+            goal: 0,
+            rows: Vec::new(),
+            stale: false,
+            table: TableState::default(),
+        }
+    }
 }
 
 impl State {
     fn rows(&self) -> &[Suggestion] {
-        self.found.as_ref().map_or(&[], |f| &f.lists[self.goal])
+        &self.rows
     }
 
     pub(super) fn has_results(&self) -> bool {
@@ -92,6 +207,27 @@ impl State {
 
     pub(super) fn failed(&self) -> bool {
         self.error.is_some()
+    }
+
+    /// The Hub has more models for this list.
+    pub(super) fn has_more(&self) -> bool {
+        let done = self.list.as_ref().and_then(|l| l.done(self.scope()));
+        done.is_some_and(|r| r.more)
+    }
+
+    pub(super) fn filtered(&self) -> bool {
+        self.filters != filters::NONE || self.sort != SuggestSort::Trending
+    }
+
+    fn scope(&self) -> Scope {
+        Scope {
+            // The model to replace says which type.
+            kind: match self.instead {
+                Some(_) => SuggestKind::Chat,
+                None => self.filters.kind,
+            },
+            anyone: self.filters.anyone,
+        }
     }
 
     fn select_first(&mut self) {
@@ -106,9 +242,22 @@ impl State {
         Some((s.repo.clone(), s.quant.clone()))
     }
 
-    /// Show `found` with the model `on` selected, or else the best one.
-    fn show(&mut self, found: Found, on: Option<(String, String)>) {
-        self.found = Some(found);
+    /// The rows for the list, the filters and the goal as they are now. The selection stays
+    /// on its model, or else goes to the best one.
+    fn refresh(&mut self) {
+        self.stale = false;
+        let on = self.on();
+        let filters = Filters {
+            kind: match self.instead {
+                Some(_) => SuggestKind::All,
+                None => self.filters.kind,
+            },
+            ..self.filters.clone()
+        };
+        let goal = GOALS[self.goal];
+        self.rows = self.list.as_ref().map_or(Vec::new(), |l| {
+            suggest::view(&l.repos, goal, &filters, self.instead.is_some(), usize::MAX)
+        });
         let Some((repo, quant)) = on else {
             return self.select_first();
         };
@@ -124,6 +273,15 @@ impl State {
     fn end_search(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         self.running = None;
+        self.search = None;
+    }
+
+    /// A filter that needs the Hub has changed. The list stays until there is another one.
+    fn ask_again(&mut self) {
+        self.end_search();
+        self.error = None;
+        self.stopped = false;
+        self.settles = Some(Instant::now() + SETTLE);
     }
 }
 
@@ -161,24 +319,38 @@ impl App {
         }
     }
 
-    /// Find opens with the popular models that fit: the user presses nothing for them.
+    /// Find opens with the popular models that fit: the user presses nothing for them. The
+    /// same search starts when a filter needs models that no search has read.
     pub(super) fn hub_tick(&mut self) {
-        let h = &self.hub;
-        let nothing = h.found.is_none() && h.error.is_none() && h.running.is_none();
+        let h = &mut self.hub;
+        if h.stale {
+            h.refresh();
+        }
+        let list = h.list.as_ref();
+        let nothing_new = list.is_some_and(|l| {
+            let sort = l.key.as_ref().is_none_or(|k| k.sort == h.sort);
+            sort && l.done(h.scope()).is_some()
+        });
+        h.settles = h.settles.filter(|t| Instant::now() < *t);
+        let waits = h.settles.is_some();
+        let idle = h.running.is_none() && h.error.is_none() && !h.stopped && !waits;
         if self.screen == Screen::Find
             && self.get.is_none()
-            && nothing
-            && !h.stopped
+            && idle
+            && !nothing_new
             && self.hub_runtime().is_some()
         {
-            self.hub_search();
+            self.hub_search(Mode::Add, PAGE);
         }
     }
 
     /// `R`: the same search again. What is on the screen stays until the answer.
     pub(super) fn hub_refresh(&mut self) {
         if self.hub.running.is_none() {
-            self.hub_search();
+            let done = self.hub.list.as_ref();
+            let done = done.and_then(|l| l.done(self.hub.scope()));
+            let candidates = done.map_or(PAGE, |r| r.candidates);
+            self.hub_search(Mode::Again, candidates);
         }
     }
 
@@ -193,7 +365,18 @@ impl App {
         runs
     }
 
-    fn hub_search(&mut self) {
+    /// The end of the list: read the next repos of the Hub.
+    fn hub_more(&mut self) {
+        let h = &self.hub;
+        if h.running.is_some() || !h.has_more() {
+            return;
+        }
+        let done = h.list.as_ref().and_then(|l| l.done(h.scope()));
+        let candidates = done.map_or(0, |r| r.candidates) + PAGE;
+        self.hub_search(Mode::Add, candidates.min(crate::MAX_CANDIDATES));
+    }
+
+    fn hub_search(&mut self, mode: Mode, candidates: u32) {
         let Some(runtime) = self.hub_runtime() else {
             self.warn("the Hub search covers llama.cpp and vLLM; press r to change runtime");
             return;
@@ -203,59 +386,82 @@ impl App {
             Some(_) => "",
             None => self.hub.asked.as_str(),
         };
-        let mut args = crate::SuggestArgs {
-            query: (!q.is_empty()).then(|| q.to_owned()),
-            kind: crate::SuggestKind::Chat,
+        let scope = self.hub.scope();
+        let key = Key {
+            query: q.to_owned(),
             runtime,
             ctx: self.settings.ctx(),
             gpu: self.settings.gpu().to_owned(),
-            sort: crate::SuggestSort::Trending,
+            sort: self.hub.sort,
+        };
+        // Models with other settings do not go into the same list.
+        let same = |l: &List| l.key.as_ref() == Some(&key) && l.cached.is_none();
+        let mode = match (&self.hub.list, mode) {
+            (Some(l), Mode::Add) if !same(l) => Mode::Replace,
+            (_, mode) => mode,
+        };
+        let mut args = crate::SuggestArgs {
+            query: (!q.is_empty()).then(|| q.to_owned()),
+            kind: scope.kind,
+            runtime,
+            ctx: key.ctx,
+            gpu: key.gpu.clone(),
+            sort: key.sort,
             goal: crate::For::Balanced,
             explain: false,
-            limit: ROWS,
-            candidates: 40,
-            // An alternative that does not run here is none.
-            all: instead_of.is_none(),
-            any_publisher: false,
+            limit: usize::MAX,
+            candidates,
+            all: true,
+            any_publisher: scope.anyone,
             offline: false,
             json: false,
             speed: Default::default(),
             fits_disk: false,
+            size: None,
+            fit: None,
+            moe: false,
+            min_tok_s: None,
+            quants: false,
             instead_of,
             hw: self.hw.clone(),
         };
+        // On this thread, so that the test fails and says where.
+        #[cfg(test)]
+        crate::cmd::only_a_fake_hub();
         let id = self.id();
         self.hub.end_search();
         self.hub.running = Some((id, Instant::now()));
+        self.hub.search = Some(Search {
+            scope,
+            candidates,
+            key,
+            mode,
+            began: false,
+        });
         self.hub.error = None;
         self.hub.stopped = false;
+        self.hub.settles = None;
         let stop = Arc::new(AtomicBool::new(false));
         self.hub.stop = Arc::clone(&stop);
-        if self.hub.found.as_ref().is_some_and(|f| f.partial) {
-            self.hub.found = None;
-        }
-        let nothing_shown = self.hub.found.is_none();
-        // The alternatives to a model come in two groups, so only all of them together.
-        let one_by_one = args.instead_of.is_none();
+        let nothing_shown = self.hub.list.is_none();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             if nothing_shown {
                 // What an earlier search left on disk shows at once.
                 args.offline = true;
-                if let Ok(f) = suggest::find_for(&args, &GOALS[1..], &stop, &|_| ())
-                    && !f.results.is_empty()
+                if let Ok(l) = suggest::load(&args, &stop, &|_, _| ())
+                    && !l.repos.is_empty()
                 {
-                    let _ = tx.send(Msg::Hub(id, Ok(f.into())));
+                    let _ = tx.send(Msg::Hub(id, Ok(l.into())));
                 }
                 args.offline = false;
             }
-            let seen = |rows: &[Vec<Suggestion>]| {
-                if one_by_one {
-                    let _ = tx.send(Msg::HubRows(id, rows.to_vec()));
-                }
+            let seen = |name: &str, repo: Option<&Repo>| {
+                let repo = repo.cloned().map(Box::new);
+                let _ = tx.send(Msg::HubRepo(id, name.to_owned(), repo));
             };
-            let r = suggest::find_for(&args, &GOALS[1..], &stop, &seen)
-                .map(Found::from)
+            let r = suggest::load(&args, &stop, &seen)
+                .map(Answer::from)
                 .map_err(|e| format!("{e:#}"));
             let _ = tx.send(Msg::Hub(id, r));
         });
@@ -270,78 +476,131 @@ impl App {
         }
         let of = (m.name.clone(), m.info.path.display().to_string());
         self.get = None;
-        let shown = self.hub.found.take();
+        let shown = self.hub.list.take();
         if self.hub.instead.replace(of).is_none() {
             self.hub.before = shown;
         }
+        self.hub.refresh();
         self.screen = Screen::Find;
-        self.hub_search();
+        self.hub_search(Mode::Add, PAGE);
+    }
+
+    /// The list of before the alternatives to a model.
+    fn hub_end_instead(&mut self) -> bool {
+        let any = self.hub.instead.take().is_some();
+        if any {
+            self.hub.end_search();
+            self.hub.list = self.hub.before.take();
+            self.hub.error = None;
+            self.hub.stopped = false;
+            self.hub.table = TableState::default();
+            self.hub.refresh();
+        }
+        any
     }
 
     /// Back to the model in the Library, when the results are for one.
     pub(super) fn hub_leave_instead(&mut self) -> bool {
-        let any = self.hub.instead.take().is_some();
+        let any = self.hub_end_instead();
         if any {
-            self.hub.end_search();
-            self.hub.found = self.hub.before.take();
-            self.hub.error = None;
-            self.hub.stopped = false;
-            self.hub.select_first();
             self.screen = Screen::Library;
         }
         any
     }
 
-    /// The search has planned one more repo: its rows for each of [`GOALS`].
-    pub(super) fn hub_rows(&mut self, id: u64, rows: Vec<Vec<Suggestion>>) {
-        if self.hub.running.map(|(i, _)| i) != Some(id) {
+    /// The search has read one more repo.
+    pub(super) fn hub_repo(&mut self, id: u64, name: &str, repo: Option<Repo>) {
+        let h = &mut self.hub;
+        let Some(search) = h.search.as_mut().filter(|_| {
+            // Not a result of an older search.
+            h.running.is_some_and(|(i, _)| i == id)
+        }) else {
             return;
-        }
-        let on = self.hub.on();
-        let mut found = match self.hub.found.take() {
-            None => Found {
-                lists: Default::default(),
-                searched: 0,
-                rate_limited: false,
-                given: None,
-                cached: None,
-                partial: true,
-            },
-            Some(f) if f.partial || f.cached.is_some() => f,
-            // A whole list stays until the new one is whole: it may have other settings.
-            whole => {
-                self.hub.found = whole;
-                return;
-            }
         };
-        for (list, rows) in found.lists.iter_mut().zip(rows) {
-            list.retain(|s| rows.iter().all(|r| r.repo != s.repo));
-            list.extend(rows);
-            suggest::rank(list);
-            list.truncate(ROWS);
+        match search.mode {
+            Mode::Again => return,
+            // The old list stays until there is a row for the new one.
+            Mode::Replace if !search.began => {
+                if repo.is_none() {
+                    return;
+                }
+                search.began = true;
+                h.list = None;
+            }
+            _ => {}
         }
-        self.hub.show(found, on);
+        let list = h.list.get_or_insert_default();
+        list.key.get_or_insert_with(|| search.key.clone());
+        list.add(name, repo);
+        h.stale = true;
     }
 
-    pub(super) fn hub_done(&mut self, id: u64, r: Result<Found, String>) {
-        if self.hub.running.map(|(i, _)| i) != Some(id) {
+    pub(super) fn hub_done(&mut self, id: u64, r: Result<Answer, String>) {
+        let h = &mut self.hub;
+        if h.running.map(|(i, _)| i) != Some(id) {
             return;
         }
         // After results from the cache the search goes on.
-        if !matches!(&r, Ok(f) if f.cached.is_some()) {
-            self.hub.running = None;
+        let cached = matches!(&r, Ok(a) if a.cached.is_some());
+        let search = if cached { None } else { h.search.take() };
+        if !cached {
+            h.running = None;
         }
         match r {
-            Ok(f) => {
-                let on = self.hub.on();
-                self.hub.show(f, on);
+            Ok(a) => {
+                let fresh = |l: &List| {
+                    l.cached.is_some()
+                        || search
+                            .as_ref()
+                            .is_some_and(|s| s.mode != Mode::Add && !s.began)
+                };
+                let mut list = match h.list.take() {
+                    Some(l) if !fresh(&l) => l,
+                    _ => List::default(),
+                };
+                for name in &a.read {
+                    list.add(name, None);
+                }
+                for repo in a.repos {
+                    let name = repo.id.clone();
+                    list.add(&name, Some(repo));
+                }
+                list.given = a.given;
+                list.cached = a.cached;
+                list.rate_limited = a.rate_limited;
+                if let Some(s) = &search {
+                    list.done.retain(|r| r.scope != s.scope);
+                    list.done.push(Read {
+                        scope: s.scope,
+                        candidates: s.candidates,
+                        more: a.more,
+                    });
+                    list.key = Some(s.key.clone());
+                }
+                h.list = Some(list);
+                h.refresh();
+                self.hub_first_rows();
             }
             Err(e) => {
-                if self.hub.found.is_some() {
+                if h.list.is_some() {
                     self.warn(format!("the search failed, R tries it again: {e}"));
                 }
                 self.hub.error = Some(e);
             }
+        }
+    }
+
+    /// Few of the popular models run on a small machine: read more of them for the first list.
+    fn hub_first_rows(&mut self) {
+        let h = &self.hub;
+        let Some(list) = h.list.as_ref().filter(|l| !l.rate_limited) else {
+            return;
+        };
+        let run = |r: &&Repo| r.quants.iter().any(|q| q.row.fit != "no");
+        let few = list.repos.iter().filter(run).count() < FIRST_ROWS;
+        let read = list.done(h.scope()).map_or(ENOUGH, |r| r.candidates);
+        if few && read < ENOUGH && h.instead.is_none() && !h.filtered() && h.asked.is_empty() {
+            self.hub_more();
         }
     }
 
@@ -359,21 +618,20 @@ impl App {
                 }
                 KeyCode::Enter => {
                     self.hub.editing = false;
-                    if self.hub.instead.take().is_some() {
-                        self.hub.end_search();
-                        self.hub.found = self.hub.before.take();
-                        self.hub.select_first();
-                    }
+                    self.hub_end_instead();
                     let query = self.hub.query.trim().to_owned();
                     if let Some(model) = named(&query) {
                         self.hub.query = self.hub.asked.clone();
                         return self.get_open(model);
                     }
-                    if query != self.hub.asked {
-                        self.hub.found = None;
+                    if query == self.hub.asked && self.hub.list.is_some() {
+                        self.hub.end_search();
+                        return self.hub_refresh();
                     }
                     self.hub.asked = query;
-                    self.hub_search();
+                    self.hub.list = None;
+                    self.hub.refresh();
+                    self.hub_search(Mode::Add, PAGE);
                 }
                 KeyCode::Backspace => {
                     self.hub.query.pop();
@@ -383,14 +641,27 @@ impl App {
             }
             return;
         }
+        if let Some(row) = self.hub.panel {
+            return self.hub_panel_key(row, key.code);
+        }
         if let Some(by) = widgets::steps(key.code) {
             let n = self.hub.rows().len();
+            if by > 0 && self.hub.table.selected().is_none_or(|i| i + 1 == n) {
+                self.hub_more();
+            }
             return widgets::step(&mut self.hub.table, n, by);
         }
         match key.code {
+            KeyCode::Char('v') if self.hub.instead.is_none() => {
+                self.hub.next_kind(true);
+                self.hub.changed(true);
+            }
+            KeyCode::Char('f') => self.hub.panel = Some(0),
+            KeyCode::Char('0') => self.hub.clear(),
             KeyCode::Char('s') => {
                 self.hub.goal = (self.hub.goal + 1) % GOALS.len();
-                self.hub.select_first();
+                self.hub.table = TableState::default();
+                self.hub.refresh();
             }
             KeyCode::Char('/') => self.hub.editing = true,
             KeyCode::Enter => match self.hub_selected() {
@@ -405,7 +676,7 @@ impl App {
                     );
                     self.warn(text);
                 }
-                None if self.hub.running.is_none() => self.hub_search(),
+                None if self.hub.running.is_none() => self.hub_search(Mode::Add, PAGE),
                 None => {}
             },
             KeyCode::Char('c') => {
@@ -428,14 +699,30 @@ impl App {
     }
 
     pub(super) fn hub_draw(&mut self, f: &mut Frame, area: Rect) {
-        let [search, body] =
-            Layout::vertical([Constraint::Length(3), Constraint::Min(5)]).areas(area);
+        if self.hub.stale {
+            self.hub.refresh();
+        }
+        let line = self
+            .hub
+            .filter_line(usize::from(area.width).saturating_sub(2));
+        let [search, active, body] = Layout::vertical([
+            Constraint::Length(3),
+            Constraint::Length(line.len() as u16),
+            Constraint::Min(5),
+        ])
+        .areas(area);
+        f.render_widget(Paragraph::new(line), active);
+        self.hub_draw_list(f, search, body);
+        self.hub.panel_draw(f, body);
+    }
+
+    fn hub_draw_list(&mut self, f: &mut Frame, search: Rect, body: Rect) {
         let h = &self.hub;
         let mut spans = vec![Span::styled("/ ", fg(pal::ACCENT))];
         let mut title = "search the Hub";
         if let Some((name, _)) = h.instead.as_ref().filter(|_| !h.editing) {
             title = "lighter and stronger models than";
-            let given = h.found.as_ref().and_then(|f| f.given.clone());
+            let given = h.list.as_ref().and_then(|f| f.given.clone());
             spans = vec![Span::styled(
                 given.unwrap_or_else(|| name.clone()),
                 bold(pal::TEXT),
@@ -458,18 +745,30 @@ impl App {
             search,
         );
 
-        let block = widgets::panel("models that run here").title(
-            Line::from(vec![
-                Span::styled(" s", bold(pal::ACCENT)),
-                Span::styled(" best for: ", fg(pal::MUTED)),
-                Span::styled(format!("{} ", GOALS[h.goal].name()), bold(pal::TEXT)),
-            ])
-            .right_aligned(),
-        );
+        let title = match h.instead {
+            Some(_) => Line::from(Span::styled(" models in its place ", bold(pal::ACCENT))),
+            None => {
+                let mut title =
+                    widgets::views(&filters::KINDS.map(|(_, name)| name), h.kind_name());
+                title.push_span(Span::styled("v", bold(pal::ACCENT)));
+                title.push_span(Span::styled(" type ", fg(pal::MUTED)));
+                title
+            }
+        };
+        let read = h.list.as_ref().map_or(0, |l| l.read.len());
+        let mut count = Line::from(Span::styled(
+            format!(" {} shown ", h.rows().len()),
+            bold(pal::TEXT),
+        ));
+        let of = format!("· {read} read ");
+        if title.width() + count.width() + of.len() + 3 < usize::from(body.width) {
+            count.push_span(Span::styled(of, fg(pal::MUTED)));
+        }
+        let block = widgets::titled(title).title(count.right_aligned());
         let w = widgets::inside(body);
         let say = |lines: Vec<Line<'static>>| Paragraph::new(widgets::wrap_all(&lines, w, 0));
         if let Some((_, t)) = h.running
-            && h.found.is_none()
+            && h.rows().is_empty()
         {
             let lines = widgets::hint_lines(
                 &format!(
@@ -479,14 +778,14 @@ impl App {
                 ),
                 &[
                     "The models that fit this machine show here, the best score first.",
-                    "It reads only the header of each repo, about 5 MB. The next search is faster.",
+                    "It reads a small part of one file of each repo. The next search is faster.",
                     "K stops the search.",
                 ],
             );
             return f.render_widget(say(lines).block(block), body);
         }
         if let Some(e) = &h.error
-            && h.found.is_none()
+            && h.rows().is_empty()
         {
             let mut lines = widgets::hint_lines(
                 "The search failed.",
@@ -495,7 +794,7 @@ impl App {
             lines.push(Line::from(Span::styled(e.clone(), fg(pal::BAD))));
             return f.render_widget(say(lines).block(block), body);
         }
-        let Some(found) = &h.found else {
+        let Some(list_of) = &h.list else {
             let first = match self.hub_runtime() {
                 Some(_) => "Enter lists the models that fit this machine, the best score first.",
                 None => "The search covers llama.cpp and vLLM. r changes the runtime.",
@@ -512,12 +811,23 @@ impl App {
         };
         let results = h.rows();
         if results.is_empty() {
-            let lines = match h.instead {
-                Some(_) => widgets::hint_lines(
+            let lines = if !list_of.repos.is_empty() && h.filtered() {
+                let hidden = match list_of.repos.len() {
+                    1 => "The filters hide the 1 model that was read.".to_owned(),
+                    n => format!("The filters hide the {n} models that were read."),
+                };
+                let mut rest = vec!["0 clears all filters. f changes them."];
+                if h.has_more() {
+                    rest.push("↓ reads more models from the Hub.");
+                }
+                widgets::hint_lines(&hidden, &rest)
+            } else if h.instead.is_some() {
+                widgets::hint_lines(
                     "No lighter or stronger model among the popular ones.",
                     &["Esc goes back to the Library. / searches by name."],
-                ),
-                None => widgets::hint_lines(
+                )
+            } else {
+                widgets::hint_lines(
                     if h.asked.is_empty() {
                         "No popular model runs on this machine."
                     } else {
@@ -526,7 +836,7 @@ impl App {
                     &[
                         "/ changes the search. ← plans with a shorter context, then Enter searches again.",
                     ],
-                ),
+                )
             };
             return f.render_widget(say(lines).block(block), body);
         }
@@ -539,9 +849,14 @@ impl App {
                     .areas(body);
             (a, Some(b))
         } else {
-            // The list comes first in a low terminal.
+            // The list comes first in a low terminal. The name and why a model does not run
+            // keep their place.
             let lines = selected.map_or(0, |s| detail_lines(s, w).len()) as u16 + 2;
-            let height = lines.min(body.height.saturating_sub(7));
+            let room = body.height.saturating_sub(13);
+            let height = match body.height {
+                14.. => lines.min(room.max(4)),
+                _ => 0,
+            };
             let [a, b] =
                 Layout::vertical([Constraint::Min(5), Constraint::Length(height)]).areas(body);
             (a, (height > 3).then_some(b))
@@ -553,6 +868,11 @@ impl App {
             };
             let room = usize::from(area.height.saturating_sub(2));
             let mut lines = detail_lines(s, widgets::inside(area));
+            if room < 6 && s.change.is_none() && !s.fit_cell().starts_with('✗') {
+                // No room for the parts of the score.
+                lines.truncate(1);
+                lines.extend(widgets::wrap(&facts(s), widgets::inside(area), 2));
+            }
             lines.truncate(room);
             f.render_widget(Paragraph::new(lines).block(widgets::panel(title)), area);
         }
@@ -566,13 +886,20 @@ impl App {
                 let name = s.repo.split_once('/').map_or(s.repo.as_str(), |(_, n)| n);
                 let name = name.trim_end_matches("-GGUF").to_owned();
                 let score = s.score.as_ref().map_or("-".into(), |s| s.total.to_string());
-                let params = s.params_cell().replace(", ", "/").replace(" active", "");
+                let short = |p: u64| match p {
+                    100_000_000_000.. => format!("{:.0}B", p as f64 / 1e9),
+                    _ => suggest::params_text(Some(p)),
+                };
+                let params = s.params.map_or("-".into(), short)
+                    + &s.params_active
+                        .map_or(String::new(), |a| format!("/{}", short(a)));
                 let mut cells = vec![
                     Line::from(badge(s)),
                     Line::from(Span::styled(score, bold(pal::ACCENT))),
                     Line::from(Span::styled(name, bold(pal::TEXT))),
                     text(format!("{}{}", s.quant, if s.exact { "" } else { "~" })),
                     text(params),
+                    text(s.kind.to_owned()),
                     if instead {
                         Line::from(match s.change.map(|c| c.why) {
                             Some(Instead::Stronger) => Span::styled("stronger", fg(pal::KV)),
@@ -587,51 +914,56 @@ impl App {
                     )),
                 ];
                 if list.width >= 100 {
-                    cells.insert(6, text(ctx_label(s.ctx)));
+                    cells.insert(7, text(ctx_label(s.ctx)));
+                }
+                if list.width < 74 {
+                    cells.remove(5);
                 }
                 cells
             })
             .collect();
         let mut note = Vec::new();
         if let Some((_, t)) = h.running {
-            let what = if found.partial {
-                "searching"
-            } else {
-                "searching again"
+            let mode = h.search.as_ref().map(|s| s.mode);
+            let what = match mode {
+                Some(Mode::Again) => "searching again",
+                Some(Mode::Add) if !list_of.done.is_empty() => "reading more models",
+                _ => "searching",
             };
             let text = format!(" {} {what} ·", widgets::spinner(t));
             note.push(Span::styled(text, bold(pal::ACCENT)));
         } else if h.error.is_some() {
             note.push(Span::styled(" the last search failed ·", fg(pal::WARN)));
-        } else if found.partial {
+        } else if h.stopped {
             let text = " stopped, R searches again ·";
             note.push(Span::styled(text, fg(pal::WARN)));
         }
-        if let Some(age) = found.cached {
+        if let Some(age) = list_of.cached {
             let text = format!(" from the cache, {} old ·", age_text(age));
             note.push(Span::styled(text, fg(pal::WARN)));
         }
-        let mut foot = match found.partial {
-            true => format!(" {} so far", results.len()),
-            false => format!(" {} of {} repos", results.len(), found.searched),
-        };
+        let mut foot = String::new();
+        if h.running.is_none() && h.has_more() {
+            foot.push_str(" ↓ at the end reads more ·");
+        }
         if let Some(free) = results.iter().find_map(|r| r.disk.free) {
-            foot.push_str(&format!(" · disk: {} free", size(free)));
+            foot.push_str(&format!(" disk: {} free ·", size(free)));
         }
         note.push(Span::styled(foot, fg(pal::MUTED)));
-        if found.rate_limited {
+        if list_of.rate_limited {
             note.push(Span::styled(
-                " · rate limited: HF_TOKEN gives more",
+                " rate limited: HF_TOKEN gives more ·",
                 fg(pal::WARN),
             ));
         }
-        note.push(Span::styled(" · sizes in GiB ", fg(pal::MUTED)));
+        note.push(Span::styled(" sizes in GiB ", fg(pal::MUTED)));
         let mut cols = vec![
             Col::left("FIT", 9),
             Col::right("SCORE", 5),
             Col::rest("MODEL", 16),
-            Col::left("QUANT", if list.width < 100 { 9 } else { 12 }),
-            Col::right("PARAMS", 12),
+            Col::left("QUANT", if list.width < 100 { 8 } else { 12 }),
+            Col::right("PARAMS", if list.width < 100 { 10 } else { 12 }),
+            Col::left("KIND", 6),
             if instead {
                 Col::left("IS", 8)
             } else {
@@ -640,7 +972,10 @@ impl App {
             Col::right("TOK/S", 9),
         ];
         if list.width >= 100 {
-            cols.insert(6, Col::right("CTX", 5));
+            cols.insert(7, Col::right("CTX", 5));
+        }
+        if list.width < 74 {
+            cols.remove(5);
         }
         let block = block.title_bottom(widgets::note(note, list));
         widgets::table(f, list, block, &cols, rows, &mut self.hub.table);
@@ -655,6 +990,20 @@ fn badge(s: &Suggestion) -> Span<'static> {
         "offload" => Fit::Offload.badge(),
         _ => Fit::No.badge(),
     }
+}
+
+/// What the model takes: disk, memory, context.
+fn facts(s: &Suggestion) -> Line<'static> {
+    let mut facts = format!(
+        "{} to download · {} of GPU memory · ctx {}",
+        size(s.size_bytes),
+        explain::gib1(s.gpu_bytes),
+        ctx_label(s.ctx)
+    );
+    if let Some(n) = s.n_cpu_moe {
+        facts.push_str(&format!(" · experts of {n} layers on the CPU"));
+    }
+    Line::from(Span::styled(facts, fg(pal::MUTED)))
 }
 
 /// The selected result: why it has its score, and what the table has no room for.
@@ -688,425 +1037,9 @@ fn detail_lines(s: &Suggestion, w: usize) -> Vec<Line<'static>> {
             Span::styled(from, fg(pal::MUTED)),
         ]));
     }
-    let mut facts = format!(
-        "{} to download · {} of GPU memory · ctx {}",
-        size(s.size_bytes),
-        explain::gib1(s.gpu_bytes),
-        ctx_label(s.ctx)
-    );
-    if let Some(n) = s.n_cpu_moe {
-        facts.push_str(&format!(" · experts of {n} layers on the CPU"));
-    }
-    lines.push(Line::from(Span::styled(facts, fg(pal::MUTED))));
+    lines.push(facts(s));
     widgets::wrap_all(&lines, w, 2)
 }
 
 #[cfg(test)]
-pub(super) mod tests {
-    use super::super::tests::fake_hub::{self, Hub, Repo, fixture};
-    use super::super::tests::{
-        app, at_home, last_said, model, press, screen, shows, wait, wait_for,
-    };
-    use super::*;
-
-    /// `i` on a model of the Library: lighter and stronger ones, and Esc goes back to it.
-    #[test]
-    fn a_model_of_the_library_finds_its_alternatives() {
-        let test = "hub::tests::a_model_of_the_library_finds_its_alternatives";
-        let hub = |_: &std::path::Path| {
-            let mut hub = Hub::default();
-            for (repo, file) in [
-                (
-                    "google/gemma-3-12b-GGUF",
-                    "gemma-3-12b/gemma-3-12b-it-Q4_K_M.gguf",
-                ),
-                ("Qwen/Qwen3-8B-GGUF", "qwen3-8b/Qwen3-8B-Q4_K_M.gguf"),
-                (
-                    "Qwen/Qwen3.5-0.8B-GGUF",
-                    "qwen3.5-0.8b/Qwen3.5-0.8B-Q4_K_M.gguf",
-                ),
-            ] {
-                let name = file.split_once('/').unwrap().1;
-                hub.repos.insert(
-                    repo.into(),
-                    Repo {
-                        files: vec![(name.into(), fixture(file))],
-                        tags: vec!["gguf".into()],
-                        ..Repo::default()
-                    },
-                );
-            }
-            vec![("HF_ENDPOINT", fake_hub::serve(hub).0)]
-        };
-        at_home(test, hub, |_| {
-            let mut a = app("rtx 3090");
-            let gemma = model("gemma-3-12b/gemma-3-12b-it-Q4_K_M.gguf");
-            a.models_replace(vec![gemma], Vec::new(), None);
-            press(&mut a, KeyCode::Char('i'));
-            assert_eq!(a.screen, Screen::Find);
-            shows(&mut a, &["lighter and stronger models than", "gemma-3-12b"]);
-            wait_for(&mut a, "GiB of memory,");
-            shows(
-                &mut a,
-                &[
-                    "11.8B parameters",
-                    "Qwen/Qwen3-8B-GGUF",
-                    "lighter",
-                    "capability",
-                ],
-            );
-            assert!(!screen(&mut a).contains("google/gemma"));
-            press(&mut a, KeyCode::Esc);
-            assert_eq!(a.screen, Screen::Library);
-            // The popular models come now, without the first one of the Library.
-            press(&mut a, KeyCode::Char('1'));
-            wait_for(&mut a, "3 of 3 repos");
-            // They are still there after the alternatives to a model.
-            press(&mut a, KeyCode::Char('2'));
-            press(&mut a, KeyCode::Char('i'));
-            assert!(!screen(&mut a).contains("3 of 3 repos"));
-            press(&mut a, KeyCode::Esc);
-            press(&mut a, KeyCode::Char('1'));
-            a.tick();
-            assert!(a.hub.running.is_none());
-            shows(&mut a, &["3 of 3 repos"]);
-        });
-    }
-
-    /// Three models of known publishers.
-    pub(in super::super) fn popular() -> Hub {
-        let mut hub = Hub::default();
-        for (repo, file) in [
-            (
-                "unsloth/Qwen3-30B-A3B-GGUF",
-                "qwen3-30b-a3b/Qwen3-30B-A3B-Q4_K_M.gguf",
-            ),
-            (
-                "google/gemma-3-12b-GGUF",
-                "gemma-3-12b/gemma-3-12b-it-Q4_K_M.gguf",
-            ),
-            (
-                "Qwen/Qwen3.5-0.8B-GGUF",
-                "qwen3.5-0.8b/Qwen3.5-0.8B-Q4_K_M.gguf",
-            ),
-        ] {
-            let name = file.split_once('/').unwrap().1;
-            let repo_of = Repo {
-                files: vec![(name.into(), fixture(file))],
-                tags: vec!["gguf".into()],
-                ..Repo::default()
-            };
-            hub.repos.insert(repo.into(), repo_of);
-        }
-        hub
-    }
-
-    /// The models on the screen, from the top.
-    fn repos(a: &App) -> Vec<String> {
-        a.hub.rows().iter().map(|s| s.repo.clone()).collect()
-    }
-
-    fn loaded(a: &mut App) {
-        wait(a, "end of the search", |a| {
-            a.hub.running.is_none() && (a.hub.found.is_some() || a.hub.failed())
-        });
-    }
-
-    #[test]
-    fn find_opens_with_models_and_keeps_them_for_the_session() {
-        let test = "hub::tests::find_opens_with_models_and_keeps_them_for_the_session";
-        // The Hub runs in the process that starts the test again, and is counted there.
-        let mut served = None;
-        let hub = |_: &std::path::Path| {
-            let (url, hub) = fake_hub::serve(popular());
-            served = Some(hub);
-            vec![("HF_ENDPOINT", url)]
-        };
-        at_home(test, hub, |home| {
-            let mut a = app("rtx 3090");
-            a.tick();
-            assert!(a.hub.running.is_none(), "Library searches nothing");
-            press(&mut a, KeyCode::Char('1'));
-            a.tick();
-            assert!(a.hub.running.is_some());
-            shows(
-                &mut a,
-                &["searching and reading headers", "K stops", "K stop"],
-            );
-            loaded(&mut a);
-            shows(
-                &mut a,
-                &["SCORE", "3 of 3 repos", "score", "best for: balanced"],
-            );
-
-            // Without the cache on disk another search would go to the Hub.
-            let forget = || std::fs::remove_dir_all(home.join("state/hf")).unwrap();
-            forget();
-            press(&mut a, KeyCode::Down);
-            for key in ['2', '1', '4', '1'] {
-                press(&mut a, KeyCode::Char(key));
-                a.tick();
-                assert!(a.hub.running.is_none());
-            }
-            assert_eq!(a.hub.table.selected(), Some(1));
-            shows(&mut a, &["3 of 3 repos"]);
-            // A new context does not change the list, `R` does. The list stays until then.
-            let ctx = |a: &App| a.hub.rows()[1].ctx;
-            let was = ctx(&a);
-            press(&mut a, KeyCode::Right);
-            a.tick();
-            assert!(a.hub.running.is_none() && ctx(&a) == was);
-            press(&mut a, KeyCode::Char('R'));
-            assert!(a.hub.running.is_some());
-            shows(&mut a, &["searching again", "SCORE"]);
-            loaded(&mut a);
-            assert_eq!((ctx(&a), a.hub.table.selected()), (4096, Some(1)));
-            // So does an empty search.
-            forget();
-            press(&mut a, KeyCode::Char('/'));
-            press(&mut a, KeyCode::Enter);
-            shows(&mut a, &["searching again", "SCORE"]);
-            loaded(&mut a);
-        });
-        if let Some(hub) = served {
-            assert_eq!(hub.searched(), 3, "the first one, R, and the empty search");
-        }
-    }
-
-    #[test]
-    fn s_ranks_the_list_for_another_goal_as_suggest_does() {
-        let test = "hub::tests::s_ranks_the_list_for_another_goal_as_suggest_does";
-        let mut served = None;
-        let hub = |_: &std::path::Path| {
-            let (url, hub) = fake_hub::serve(popular());
-            served = Some(hub);
-            vec![("HF_ENDPOINT", url)]
-        };
-        at_home(test, hub, |_| {
-            use clap::Parser;
-            let mut a = app("m4 pro 48gb");
-            press(&mut a, KeyCode::Char('1'));
-            a.tick();
-            loaded(&mut a);
-            let mut orders = Vec::new();
-            for goal in ["balanced", "speed", "capability"] {
-                shows(&mut a, &[&format!("best for: {goal}")]);
-                let cli = [
-                    "loadmaster",
-                    "suggest",
-                    "--offline",
-                    "--for",
-                    goal,
-                    "--pretend",
-                    "m4 pro 48gb",
-                ];
-                let crate::Command::Suggest(args) = crate::Cli::parse_from(cli).command else {
-                    panic!("not suggest")
-                };
-                let of = suggest::find(&args).unwrap();
-                let row = |s: &Suggestion| {
-                    let score = s.score.as_ref().unwrap();
-                    (s.repo.clone(), s.quant.clone(), score.total, score.goal)
-                };
-                let want: Vec<_> = of.results.iter().map(row).collect();
-                assert_eq!(a.hub.rows().iter().map(row).collect::<Vec<_>>(), want);
-                assert_eq!(want.len(), 3);
-                orders.push(repos(&a));
-                press(&mut a, KeyCode::Down);
-                press(&mut a, KeyCode::Char('s'));
-                assert!(a.hub.running.is_none());
-                assert_eq!(a.hub.table.selected(), Some(0), "the best one");
-            }
-            assert_ne!(orders[1], orders[2], "{orders:?}");
-            assert_eq!(repos(&a), orders[0], "round again");
-        });
-        if let Some(hub) = served {
-            assert_eq!(hub.searched(), 1);
-        }
-    }
-
-    /// A list from the cache shows with its age, and stays when the Hub does not answer.
-    #[test]
-    fn an_old_list_shows_from_the_cache_until_the_hub_answers() {
-        let test = "hub::tests::an_old_list_shows_from_the_cache_until_the_hub_answers";
-        let hub = |_: &std::path::Path| {
-            let hub = Hub {
-                searches: Some(2),
-                ..popular()
-            };
-            vec![("HF_ENDPOINT", fake_hub::serve(hub).0)]
-        };
-        at_home(test, hub, |home| {
-            let open = || {
-                let mut a = app("rtx 3090");
-                press(&mut a, KeyCode::Char('1'));
-                a.tick();
-                loaded(&mut a);
-                a
-            };
-            let three_hours_later = || {
-                for f in std::fs::read_dir(home.join("state/hf/.search")).unwrap() {
-                    let f = std::fs::File::options()
-                        .write(true)
-                        .open(f.unwrap().path())
-                        .unwrap();
-                    let then = std::time::SystemTime::now() - Duration::from_secs(3 * 3600 + 60);
-                    f.set_modified(then).unwrap();
-                }
-            };
-            let first = repos(&open());
-            three_hours_later();
-            // The answer of the Hub replaced the one of the cache.
-            let mut a = open();
-            assert!(!screen(&mut a).contains("from the cache"));
-            three_hours_later();
-            let mut a = open();
-            assert_eq!(repos(&a), first);
-            shows(
-                &mut a,
-                &["from the cache, 3 h old", "the last search failed"],
-            );
-            assert!(last_said(&a).contains("R tries it again") && last_said(&a).contains("503"));
-        });
-    }
-
-    #[test]
-    fn a_failed_search_says_why_and_does_not_start_again_by_itself() {
-        let test = "hub::tests::a_failed_search_says_why_and_does_not_start_again_by_itself";
-        // Nobody listens at the address of the Hub.
-        at_home(
-            test,
-            |_| Vec::new(),
-            |_| {
-                let mut a = app("rtx 3090");
-                press(&mut a, KeyCode::Char('1'));
-                a.tick();
-                loaded(&mut a);
-                shows(
-                    &mut a,
-                    &["The search failed.", "Enter tries it again", "127.0.0.1:9"],
-                );
-                for key in ['2', '1'] {
-                    press(&mut a, KeyCode::Char(key));
-                    a.tick();
-                    assert!(a.hub.running.is_none());
-                }
-                press(&mut a, KeyCode::Enter);
-                assert!(a.hub.running.is_some());
-            },
-        );
-    }
-
-    #[test]
-    fn k_stops_the_search_and_exl3_starts_none() {
-        let test = "hub::tests::k_stops_the_search_and_exl3_starts_none";
-        // It takes the connection and never answers.
-        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", silent.local_addr().unwrap());
-        at_home(
-            test,
-            |_| vec![("HF_ENDPOINT", url)],
-            |_| {
-                let mut a = app("rtx 3090");
-                press(&mut a, KeyCode::Char('1'));
-                a.tick();
-                press(&mut a, KeyCode::Char('K'));
-                a.tick();
-                assert!(a.hub.running.is_none() && a.dialog.is_none());
-                shows(
-                    &mut a,
-                    &[
-                        "No model is listed yet",
-                        "the search was stopped",
-                        "Enter lists",
-                    ],
-                );
-                press(&mut a, KeyCode::Enter);
-                assert!(a.hub.running.is_some());
-
-                let mut a = app("rtx 3090");
-                a.settings.runtime = Some(2);
-                press(&mut a, KeyCode::Char('1'));
-                a.tick();
-                assert!(a.hub.running.is_none() && a.said.is_empty());
-                shows(&mut a, &["r changes the runtime"]);
-                press(&mut a, KeyCode::Char('r'));
-                a.tick();
-                assert!(a.hub.running.is_some());
-            },
-        );
-    }
-
-    /// The models show one by one, before the search ends.
-    #[test]
-    fn each_model_shows_when_its_header_is_read() {
-        let mut a = app("rtx 3090");
-        super::super::captures::results(&mut a);
-        let whole = a.hub.found.take().unwrap();
-        let of = |i: usize| -> Vec<Vec<Suggestion>> {
-            whole.lists.iter().map(|l| vec![l[i].clone()]).collect()
-        };
-        press(&mut a, KeyCode::Char('1'));
-        a.hub.running = Some((9, Instant::now()));
-        a.hub_rows(8, of(0));
-        assert!(!a.hub.has_results(), "an older search");
-        a.hub_rows(9, of(2));
-        shows(&mut a, &["Qwen3-8B", "searching ·", "1 so far", "K stop"]);
-        // A better one goes above it, and the best one is selected.
-        a.hub_rows(9, of(0));
-        assert_eq!(a.hub.table.selected(), Some(0));
-        assert_eq!(a.hub.rows()[0].repo, whole.lists[0][0].repo);
-        // The selection of the user stays on its model.
-        press(&mut a, KeyCode::Down);
-        a.hub_rows(9, of(1));
-        a.hub_rows(9, of(1));
-        assert_eq!((a.hub.table.selected(), a.hub.rows().len()), (Some(2), 3));
-        assert_eq!(a.hub_selected().unwrap().repo, "Qwen/Qwen3-8B-GGUF");
-        press(&mut a, KeyCode::Char('K'));
-        shows(&mut a, &["stopped, R searches again", "3 so far"]);
-        a.tick();
-        assert!(a.hub.running.is_none());
-        // A whole list does not take rows of the next search, which may have another context.
-        a.hub.found = Some(whole);
-        a.hub.running = Some((10, Instant::now()));
-        let row = a.hub.rows()[0].clone();
-        a.hub_rows(10, vec![vec![Suggestion { ctx: 4096, ..row }]; 3]);
-        assert!(a.hub.rows().iter().all(|s| s.ctx == 32768));
-    }
-
-    #[test]
-    fn ages() {
-        let text = |m: u64| age_text(Duration::from_secs(m * 60));
-        assert_eq!(
-            [0, 1, 59, 60, 2879, 2880].map(text),
-            [
-                "less than 1 min",
-                "1 min",
-                "59 min",
-                "1 h",
-                "47 h",
-                "2 days"
-            ]
-        );
-    }
-
-    #[test]
-    fn typing_a_query_and_stale_results_are_dropped() {
-        let mut a = app("rtx 3090");
-        press(&mut a, KeyCode::Char('1'));
-        assert!(screen(&mut a).contains("No model is listed yet"));
-        press(&mut a, KeyCode::Char('/'));
-        for c in "qwen".chars() {
-            press(&mut a, KeyCode::Char(c));
-        }
-        // Typing `q` while editing does not quit.
-        assert!(a.exit.is_none());
-        assert!(screen(&mut a).contains("qwen"));
-        // A result for a search that is no longer running is ignored.
-        a.hub.running = Some((7, Instant::now()));
-        a.hub_done(6, Err("old".into()));
-        assert!(a.hub.error.is_none());
-        a.hub_done(7, Err("offline".into()));
-        assert_eq!(a.hub.error.as_deref(), Some("offline"));
-    }
-}
+pub(super) mod tests;

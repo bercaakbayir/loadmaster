@@ -38,6 +38,9 @@ line and in a scripted terminal. It is not validated under real load on an NVIDI
 - Mixture-of-experts models show their active parameters next to the total, and the fit
   `experts on CPU` when expert weights stay in RAM. `suggest` gives a second row when that placement
   allows a better quant.
+- `suggest --kind all`, `--size`, `--fit gpu|offload`, `--moe`, `--min-tok-s` and `--quants`: every type in one
+  list, and filters. `--candidates` goes up to 500 (`docs/suggest.md`).
+- `suggest` reads only the part of a GGUF header that a plan needs: often less than 1 MB, not 5 to 15 MB.
 - The free disk space and what fits on it, in `suggest`, `pull --list` and the TUI.
   `suggest --fits-disk` hides the models that are too large.
 - Speeds measured on this machine in place of estimates, and estimates corrected with what was
@@ -69,9 +72,12 @@ line and in a scripted terminal. It is not validated under real load on an NVIDI
 ### Changed (one screen)
 - `loadmaster tui` has four screens in the order of the work: Find, Library, Serve and History. One line on
   top, one line of keys below, and no text is cut without a mark (ADR 0042, `docs/tui.md`).
-  - **Find** lists the models that fit this machine when it opens, with no search and no key. Each
-    model shows when its header is read. `s` ranks them for balanced use, speed or capability. The list stays for the session, and results
-    from the cache show at once with their age.
+  - **Find** lists the models that fit this machine when it opens, with no search and no key: 40 or more
+    of all types, and more at the end of the list. The first ones show after a few seconds. `s` ranks
+    them for balanced use, speed or capability. The list stays for the session, and results from the
+    cache show at once with their age.
+  - **Find** has types and filters. `v` shows chat, vision, audio or embedding models. `f` filters by size,
+    fit, disk, quants, mixture of experts, speed, publisher and the order of the Hub. `0` clears them.
   - **Find** shows the score with its parts, the active parameters and the disk fit. `i` in Library
     shows lighter and stronger alternatives to a model.
   - **Library** shows the last use, the space on disk and the last test of each model. `t` tests a model, `D`

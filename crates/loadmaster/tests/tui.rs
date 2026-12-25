@@ -206,8 +206,7 @@ fn one_model_is_found_tested_served_and_compared_and_an_unused_one_goes() {
     });
     t.wait_for("No model on this machine yet");
     press_shown(&mut t, "Press 1 for Find", "1");
-    // Find: the search with an empty line gives the models that run here, with their scores.
-    t.send("\r");
+    // Find opens with the models that run here and their scores: no key, no search.
     let found = t.wait_for("2 of 2 repos");
     assert!(
         found.contains("SCORE") && found.contains("capability") && found.contains("GiB free"),
@@ -390,8 +389,12 @@ fn an_unused_model_leaves_the_hugging_face_cache_and_a_locked_one_stays() {
         s.lines().any(|l| l.contains('▌') && l.contains("0.8B"))
     });
     press_shown(&mut t, "D remove", "D");
-    let question = t.wait_for("remove these files?");
-    assert!(question.contains("frees") && question.contains("There is no undo"));
+    // The terminal can have a part of the question only.
+    t.wait_until("the whole question", |s| {
+        ["remove these files?", "frees", "There is no undo"]
+            .iter()
+            .all(|w| s.contains(w))
+    });
     assert!(link.exists());
     press_shown(&mut t, "y yes", "y");
     t.wait_for("1 of 1");

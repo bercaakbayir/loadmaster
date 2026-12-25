@@ -138,7 +138,7 @@ pub(super) fn results(a: &mut App) {
     use crate::cmd::suggest::Suggestion;
     use loadmaster_plan::score::{Goal, Inputs};
     use loadmaster_plan::speed::Source;
-    let hit = |repo: &str, fit, gib: u64| {
+    let hit = |repo: &str, fit, gib: u64, goal: Goal| {
         let params = gib * 1_700_000_000;
         let active = (gib > 10).then_some(params / 9);
         let measured = gib == 5;
@@ -163,7 +163,7 @@ pub(super) fn results(a: &mut App) {
             params_active: active,
             bits_x100: 468,
         }
-        .score(Goal::Balanced);
+        .score(goal);
         Suggestion {
             repo: repo.into(),
             params: Some(params),
@@ -197,12 +197,21 @@ pub(super) fn results(a: &mut App) {
         7,
         Ok(hub::Found {
             given: None,
-            results: vec![
-                hit("bartowski/Qwen3-30B-A3B-GGUF", "gpu", 17),
-                hit("unsloth/Qwen3-Coder-30B-A3B-Instruct-1M-GGUF", "gpu", 18),
-                hit("Qwen/Qwen3-8B-GGUF", "gpu", 5),
-                hit("ggml-org/gpt-oss-120b-GGUF", "offload", 60),
-            ],
+            lists: hub::GOALS.map(|goal| {
+                vec![
+                    hit("bartowski/Qwen3-30B-A3B-GGUF", "gpu", 17, goal),
+                    hit(
+                        "unsloth/Qwen3-Coder-30B-A3B-Instruct-1M-GGUF",
+                        "gpu",
+                        18,
+                        goal,
+                    ),
+                    hit("Qwen/Qwen3-8B-GGUF", "gpu", 5, goal),
+                    hit("ggml-org/gpt-oss-120b-GGUF", "offload", 60, goal),
+                ]
+            }),
+            cached: None,
+            partial: false,
             searched: 40,
             rate_limited: true,
         }),
@@ -344,6 +353,41 @@ fn the_search() {
     capture("find_measured", &mut a);
     press(&mut a, KeyCode::Down);
     capture("find_no_disk", &mut a);
+    // A list from the cache, and a Hub that does not answer.
+    a.hub.found.as_mut().unwrap().cached = Some(Duration::from_secs(3 * 3600));
+    a.hub.running = Some((8, Instant::now()));
+    a.hub_done(
+        8,
+        Err("https://huggingface.co/api/models: timed out".into()),
+    );
+    capture("find_cached", &mut a);
+    let mut a = app("rtx 3090");
+    press(&mut a, KeyCode::Char('1'));
+    a.hub.running = Some((8, Instant::now()));
+    a.hub_done(
+        8,
+        Err("https://huggingface.co/api/models: timed out".into()),
+    );
+    capture("find_failed", &mut a);
+}
+
+/// What a user sees who opens Find and presses nothing else.
+#[test]
+fn find_when_it_opens() {
+    let hub = |_: &Path| {
+        vec![
+            ("HF_ENDPOINT", fake_hub::serve(hub::tests::popular()).0),
+            ("LOADMASTER_TEST_DISK_FREE", (120u64 << 30).to_string()),
+        ]
+    };
+    at_home("captures::find_when_it_opens", hub, |_| {
+        let mut a = app("rtx 3090");
+        press(&mut a, KeyCode::Char('1'));
+        wait_for(&mut a, "3 of 3 repos");
+        capture("find_opens", &mut a);
+        press(&mut a, KeyCode::Char('s'));
+        capture("find_speed", &mut a);
+    });
 }
 
 #[test]

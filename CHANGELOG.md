@@ -69,6 +69,9 @@ line and in a scripted terminal. It is not validated under real load on an NVIDI
 ### Changed (one screen)
 - `loadmaster tui` has four screens in the order of the work: Find, Library, Serve and History. One line on
   top, one line of keys below, and no text is cut without a mark (ADR 0042, `docs/tui.md`).
+  - **Find** lists the models that fit this machine when it opens, with no search and no key. Each
+    model shows when its header is read. `s` ranks them for balanced use, speed or capability. The list stays for the session, and results
+    from the cache show at once with their age.
   - **Find** shows the score with its parts, the active parameters and the disk fit. `i` in Library
     shows lighter and stronger alternatives to a model.
   - **Library** shows the last use, the space on disk and the last test of each model. `t` tests a model, `D`

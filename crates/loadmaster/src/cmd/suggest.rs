@@ -7,6 +7,8 @@ mod instead_of;
 
 use std::cmp::Reverse;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use loadmaster_hw::{Gpu, HwSnapshot, MemoryKind};
 use loadmaster_plan::alternatives::Instead;
@@ -173,8 +175,9 @@ struct Skipped {
 
 /// What happened to one repo.
 enum Outcome {
-    /// The repo's best quant, and for some mixture-of-experts models a second one.
-    Planned(Vec<Suggestion>),
+    /// For each goal: the repo's best quant, and for some mixture-of-experts models a second
+    /// one.
+    Planned(Vec<Vec<Suggestion>>),
     TooLarge,
     Gated,
     WrongKind,
@@ -190,6 +193,10 @@ pub(crate) struct Found {
     pub(crate) usable: u64,
     pub(crate) searched: usize,
     pub(crate) results: Vec<Suggestion>,
+    /// The same for each other goal of [`find_for`], in its order.
+    pub(crate) others: Vec<Vec<Suggestion>>,
+    /// With `--offline`: how long ago the Hub gave the list of repos.
+    pub(crate) age: Option<Duration>,
     skipped: Skipped,
     pub(crate) rate_limited: bool,
     /// What the marks of the TOK/S column mean.
@@ -246,9 +253,21 @@ pub fn run(a: SuggestArgs) -> anyhow::Result<ExitCode> {
     Ok(ExitCode::from(if any_fit { 0 } else { 1 }))
 }
 
-/// Search the Hub and plan the candidates on this machine (or `--pretend` hardware). Used
-/// by `suggest` and the TUI's Hub screen.
+/// Search the Hub and plan the candidates on this machine (or `--pretend` hardware).
 pub(crate) fn find(a: &SuggestArgs) -> anyhow::Result<Found> {
+    find_for(a, &[], &AtomicBool::new(false), &|_| ())
+}
+
+/// [`find`] for the goal of `a` and for `more` goals, from the same downloads: each list is
+/// what `find` gives for its goal. It ends with an error soon after `stop` is set. `seen` gets
+/// the rows of each repo that is planned, for each goal, in the order of the downloads. Used
+/// by the Find screen of the TUI.
+pub(crate) fn find_for(
+    a: &SuggestArgs,
+    more: &[Goal],
+    stop: &AtomicBool,
+    seen: &(dyn Fn(&[Vec<Suggestion>]) + Sync),
+) -> anyhow::Result<Found> {
     let runtime: loadmaster_plan::Runtime = a.runtime.into();
     if runtime == loadmaster_plan::Runtime::Exl3 {
         anyhow::bail!(
@@ -301,7 +320,7 @@ pub(crate) fn find(a: &SuggestArgs) -> anyhow::Result<Found> {
             .hf_hub
             .expect("the default roots name a hub cache"),
     );
-    let found = search(&hub, a, kind, gguf)?;
+    let (found, age) = search(&hub, a, kind, gguf)?;
     let mut skipped = Skipped::default();
     let (candidates, searched) = select(
         found,
@@ -315,8 +334,10 @@ pub(crate) fn find(a: &SuggestArgs) -> anyhow::Result<Found> {
     // the next one can score as high as the last row of the table: each plan costs a header
     // download (often 5-15 MB). Whole batches, so the answer does not depend on which
     // download ends first.
-    let goal = Goal::from(a.goal);
-    let ceiling = |m: &HubModel| m.params.map_or(100, |p| score::ceiling(p, goal));
+    let goals: Vec<Goal> = std::iter::once(Goal::from(a.goal))
+        .chain(more.iter().copied())
+        .collect();
+    let ceiling = |m: &HubModel, goal| m.params.map_or(100, |p| score::ceiling(p, goal));
     let mut order: Vec<usize> = (0..candidates.len())
         .filter(|&i| {
             // Too small for the group of lighter models, whatever the quant.
@@ -334,25 +355,31 @@ pub(crate) fn find(a: &SuggestArgs) -> anyhow::Result<Found> {
         reach,
         usable,
         kind,
-        goal,
+        goals: &goals,
         given: given.as_ref(),
         known: &known,
         disk: &disk,
     };
-    let mut results = Vec::new();
+    let mut lists: Vec<Vec<Suggestion>> = vec![Vec::new(); goals.len()];
     let mut rate_limited = false;
     let mut planned = 0;
     for batch in order.chunks(WORKERS) {
-        let mut totals: Vec<u32> = results
-            .iter()
-            .filter(|r: &&Suggestion| !r.disk.too_large())
-            .filter_map(|r| Some(r.score.as_ref()?.total))
-            .collect();
-        totals.sort_unstable_by_key(|&t| Reverse(t));
-        let last = a.limit.checked_sub(1).and_then(|i| totals.get(i));
-        let enough = given.is_none() && last.is_some_and(|&t| ceiling(&candidates[batch[0]]) < t);
+        let full = |(rows, &goal): (&Vec<Suggestion>, &Goal)| {
+            let mut totals: Vec<u32> = rows
+                .iter()
+                .filter(|r| !r.disk.too_large())
+                .filter_map(|r| Some(r.score.as_ref()?.total))
+                .collect();
+            totals.sort_unstable_by_key(|&t| Reverse(t));
+            let last = a.limit.checked_sub(1).and_then(|i| totals.get(i));
+            last.is_some_and(|&t| ceiling(&candidates[batch[0]], goal) < t)
+        };
+        let enough = given.is_none() && lists.iter().zip(&goals).all(full);
         if rate_limited || enough {
             break;
+        }
+        if stop.load(Ordering::SeqCst) {
+            anyhow::bail!("the search was stopped");
         }
         planned += batch.len();
         let outcomes: Vec<Outcome> = std::thread::scope(|s| {
@@ -361,7 +388,13 @@ pub(crate) fn find(a: &SuggestArgs) -> anyhow::Result<Found> {
                 .map(|&i| {
                     s.spawn({
                         let (job, m) = (&job, &candidates[i]);
-                        move || job.run(m, i, gguf)
+                        move || {
+                            let outcome = job.run(m, i, gguf);
+                            if let Outcome::Planned(rows) = &outcome {
+                                seen(rows);
+                            }
+                            outcome
+                        }
                     })
                 })
                 .collect();
@@ -372,17 +405,20 @@ pub(crate) fn find(a: &SuggestArgs) -> anyhow::Result<Found> {
         });
         for o in outcomes {
             match o {
-                Outcome::Planned(s) if s[0].fit == "no" && !a.all => skipped.too_large += 1,
+                // Whether a repo fits does not depend on the goal.
+                Outcome::Planned(s) if s[0][0].fit == "no" && !a.all => skipped.too_large += 1,
                 Outcome::Planned(s) => {
-                    let (small, large): (Vec<_>, Vec<_>) =
-                        s.into_iter().partition(|r| !r.disk.too_large());
-                    // One count per repo, and only when nothing of it is shown.
-                    if a.fits_disk {
-                        skipped.disk += usize::from(small.is_empty());
-                    } else {
-                        results.extend(large);
+                    for (i, (rows, results)) in s.into_iter().zip(&mut lists).enumerate() {
+                        let (small, large): (Vec<_>, Vec<_>) =
+                            rows.into_iter().partition(|r| !r.disk.too_large());
+                        // One count per repo, and only when nothing of it is shown.
+                        if !a.fits_disk {
+                            results.extend(large);
+                        } else if i == 0 {
+                            skipped.disk += usize::from(small.is_empty());
+                        }
+                        results.extend(small);
                     }
-                    results.extend(small);
                 }
                 Outcome::TooLarge => skipped.too_large += 1,
                 Outcome::Gated => skipped.gated += 1,
@@ -394,20 +430,26 @@ pub(crate) fn find(a: &SuggestArgs) -> anyhow::Result<Found> {
         }
     }
     skipped.not_needed = candidates.len() - planned;
-    rank(&mut results);
-    if given.is_some() {
-        // The strongest first in the second group, and `--limit` rows in each.
-        let stronger = |r: &Suggestion| r.change.is_some_and(|c| c.why == Instead::Stronger);
-        let (mut b, mut l): (Vec<_>, Vec<_>) = results.into_iter().partition(stronger);
-        b.sort_by_key(|r| (r.disk.too_large(), Reverse(r.change.map(|c| c.capability))));
-        l.truncate(a.limit);
-        b.truncate(a.limit);
-        results = l;
-        results.append(&mut b);
-    } else {
-        results.truncate(a.limit);
+    for results in &mut lists {
+        rank(results);
+        if given.is_some() {
+            // The strongest first in the second group, and `--limit` rows in each.
+            let stronger = |r: &Suggestion| r.change.is_some_and(|c| c.why == Instead::Stronger);
+            let (mut b, mut l): (Vec<_>, Vec<_>) =
+                std::mem::take(results).into_iter().partition(stronger);
+            b.sort_by_key(|r| (r.disk.too_large(), Reverse(r.change.map(|c| c.capability))));
+            l.truncate(a.limit);
+            b.truncate(a.limit);
+            l.append(&mut b);
+            *results = l;
+        } else {
+            results.truncate(a.limit);
+        }
     }
+    let results = lists.remove(0);
     Ok(Found {
+        others: lists,
+        age,
         disk: disk.line(),
         given,
         speed_notes: known.notes(results.iter().map(|r| r.speed_source)),
@@ -422,13 +464,14 @@ pub(crate) fn find(a: &SuggestArgs) -> anyhow::Result<Found> {
 }
 
 /// The Hub searches for these arguments, merged. `chat` adds no pipeline filter for GGUF
-/// (many GGUF repos state none; the header decides), `text-generation` for safetensors.
+/// (many GGUF repos state none; the header decides), `text-generation` for safetensors. With
+/// `--offline` also the age of the oldest answer.
 fn search(
     hub: &Hub,
     a: &SuggestArgs,
     kind: SuggestKind,
     gguf: bool,
-) -> anyhow::Result<Vec<HubModel>> {
+) -> anyhow::Result<(Vec<HubModel>, Option<Duration>)> {
     let format = if gguf { "gguf" } else { "safetensors" };
     let pipelines: Vec<Option<&str>> = match kind {
         SuggestKind::Chat if gguf => vec![None],
@@ -449,6 +492,7 @@ fn search(
         SuggestSort::New => "createdAt",
     };
     let mut out: Vec<HubModel> = Vec::new();
+    let mut age = None;
     for p in pipelines {
         let q = Search {
             filters: std::iter::once(format.to_owned())
@@ -468,8 +512,11 @@ fn search(
                 out.push(m);
             }
         }
+        if a.offline {
+            age = age.max(hub.search_age(&q));
+        }
     }
-    Ok(out)
+    Ok((out, age))
 }
 
 fn author(repo: &str) -> &str {
@@ -541,7 +588,7 @@ fn safetensors_bytes(m: &HubModel) -> Option<u64> {
 
 /// What fits on the disk first; then the best score; then the higher capability part, then the Hub's order. Models that
 /// do not fit have no score and come last, the largest first.
-fn rank(results: &mut [Suggestion]) {
+pub(crate) fn rank(results: &mut [Suggestion]) {
     results.sort_by_key(|r| {
         let score = r.score.as_ref();
         (
@@ -570,7 +617,7 @@ struct Job<'a> {
     reach: u64,
     usable: u64,
     kind: SuggestKind,
-    goal: Goal,
+    goals: &'a [Goal],
     given: Option<&'a Given>,
     known: &'a Known,
     disk: &'a Disk,
@@ -635,8 +682,8 @@ impl Job<'_> {
         {
             rp.rows.retain(|r| !disk(r).too_large());
         }
-        let suggestion = |row: &RepoRow, change: Option<Change>| {
-            let score = row.score(self.goal);
+        let suggestion = |row: &RepoRow, change: Option<Change>, goal: Goal| {
+            let score = row.score(goal);
             Suggestion {
                 repo: m.id.clone(),
                 params: Some(rp.model.params_total()),
@@ -665,21 +712,28 @@ impl Job<'_> {
             if given.same_model(&rp.model) {
                 return Ok(Outcome::NoBetter);
             }
-            let out: Vec<Suggestion> = given
-                .choose(&rp.rows, self.goal)
-                .into_iter()
-                .map(|(i, change)| suggestion(&rp.rows[i], Some(change)))
-                .collect();
-            return Ok(if out.is_empty() {
+            let of = |&goal: &Goal| -> Vec<Suggestion> {
+                let chosen = given.choose(&rp.rows, goal).into_iter();
+                chosen
+                    .map(|(i, change)| suggestion(&rp.rows[i], Some(change), goal))
+                    .collect()
+            };
+            let out: Vec<Vec<Suggestion>> = self.goals.iter().map(of).collect();
+            // Which groups have a quant does not depend on the goal.
+            return Ok(if out[0].is_empty() {
                 Outcome::NoBetter
             } else {
                 Outcome::Planned(out)
             });
         }
-        let i = best_fit(&rp.rows, self.goal).unwrap_or(0);
-        let mut out = vec![suggestion(&rp.rows[i], None)];
-        out.extend(experts_row(&rp.rows, i, self.goal).map(|i| suggestion(&rp.rows[i], None)));
-        Ok(Outcome::Planned(out))
+        let of = |&goal: &Goal| {
+            let i = best_fit(&rp.rows, goal).unwrap_or(0);
+            let mut out = vec![suggestion(&rp.rows[i], None, goal)];
+            let experts = experts_row(&rp.rows, i, goal);
+            out.extend(experts.map(|i| suggestion(&rp.rows[i], None, goal)));
+            out
+        };
+        Ok(Outcome::Planned(self.goals.iter().map(of).collect()))
     }
 
     fn safetensors(&self, m: &HubModel, rank: usize) -> anyhow::Result<Outcome> {
@@ -730,18 +784,21 @@ impl Job<'_> {
             fields: score.as_ref().into(),
             score,
         };
-        Ok(Outcome::Planned(vec![
-            match loadmaster_plan::plan(&model, self.snap, self.gpu, self.req) {
+        let plan = match loadmaster_plan::plan(&model, self.snap, self.gpu, self.req) {
+            Ok(p) => Ok(p),
+            Err(PlanError::CannotFit(n)) => Err(n),
+            Err(e) => return Err(e.into()),
+        };
+        let of = |&goal: &Goal| {
+            vec![match &plan {
                 Ok(p) => {
-                    let score = Inputs::new(&model, &p).score(self.goal);
+                    let score = Inputs::new(&model, p).score(goal);
                     s("gpu", p.ctx, p.footprint.gpu_bytes, None, Some(score))
                 }
-                Err(PlanError::CannotFit(n)) => {
-                    s("no", n.ctx, n.closest.gpu_bytes, Some(n.short_by), None)
-                }
-                Err(e) => return Err(e.into()),
-            },
-        ]))
+                Err(n) => s("no", n.ctx, n.closest.gpu_bytes, Some(n.short_by), None),
+            }]
+        };
+        Ok(Outcome::Planned(self.goals.iter().map(of).collect()))
     }
 }
 

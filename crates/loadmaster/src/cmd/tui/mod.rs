@@ -380,6 +380,8 @@ enum Msg {
     /// What each loaded model's log says it allocated.
     Logs(std::collections::HashMap<String, super::report::llama_log::LoadLog>),
     Hub(u64, Result<hub::Found, String>),
+    /// One more repo of a search that goes on.
+    HubRows(u64, Vec<Vec<super::suggest::Suggestion>>),
     Quants(u64, Result<super::pull::Listing, String>),
     Prepared(u64, Result<Box<super::pull::Download>, String>),
     History(u64, Result<history::Data, String>),
@@ -626,6 +628,7 @@ impl App {
                 Msg::EventsEnd(reader, why) => self.served_events_end(reader, why),
                 Msg::Logs(logs) => self.served_logs(logs),
                 Msg::Hub(id, r) => self.hub_done(id, r),
+                Msg::HubRows(id, rows) => self.hub_rows(id, rows),
                 Msg::Quants(id, r) => self.get_listed(id, r),
                 Msg::Prepared(id, r) => self.get_prepared(id, r),
                 Msg::History(id, r) => self.history_read(id, r),
@@ -656,6 +659,7 @@ impl App {
             }
         }
         self.served_tick();
+        self.hub_tick();
         self.get_tick();
         self.history_tick();
         self.usage_tick();
@@ -758,10 +762,19 @@ impl App {
             KeyCode::Char(c @ '1'..='4') => self.go(SCREENS[c as usize - '1' as usize].0),
             KeyCode::Char('?') => self.help(),
             KeyCode::Char('m') => self.messages(),
-            KeyCode::Char('K') => self.ask_cancel(),
+            KeyCode::Char('K') => {
+                // The search on the screen goes before a job, and one on another screen after.
+                let seen = self.screen == Screen::Find && self.get.is_none();
+                if !((seen || self.jobs.is_empty()) && self.hub_stop()) {
+                    self.ask_cancel();
+                }
+            }
             KeyCode::Char('R') => {
                 if self.scanning.is_none() {
                     self.rescan(None);
+                }
+                if self.screen == Screen::Find && self.get.is_none() {
+                    self.hub_refresh();
                 }
             }
             // The settings are only for the screens that plan.
@@ -952,7 +965,9 @@ impl App {
                 "Find",
                 &[
                     ("/", "search, or type hf://org/repo or ollama://name"),
-                    ("Enter", "popular models; on a result: its quants"),
+                    ("Enter", "the quants of the model; with no list: search"),
+                    ("s", "best for: balanced, speed, capability"),
+                    ("R", "search again; it also reads the hardware again"),
                     ("c", "copy the pull command"),
                     ("C", "copy the `loadmaster plan` command"),
                     ("← →", "context length to plan with (auto, 4k … 1M)"),
@@ -1083,12 +1098,20 @@ impl App {
             ],
             Screen::Find => {
                 let results = self.hub.has_results();
-                let mut keys = vec![
-                    ("Enter", if results { "quants" } else { "popular models" }),
-                    ("/", "search"),
-                ];
+                let mut keys = Vec::new();
                 if results {
-                    keys.extend([("c", "copy pull command"), ("C", "copy plan command")]);
+                    keys.push(("Enter", "quants"));
+                } else if self.hub.failed() {
+                    keys.push(("Enter", "try again"));
+                } else if self.hub.running.is_none() {
+                    keys.push(("Enter", "list models"));
+                }
+                keys.push(("/", "search"));
+                if self.hub.running.is_some() {
+                    keys.push(("K", "stop"));
+                }
+                if results {
+                    keys.extend([("s", "best for"), ("c", "copy pull"), ("C", "copy plan")]);
                 }
                 keys
             }

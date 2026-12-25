@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+ loadmaster  [1 Find]  2 Library   3 Serve   4 History                ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable     ←→ ctx auto  r runtime auto  g GPU auto
+╭ search the Hub ──────────────────────────────────────────────────────────────╮
+│ / press / and type a name, hf://org/repo or ollama://name                    │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭ models that run here ────────────────────────────────── s best for: balanced ╮
+│                                                                              │
+│ The search failed.                                                           │
+│ Enter tries it again. / searches by name.                                    │
+│ https://huggingface.co/api/models: timed out                                 │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ Enter try again  / search  ? all keys
+
+100x30
+ loadmaster  [1 Find]  2 Library   3 Serve   4 History                                    ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                         ←→ ctx auto  r runtime auto  g GPU auto
+╭ search the Hub ──────────────────────────────────────────────────────────────────────────────────╮
+│ / press / and type a name, hf://org/repo or ollama://name                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭ models that run here ────────────────────────────────────────────────────── s best for: balanced ╮
+│                                                                                                  │
+│ The search failed.                                                                               │
+│ Enter tries it again. / searches by name.                                                        │
+│ https://huggingface.co/api/models: timed out                                                     │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ Enter try again  / search  ? all keys
+
+140x40
+ loadmaster  [1 Find]  2 Library   3 Serve   4 History                                                                            ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                                                                 ←→ ctx auto  r runtime auto  g GPU auto
+╭ search the Hub ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ / press / and type a name, hf://org/repo or ollama://name                                                                                │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭ models that run here ────────────────────────────────────────────────────────────────────────────────────────────── s best for: balanced ╮
+│                                                                                                                                          │
+│ The search failed.                                                                                                                       │
+│ Enter tries it again. / searches by name.                                                                                                │
+│ https://huggingface.co/api/models: timed out                                                                                             │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ Enter try again  / search  ? all keys

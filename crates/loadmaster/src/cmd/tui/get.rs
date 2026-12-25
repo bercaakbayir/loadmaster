@@ -468,7 +468,7 @@ impl App {
 mod tests {
     use super::super::tests::fake_hub::{self, Hub, Repo, fixture};
     use super::super::tests::{
-        app, at_home, fake_registry, keys, last_said, press, screen, shows, small, wait, wait_for,
+        app, at_home, fake_registry, keys, last_said, press, shows, small, wait, wait_for,
     };
     use super::*;
 
@@ -616,7 +616,8 @@ mod tests {
             wait_for(&mut a, "The list cannot be made");
             shows(&mut a, &["Enter tries again", "fx/nothing"]);
             press(&mut a, KeyCode::Esc);
-            assert!(screen(&mut a).contains("Find models that run"));
+            // Find has its own list, from its own search.
+            wait_for(&mut a, "No popular model runs");
         });
     }
 }

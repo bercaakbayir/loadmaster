@@ -42,6 +42,16 @@ pub struct Hub {
     pub cut: Mutex<HashSet<String>>,
     /// Every download stops half way, and its connection stays open.
     pub stall: bool,
+    /// After this many searches, every other one gets a 503.
+    pub searches: Option<usize>,
+}
+
+impl Hub {
+    /// How many searches came in.
+    pub fn searched(&self) -> usize {
+        let log = self.log.lock().unwrap();
+        log.iter().filter(|l| l.starts_with("/api/models?")).count()
+    }
 }
 
 fn respond(mut stream: std::net::TcpStream, hub: &Hub) {
@@ -77,6 +87,9 @@ fn respond(mut stream: std::net::TcpStream, hub: &Hub) {
     };
     let (path, query) = target.split_once('?').unwrap_or((&target, ""));
     if path == "/api/models" {
+        if hub.searches.is_some_and(|n| hub.searched() > n) {
+            return send("503 Service Unavailable", b"", 0);
+        }
         let filters: Vec<String> = query
             .split('&')
             .filter_map(|p| p.strip_prefix("filter="))

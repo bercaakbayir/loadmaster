@@ -88,7 +88,8 @@ Each one says what is missing and the key of the next step.
 
 | State | Text | Key |
 |---|---|---|
-| Find, before a search | Find models that run on this machine | `Enter` popular ones, `/` a name |
+| Find, nothing loaded (stopped, or exl3) | No model is listed yet | `Enter` lists them, `/` a name, `r` the runtime |
+| Find, no network and no cache | The search failed, and why | `Enter` again |
 | Find, no result | No model for this name runs on this machine | `/` another name, `←` a shorter context |
 | Library, no model file | No model on this machine yet | `1` Find |
 | Library, Speed, no bench | Not measured on this machine yet | `b` |
@@ -98,6 +99,33 @@ Each one says what is missing and the key of the next step.
 | Serve, server stopped | The server does not run | `u` |
 | History, no database | Nothing was recorded yet | `3` Serve, then `u` |
 | History, no use in the range | No model was used | `→` a longer range |
+
+### Find opens with models
+
+Amended on 2026-12-25. Before, Find showed only a hint until `Enter` or a search. A user who opens
+Find wants to see the options for this machine, so the search for popular models starts by itself.
+
+- **When.** Find is open, and it has no list, no failure and no search that the user stopped. So it
+  starts once in a session. Library, Serve and History never use the network for it. With the runtime
+  exl3 it does not start, because the search does not cover exl3.
+- **One by one.** A first search with no cache read 140 MB and took 97 seconds on a connection of
+  about 2.5 MB/s. So each model shows when its header is read, in the order of the score. The whole
+  result replaces them at the end, so the list does not depend on which download ends first.
+  The alternatives to one model show together, because they come in two groups.
+- **The list stays** for the session. `R`, or `/` and `Enter` with no text, makes it again, and the old
+  list shows until the answer. A new context, runtime or GPU does not change a list, as before:
+  each search reads up to 40 headers, so the user decides when. `Esc` from the alternatives to a
+  model (`i` in Library) brings the list back.
+- **The cache first.** With no list on the screen, the search first runs as `suggest --offline`. Its
+  result shows with its age, and then the search with the network replaces it. When the network
+  fails, the list from the cache stays, and the reason is a message.
+- **`s` changes what is best**: `balanced`, `speed`, `capability` (ADR 0035). `s` is the key that sorts
+  Library, so it keeps one meaning. The search ranks the models for all three from the same
+  headers, so `s` needs no network, and each list is the one of `suggest --for`. The cost: `suggest`
+  can stop early when no smaller model can reach the list, and Find then reads the headers of the
+  small models too, because these can be the best for speed. The limit is 40 repos for both.
+- **`K` stops the search** with no question, because nothing is lost. On Find it stops the
+  search first and a job after that.
 
 ### The end
 

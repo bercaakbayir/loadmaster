@@ -479,9 +479,8 @@ impl Hub {
         Ok(files)
     }
 
-    /// Search the Hub's model listing. Results are cached for an hour, and any cached
-    /// result is used with `--offline`.
-    pub fn search(&self, q: &Search) -> Result<Vec<HubModel>, Error> {
+    /// The address of a search, and the file that caches its answer.
+    fn search_at(&self, q: &Search) -> Result<(reqwest::Url, PathBuf), Error> {
         let mut params: Vec<(&str, String)> =
             q.filters.iter().map(|f| ("filter", f.clone())).collect();
         if let Some(t) = &q.text {
@@ -504,6 +503,20 @@ impl Hub {
                 (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
             });
         let cached = self.cache.join(".search").join(format!("{key:016x}.json"));
+        Ok((url, cached))
+    }
+
+    /// How long ago the cached answer to this search came from the Hub.
+    pub fn search_age(&self, q: &Search) -> Option<Duration> {
+        let (_, cached) = self.search_at(q).ok()?;
+        let at = std::fs::metadata(cached).ok()?.modified().ok()?;
+        Some(SystemTime::now().duration_since(at).unwrap_or_default())
+    }
+
+    /// Search the Hub's model listing. Results are cached for an hour, and any cached
+    /// result is used with `--offline`.
+    pub fn search(&self, q: &Search) -> Result<Vec<HubModel>, Error> {
+        let (url, cached) = self.search_at(q)?;
         let ttl = if self.offline { None } else { Some(SEARCH_TTL) };
         let body = match Self::read_cache(&cached, ttl) {
             Some(b) => b,

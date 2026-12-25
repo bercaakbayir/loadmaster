@@ -23,8 +23,9 @@ There are four screens, in the order of the work: **1 Find** a model, keep it in
 Each screen says which key comes next, so you do not need this list.
 
 1. The TUI starts on **Library**. With no model file here it says so: press `1` for **Find**.
-2. Press `Enter` for popular models that fit, or `/` and type a name. `Enter` on a model shows its
-   quants. `Enter` on a quant asks, and `y` downloads it.
+2. Find lists the models that fit this machine, the best score first. You press nothing for it. The
+   models show one by one while the search reads their headers. `/` searches for a name. `Enter` on a model shows its quants.
+   `Enter` on a quant asks, and `y` downloads it.
 3. Press `2` for **Library**. Select the model and press `a`. It goes into `models.lock`, with its
    context and flags frozen.
 4. Press `3` for **Serve**, then `u`. The server starts on one OpenAI-compatible port.
@@ -53,7 +54,7 @@ It also goes on when the terminal of the TUI closes.
 | `Esc` | Back. It never quits |
 | `←` `→` | Find, Library: the context length to plan with, auto or 4k to 1M |
 | `r`, `g` | Find, Library: the runtime; the GPUs |
-| `R` | Read the model folders and the hardware again |
+| `R` | Read the model folders and the hardware again; in Find also search again |
 | `K` | Stop a download, a bench, a test or a search |
 | `m` | All messages of this session |
 | `?` | All keys, the ones of the open screen first |
@@ -68,15 +69,31 @@ It also goes on when the terminal of the TUI closes.
 - SIGTERM, SIGHUP or a closed terminal end the TUI within a second, without a question. A download
   keeps its part on disk, a bench or a test stops its runtime, and the server goes on.
 - Nothing is stopped, downloaded, linked or deleted on one key press. These actions ask a
-  question, and only `y` is a yes. `Enter` is not.
+  question, and only `y` is a yes. `Enter` is not. A search is the exception: `K` stops it at once,
+  because nothing is lost.
 
 ## 1 Find
 
-`/` searches the Hugging Face Hub for models that run on this machine, as
-[`suggest`](suggest.md). `Enter` with no search shows popular models. To open the quants of a model
-without a search, type `hf://org/repo` or `ollama://name` after `/`.
+Find opens with the popular models of the Hugging Face Hub that run on this machine, as
+[`suggest`](suggest.md). The search starts by itself when you open Find for the first time, and
+runs in the background: each model shows when its header is read. `K` stops it. `/` searches for a name. To open the quants of a model without a
+search, type `hf://org/repo` or `ollama://name` after `/`.
 
-The best [score](suggest.md) comes first. For the selected model a panel shows the four parts of the
+- **The first search is the slow one.** It reads the headers of up to 40 repos, often 5 MB each. That
+  can be more than 100 MB, so it takes a minute or more on a slow connection. The headers stay on
+  disk, and the next search needs only the new ones.
+- **The list stays** until you quit, also when you go to another screen. `R`, or `/` and `Enter` with
+  no text, searches again. The Hub's own list of models can be up to an hour old, as in `suggest`.
+- **Other settings**: `←` `→`, `r` and `g` do not change a list that is on the screen. Press `R` to
+  make it again with the new settings.
+- **From the cache**: when an earlier session left results on disk, they show at once, and the line
+  below the list says how old they are. The new results replace them when they arrive.
+- **No network**: the screen says that the search failed and why. `Enter` tries again. With results from
+  the cache the list stays, and `R` tries again.
+
+The best [score](suggest.md) comes first. `s` changes what "best" means: `balanced`, `speed` or
+`capability`, as `suggest --for`. The title of the list shows the choice. The new order comes at once,
+without a new search. A model can then show another quant, the best one for that choice. For the selected model a panel shows the four parts of the
 score as bars from 0 to 100 (fit, speed, context, capability) and how much each part weighs.
 
 - **PARAMS**: a mixture-of-experts model has two numbers, `30.5B/3.4B`: all parameters, and those
@@ -100,7 +117,10 @@ Library. To resume a download that was stopped, choose the same quant again.
 | Key | Does |
 |---|---|
 | `/` | Search, or a name |
-| `Enter` | Popular models; the quants of a model; download a quant |
+| `Enter` | The quants of a model; download a quant; with no list, search |
+| `s` | Best for: balanced, speed, capability |
+| `R` | Search again |
+| `K` | Stop the search |
 | `c` | Copy the pull command |
 | `C` | Copy the `loadmaster plan` command |
 

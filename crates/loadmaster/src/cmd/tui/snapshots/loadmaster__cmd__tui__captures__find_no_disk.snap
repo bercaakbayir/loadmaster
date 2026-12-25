@@ -6,9 +6,9 @@ expression: all
  loadmaster  [1 Find]  2 Library   3 Serve   4 History                ○ stopped
  pretend RTX 3090 · 23.5 GiB usable     ←→ ctx auto  r runtime auto  g GPU auto
 ╭ search the Hub ──────────────────────────────────────────────────────────────╮
-│ / qwen coder                                                                 │
+│ / press / and type a name, hf://org/repo or ollama://name                    │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-╭ models that run here ────────────────────────────────────────────────────────╮
+╭ models that run here ────────────────────────────────── s best for: balanced ╮
 │  FIT       SCORE MODEL                QUANT           PARAMS  SIZE     TOK/S │
 │  ● GPU        70 Qwen3-30B-A3B        Q4_K_M      28.9B/3.2B  17.0    ~41-58 │
 │  ● GPU        71 Qwen3-Coder-30B-A3B… Q4_K_M      30.6B/3.4B  18.0    ~41-58 │
@@ -26,15 +26,15 @@ expression: all
 │ ~41-58 tok/s estimated                                                       │
 │ 60.0 GiB to download · 62.0 GiB of GPU memory · ctx 32k                      │
 ╰──────────────────────────────────────────────────────────────────────────────╯
- Enter quants  / search  c copy pull command  C copy plan command  ? all keys
+ Enter quants  / search  s best for  c copy pull  C copy plan  ? all keys
 
 100x30
  loadmaster  [1 Find]  2 Library   3 Serve   4 History                                    ○ stopped
  pretend RTX 3090 · 23.5 GiB usable                         ←→ ctx auto  r runtime auto  g GPU auto
 ╭ search the Hub ──────────────────────────────────────────────────────────────────────────────────╮
-│ / qwen coder                                                                                     │
+│ / press / and type a name, hf://org/repo or ollama://name                                        │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭ models that run here ────────────────────────────────────────────────────────────────────────────╮
+╭ models that run here ────────────────────────────────────────────────────── s best for: balanced ╮
 │  FIT       SCORE MODEL                           QUANT              PARAMS  SIZE   CTX     TOK/S │
 │  ● GPU        70 Qwen3-30B-A3B                   Q4_K_M         28.9B/3.2B  17.0   32k    ~41-58 │
 │  ● GPU        71 Qwen3-Coder-30B-A3B-Instruct-1M Q4_K_M         30.6B/3.4B  18.0   32k    ~41-58 │
@@ -58,15 +58,15 @@ expression: all
 │ ~41-58 tok/s estimated                                                                           │
 │ 60.0 GiB to download · 62.0 GiB of GPU memory · ctx 32k                                          │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
- Enter quants  / search  c copy pull command  C copy plan command  ? all keys
+ Enter quants  / search  s best for  c copy pull  C copy plan  ? all keys
 
 140x40
  loadmaster  [1 Find]  2 Library   3 Serve   4 History                                                                            ○ stopped
  pretend RTX 3090 · 23.5 GiB usable                                                                 ←→ ctx auto  r runtime auto  g GPU auto
 ╭ search the Hub ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ / qwen coder                                                                                                                             │
+│ / press / and type a name, hf://org/repo or ollama://name                                                                                │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭ models that run here ───────────────────────────────────────────────────────────────╮╭ score 67 of 100 ──────────────────────────────────╮
+╭ models that run here ───────────────────────────────────────── s best for: balanced ╮╭ score 67 of 100 ──────────────────────────────────╮
 │  FIT       SCORE MODEL                       QUANT           PARAMS  SIZE     TOK/S ││ ggml-org/gpt-oss-120b-GGUF                        │
 │  ● GPU        70 Qwen3-30B-A3B               Q4_K_M      28.9B/3.2B  17.0    ~41-58 ││ ✗ disk: needs 60.0 GiB, 40.0 GiB free             │
 │  ● GPU        71 Qwen3-Coder-30B-A3B-Instru… Q4_K_M      30.6B/3.4B  18.0    ~41-58 ││ fit         17 ███░░░░░░░░░░░░░░ 15% of score     │
@@ -100,4 +100,4 @@ expression: all
 │                                                                                     ││                                                   │
 │                                                                                     ││                                                   │
 ╰  4 of 40 repos · disk: 40.0 GiB free · rate limited: HF_TOKEN gives more · sizes i… ╯╰───────────────────────────────────────────────────╯
- Enter quants  / search  c copy pull command  C copy plan command  ? all keys
+ Enter quants  / search  s best for  c copy pull  C copy plan  ? all keys

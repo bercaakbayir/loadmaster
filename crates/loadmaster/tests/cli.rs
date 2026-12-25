@@ -552,3 +552,246 @@ fn gpu_selection_splits_by_default_and_pins_one() {
     ]);
     assert!(stdout(&both).contains("--device CUDA0,CUDA1"));
 }
+
+#[test]
+fn every_command_since_0_4_has_a_one_line_help_text() {
+    let help = stdout(&run(&["--help"]));
+    for name in [
+        "bench", "pull", "gc", "outdated", "history", "test", "compare", "disk", "rm", "connect",
+    ] {
+        let line = help
+            .lines()
+            .find(|l| l.trim_start().starts_with(&format!("{name} ")))
+            .unwrap_or_else(|| panic!("{name} not in:\n{help}"));
+        assert!(line.trim().len() > name.len() + 10, "{line}");
+    }
+}
+
+#[test]
+fn history_of_no_database_is_empty_and_creates_no_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("state.db");
+    let o = run(&["history", "--state-db", db.to_str().unwrap()]);
+    assert_eq!(o.status.code(), Some(0));
+    assert!(stdout(&o).contains("no history from"), "{}", stdout(&o));
+    let o = run(&["history", "--json", "--state-db", db.to_str().unwrap()]);
+    let v: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
+    assert_eq!(
+        (&v["models"], &v["total"]),
+        (&serde_json::json!([]), &serde_json::Value::Null)
+    );
+    assert!(!db.exists());
+    let o = run(&["history", "--since", "soon"]);
+    assert_eq!(o.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("--since `soon`"));
+}
+
+/// ADR 0029: `plan A B` is one combined budget, and `--group` writes it to the lockfile.
+#[test]
+fn plan_with_two_models_plans_them_together() {
+    let args = [
+        "plan",
+        QWEN3_8B,
+        QWEN3_30B,
+        "--pretend",
+        "2x rtx 3090",
+        "--ctx",
+        "8192",
+    ];
+    let o = run(&args);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(
+        stdout(&o).contains("✓ Fit together on 2× RTX 3090"),
+        "{}",
+        stdout(&o)
+    );
+    assert_eq!(run(&args).stdout, o.stdout, "same inputs, same bytes");
+    let json = run(&[&args[..], &["--json"]].concat());
+    let v: serde_json::Value = serde_json::from_str(&stdout(&json)).unwrap();
+    assert_eq!(v["result"], "fits");
+    assert_eq!(v["set"]["members"].as_array().unwrap().len(), 2);
+    let cmds = stdout(&run(&[&args[..], &["--command"]].concat()));
+    assert_eq!(
+        cmds.lines()
+            .filter(|l| l.starts_with("llama-server "))
+            .count(),
+        2
+    );
+
+    // Too much for one card: exit 1, with alternatives.
+    let o = run(&[
+        "plan",
+        QWEN3_8B,
+        QWEN3_30B,
+        "--pretend",
+        "rtx 3090",
+        "--ctx",
+        "32768",
+    ]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stdout(&o).contains("These fit:"), "{}", stdout(&o));
+    // The flags of a set need a set.
+    assert_ne!(
+        run(&["plan", QWEN3_8B, "--group", "g"]).status.code(),
+        Some(0)
+    );
+}
+
+#[test]
+fn a_planned_set_is_written_as_a_group() {
+    let home = ollama_home();
+    let hw = hw_file(&home, FakeHw::rtx_4090());
+    let hw = hw.to_str().unwrap();
+    let lock = home.path().join("models.lock");
+    let lock_s = lock.to_str().unwrap();
+    let plan = |ctx: &str| {
+        let o = run_in(
+            &[
+                "plan",
+                QWEN3_8B,
+                QWEN3_8B,
+                "--group",
+                "desk",
+                "--ctx",
+                ctx,
+                "--lock",
+                lock_s,
+                "--hw-file",
+                hw,
+            ],
+            home.path(),
+        );
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert_eq!(o.status.code(), Some(0), "{err}");
+        err
+    };
+    let err = plan("8192");
+    assert!(
+        err.contains("+ group desk") && err.contains("up --group desk"),
+        "{err}"
+    );
+    let text = std::fs::read_to_string(&lock).unwrap();
+    assert!(
+        text.contains(
+            "[[group]]\nname = \"desk\"\nmodels = [\"qwen3-8b-q4_k_m\", \"qwen3-8b-q4_k_m-2\"]"
+        ),
+        "{text}"
+    );
+    assert_eq!(text.matches("ctx = 8192").count(), 2, "{text}");
+    // The same set again changes nothing; another context updates the same entries.
+    assert!(plan("8192").contains("group desk: up to date"));
+    assert_eq!(std::fs::read_to_string(&lock).unwrap(), text);
+    assert!(plan("4096").contains("ctx: 8192 -> 4096"));
+    let text = std::fs::read_to_string(&lock).unwrap();
+    assert_eq!(text.matches("[[model]]").count(), 2, "{text}");
+}
+
+/// ADR 0027: `--parallel` on `plan`, `add` and `plan --update`.
+#[test]
+fn parallel_slots_reach_the_command_and_the_lockfile() {
+    let o = run(&[
+        "plan",
+        QWEN3_8B,
+        "--ctx",
+        "8192",
+        "--parallel",
+        "3",
+        "--pretend",
+        "rtx 4090",
+        "--command",
+    ]);
+    let cmd = stdout(&o);
+    assert!(
+        cmd.contains(" -c 24576 ") && cmd.contains(" -np 3 "),
+        "{cmd}"
+    );
+    // Without the flag the command is the one-slot command, as before.
+    let o = run(&[
+        "plan",
+        QWEN3_8B,
+        "--ctx",
+        "8192",
+        "--pretend",
+        "rtx 4090",
+        "--command",
+    ]);
+    let cmd = stdout(&o);
+    assert!(
+        cmd.contains(" -c 8192 ") && cmd.contains(" -np 1 "),
+        "{cmd}"
+    );
+
+    let home = ollama_home();
+    let hw = hw_file(&home, FakeHw::rtx_4090());
+    let hw = hw.to_str().unwrap();
+    let lock = home.path().join("models.lock");
+    let lock_s = lock.to_str().unwrap();
+    let ok = |args: &[&str]| {
+        let o = run_in(args, home.path());
+        assert_eq!(
+            o.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        stdout(&o)
+    };
+    ok(&[
+        "init",
+        "qwen3:8b",
+        "--ctx",
+        "8192",
+        "--lock",
+        lock_s,
+        "--hw-file",
+        hw,
+    ]);
+    ok(&[
+        "add",
+        "qwen3:8b",
+        "--as",
+        "busy",
+        "--ctx",
+        "8192",
+        "--parallel",
+        "auto",
+        "--lock",
+        lock_s,
+        "--hw-file",
+        hw,
+    ]);
+    let text = std::fs::read_to_string(&lock).unwrap();
+    assert_eq!(text.matches("parallel = ").count(), 1, "{text}");
+    assert!(text.contains("ctx = 8192\nparallel = 8\n"), "{text}");
+
+    // `plan --update` keeps the slots of an entry, and `--parallel` changes them.
+    let out = ok(&[
+        "plan",
+        "busy",
+        "--update",
+        "--lock",
+        lock_s,
+        "--hw-file",
+        hw,
+    ]);
+    assert!(out.contains("up to date"), "{out}");
+    let out = ok(&[
+        "plan",
+        "busy",
+        "--update",
+        "--parallel",
+        "2",
+        "--lock",
+        lock_s,
+        "--hw-file",
+        hw,
+    ]);
+    assert!(out.contains("parallel"), "{out}");
+    let text = std::fs::read_to_string(&lock).unwrap();
+    assert!(text.contains("ctx = 8192\nparallel = 2\n"), "{text}");
+}

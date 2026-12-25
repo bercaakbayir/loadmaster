@@ -61,7 +61,7 @@ impl RecurrentPattern {
     pub fn is_recurrent(self, il: u32) -> bool {
         match self {
             RecurrentPattern::None => false,
-            RecurrentPattern::FullAttentionEvery(n) => n > 0 && (il + 1) % n != 0,
+            RecurrentPattern::FullAttentionEvery(n) => n > 0 && !(il + 1).is_multiple_of(n),
         }
     }
 }
@@ -165,6 +165,11 @@ pub const ARCHS: &[ArchSpec] = &[
         swa: SwaPattern::Every(6),
         recurrent: RecurrentPattern::None,
     },
+    // Gemma 4, src/models/gemma4.cpp `load_arch_hparams` at 38eff130: GQA, and always
+    // sliding-window attention with one flag per layer in the file
+    // (`attention.sliding_window_pattern`), so there is no pattern to assume here. The head
+    // size of sliding layers and the shared KV layers are read from the header too.
+    gqa("gemma4"),
     ArchSpec {
         name: "gpt-oss",
         kv: KvLayout::Gqa,

@@ -3,129 +3,245 @@
 //! Hub's listing narrows the field, file sizes rule out what can never fit, and each
 //! remaining repo is planned from its header exactly as `plan hf://org/repo` does.
 
+mod candidates;
+mod instead_of;
+mod pick;
+
 use std::process::ExitCode;
-use std::sync::{Condvar, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use loadmaster_hw::{Gpu, HwSnapshot, MemoryKind};
-use loadmaster_plan::{Error as PlanError, PlanRequest, explain};
-use loadmaster_store::remote::{Error as HubError, Hub, HubModel, Search, Spec};
+use loadmaster_plan::alternatives::Instead;
+use loadmaster_plan::score::{Fields, Goal, Score};
+use loadmaster_plan::speed::Source;
+use loadmaster_plan::{PlanRequest, explain};
+use loadmaster_store::remote::{Error as HubError, Hub, HubModel, Spec};
 use serde::Serialize;
 
-use super::plan::{best_fit, plan_repo_quants, repo_quants};
-use crate::{SuggestArgs, SuggestKind, SuggestSort};
+use super::disk_fit::{Disk, DiskFit, missing_hf};
+use super::measured::{Known, speed_cell};
+use super::plan::{EXPERTS_NOTE, RepoRow, fit_label, plan_repo_quants, plan_row, repo_quants};
+use super::score_table::{self, Column};
+use candidates::publisher_is_known;
+use instead_of::{Change, Given};
+pub(crate) use pick::{Filters, Fit, Quant, Repo, view};
+use pick::{Hidden, kind_matches};
 
-/// Known publishers, the only hand-kept data in `suggest` (it changes rarely; add an
-/// organisation with a one-line PR). Quantizers that publish GGUFs of many models:
-const QUANTIZERS: [&str; 4] = ["ggml-org", "unsloth", "bartowski", "lmstudio-community"];
-/// Organisations that publish their own models (and often their own GGUF or AWQ builds).
-const MAKERS: [&str; 36] = [
-    "Qwen",
-    "google",
-    "meta-llama",
-    "mistralai",
-    "microsoft",
-    "nvidia",
-    "deepseek-ai",
-    "openai",
-    "LiquidAI",
-    "openbmb",
-    "ibm-granite",
-    "JetBrains",
-    "allenai",
-    "HuggingFaceTB",
-    "zai-org",
-    "THUDM",
-    "moonshotai",
-    "MiniMaxAI",
-    "tencent",
-    "baidu",
-    "XiaomiMiMo",
-    "CohereLabs",
-    "ByteDance-Seed",
-    "inclusionAI",
-    "stepfun-ai",
-    "internlm",
-    "OpenGVLab",
-    "apple",
-    "nomic-ai",
-    "BAAI",
-    "sentence-transformers",
-    "intfloat",
-    "mixedbread-ai",
-    "Snowflake",
-    "jinaai",
-    "Alibaba-NLP",
-];
+use crate::{SuggestArgs, SuggestKind, SuggestSort};
 
 /// Below this a GGUF cannot hold the whole model (the smallest llama.cpp quants are
 /// about 1.6 bits per weight).
 const MIN_BITS_PER_WEIGHT: f64 = 1.2;
 
 /// Repos planned at once: each is a tree listing and one header fetch.
-const WORKERS: usize = 6;
+const WORKERS: usize = 16;
+
+/// Longer repo names are cut in the table.
+const MAX_NAME: usize = 48;
 
 #[derive(Debug, Clone, Serialize)]
-struct Suggestion {
-    repo: String,
-    params: Option<u64>,
+pub(crate) struct Suggestion {
+    pub(crate) repo: String,
+    pub(crate) params: Option<u64>,
     /// `chat`, `vision` or `embed`.
-    kind: &'static str,
-    quant: String,
+    pub(crate) kind: &'static str,
+    pub(crate) quant: String,
     /// The GGUF file, for llama.cpp.
     #[serde(skip_serializing_if = "Option::is_none")]
-    file: Option<String>,
-    size_bytes: u64,
+    pub(crate) file: Option<String>,
+    pub(crate) size_bytes: u64,
     /// `gpu`, `offload` or `no`.
-    fit: &'static str,
-    ctx: u32,
-    gpu_bytes: u64,
+    pub(crate) fit: &'static str,
+    pub(crate) ctx: u32,
+    pub(crate) gpu_bytes: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    short_by: Option<u64>,
+    pub(crate) short_by: Option<u64>,
     /// False when this quant was sized from another quant's header.
-    exact: bool,
+    pub(crate) exact: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    tok_s_x10: Option<(u32, u32)>,
+    pub(crate) tok_s_x10: Option<(u32, u32)>,
+    /// Where the speed comes from, when it is more than an estimate.
+    #[serde(skip_serializing_if = "Source::is_estimated")]
+    pub(crate) speed_source: Source,
+    /// Parameters that one token uses, for a mixture-of-experts model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) params_active: Option<u64>,
+    /// Layers whose expert weights stay in RAM while every layer runs on the GPU.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) n_cpu_moe: Option<u32>,
+    /// Whether the download fits on the disk.
+    #[serde(flatten)]
+    pub(crate) disk: DiskFit,
+    /// With `--instead-of`: how it differs from the given model.
+    #[serde(flatten)]
+    pub(crate) change: Option<Change>,
     /// The command that plans it exactly.
-    plan: String,
+    pub(crate) plan: String,
     /// Position in the Hub's order (0 = most trending or downloaded).
     #[serde(skip)]
-    rank: usize,
+    pub(crate) rank: usize,
+    #[serde(flatten)]
+    pub(crate) fields: Fields,
+    #[serde(skip)]
+    pub(crate) score: Option<Score>,
+}
+
+impl Suggestion {
+    /// The repo, cut to [`MAX_NAME`].
+    fn short_name(&self) -> String {
+        if self.repo.chars().count() > MAX_NAME {
+            let keep: String = self.repo.chars().take(MAX_NAME - 1).collect();
+            format!("{keep}…")
+        } else {
+            self.repo.clone()
+        }
+    }
+
+    pub(crate) fn params_cell(&self) -> String {
+        let total = params_text(self.params);
+        match self.params_active {
+            Some(a) => format!("{total}, {} active", params_text(Some(a))),
+            None => total,
+        }
+    }
+
+    pub(crate) fn fit_cell(&self) -> String {
+        let est = if self.exact { "" } else { "~" };
+        self.disk.cell(
+            format!("{est}{}", fit_label(self.fit, self.n_cpu_moe)),
+            self.short_by.map(|s| format!("{} short", explain::gib1(s))),
+        )
+    }
 }
 
 #[derive(Debug, Default, Serialize)]
 struct Skipped {
     too_large: usize,
+    /// Larger than the free disk space (`--fits-disk`).
+    disk: usize,
     duplicates: usize,
     /// Not by a known quantizer or the model's maker (shown with `--any-publisher`).
     other_publishers: usize,
     gated: usize,
     wrong_kind: usize,
     failed: usize,
-    /// Smaller than `limit` models already found to fit on the GPU, so never planned.
-    not_needed: usize,
-}
-
-/// Which repo a worker plans next, and when to stop.
-#[derive(Default)]
-struct Sched {
-    next: usize,
-    in_flight: usize,
-    on_gpu: usize,
-    done: usize,
-    stop: bool,
+    /// Hidden by the size, the fit, the speed or the MoE filter.
+    filtered: usize,
+    /// With `--instead-of`: neither lighter nor stronger, or the same model.
+    no_better: usize,
 }
 
 /// What happened to one repo.
 enum Outcome {
-    Planned(Box<Suggestion>),
+    Planned(Repo),
     TooLarge,
     Gated,
     WrongKind,
+    NoBetter,
     Failed,
     RateLimited,
 }
 
+/// The repos that a search read, planned on this machine.
+pub(crate) struct Loaded {
+    pub(crate) runtime: loadmaster_plan::Runtime,
+    hw: String,
+    usable: u64,
+    pub(crate) repos: Vec<Repo>,
+    /// The name of each repo that was looked at: `repos`, and those that were ruled out.
+    pub(crate) read: Vec<String>,
+    /// Entries of the Hub's listings that were looked at.
+    searched: usize,
+    /// More `--candidates` find others.
+    pub(crate) more: bool,
+    /// With `--offline`: how long ago the Hub gave the list of repos.
+    pub(crate) age: Option<Duration>,
+    skipped: Skipped,
+    pub(crate) rate_limited: bool,
+    known: Known,
+    /// The free space where downloads go.
+    disk: Option<String>,
+    /// The model of `--instead-of`.
+    given: Option<Given>,
+    kind: SuggestKind,
+}
+
+impl Loaded {
+    /// What the model of `--instead-of` costs and is worth.
+    pub(crate) fn given_line(&self) -> Option<String> {
+        self.given.as_ref().map(Given::line)
+    }
+}
+
+/// A finished `suggest`: the ranked rows and what was left out.
+pub(crate) struct Found {
+    pub(crate) results: Vec<Suggestion>,
+    loaded: Loaded,
+    /// What the marks of the TOK/S column mean.
+    speed_notes: String,
+}
+
 pub fn run(a: SuggestArgs) -> anyhow::Result<ExitCode> {
+    let f = find(&a)?;
+    let any_fit = f.results.iter().any(|r| r.fit != "no");
+    if let Some(given) = &f.loaded.given {
+        return show_instead(&a, &f, given);
+    }
+    if a.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "hardware": f.loaded.hw,
+                "runtime": f.loaded.runtime.name(),
+                "ctx": a.ctx,
+                "query": a.query,
+                "for": Goal::from(a.goal),
+                "searched": f.loaded.searched,
+                "rate_limited": f.loaded.rate_limited,
+                "results": f.results,
+                "skipped": f.loaded.skipped,
+            }))?
+        );
+    } else {
+        crate::ui::print(&render(&a, &f, crate::ui::columns(std::io::stdout())));
+    }
+    Ok(ExitCode::from(if any_fit { 0 } else { 1 }))
+}
+
+/// Search the Hub, plan the candidates on this machine (or `--pretend` hardware), and rank
+/// what passes the filters.
+pub(crate) fn find(a: &SuggestArgs) -> anyhow::Result<Found> {
+    let mut loaded = load(a, &AtomicBool::new(false), &|_, _| ())?;
+    let filters = Filters {
+        kind: loaded.kind,
+        ..Filters::from(a)
+    };
+    let instead = loaded.given.is_some();
+    for r in &loaded.repos {
+        match pick::hidden(r, &filters, instead) {
+            None => {}
+            Some(Hidden::TooLarge) => loaded.skipped.too_large += 1,
+            Some(Hidden::Disk) => loaded.skipped.disk += 1,
+            Some(Hidden::Filter) => loaded.skipped.filtered += 1,
+        }
+    }
+    let results = view(&loaded.repos, a.goal.into(), &filters, instead, a.limit);
+    Ok(Found {
+        speed_notes: loaded.known.notes(results.iter().map(|r| r.speed_source)),
+        results,
+        loaded,
+    })
+}
+
+/// Read the candidates and plan every quant of each. It ends with an error soon after `stop`
+/// is set. `seen` gets the name of each repo when it is read, and the repo when it is one to
+/// show, in the order of the downloads. Used by the Find screen of the TUI.
+pub(crate) fn load(
+    a: &SuggestArgs,
+    stop: &AtomicBool,
+    seen: &(dyn Fn(&str, Option<&Repo>) + Sync),
+) -> anyhow::Result<Loaded> {
     let runtime: loadmaster_plan::Runtime = a.runtime.into();
     if runtime == loadmaster_plan::Runtime::Exl3 {
         anyhow::bail!(
@@ -148,216 +264,111 @@ pub fn run(a: SuggestArgs) -> anyhow::Result<ExitCode> {
         MemoryKind::Dedicated if gguf => usable + snap.host.available_bytes,
         MemoryKind::Dedicated => usable,
     };
-    let req = PlanRequest {
+    let mut req = PlanRequest {
         ctx: a.ctx,
         runtime,
         extra_gpus: extra_gpus.clone(),
         ..PlanRequest::default()
     };
 
-    let hub = super::hub(a.offline);
-    let found = search(&hub, &a, gguf)?;
-    let mut skipped = Skipped::default();
-    let (candidates, searched) = select(
-        found,
-        a.any_publisher,
-        hub.has_token(),
-        a.candidates as usize,
-        &mut skipped,
-    );
-
-    // Plan the biggest models first and stop once `limit` fit entirely on the GPU: nothing
-    // smaller can outrank them, and each plan costs a header download (often 5-15 MB).
-    let mut order: Vec<usize> = (0..candidates.len()).collect();
-    order.sort_by_key(|&i| (std::cmp::Reverse(candidates[i].params.unwrap_or(0)), i));
-    // At most `limit` repos confirmed on the GPU or in flight, so no header is fetched for
-    // a model that cannot make the table.
-    let sched = Mutex::new(Sched::default());
-    let ready = Condvar::new();
-    let outcomes: Mutex<Vec<Outcome>> = Mutex::new(Vec::new());
-    std::thread::scope(|s| {
-        for _ in 0..WORKERS.min(candidates.len()) {
-            s.spawn(|| {
-                loop {
-                    let i = {
-                        let mut g = sched.lock().unwrap();
-                        loop {
-                            if g.stop || g.next >= order.len() || g.on_gpu >= a.limit {
-                                ready.notify_all();
-                                break None;
-                            }
-                            if g.on_gpu + g.in_flight < a.limit {
-                                g.next += 1;
-                                g.in_flight += 1;
-                                break Some(order[g.next - 1]);
-                            }
-                            g = ready.wait(g).unwrap();
-                        }
-                    };
-                    let Some(i) = i else { break };
-                    let job = Job {
-                        hub: &hub,
-                        snap: &snap,
-                        gpu: &gpu,
-                        req: &req,
-                        reach,
-                        usable,
-                        kind: a.kind,
-                    };
-                    let o = job.run(&candidates[i], i, gguf);
-                    let mut g = sched.lock().unwrap();
-                    g.in_flight -= 1;
-                    g.done += 1;
-                    match &o {
-                        Outcome::RateLimited => g.stop = true,
-                        Outcome::Planned(s) if s.fit == "gpu" => g.on_gpu += 1,
-                        _ => {}
-                    }
-                    outcomes.lock().unwrap().push(o);
-                    ready.notify_all();
-                }
-            });
+    let known = Known::load(&a.speed, &gpus);
+    let given = match &a.instead_of {
+        Some(name) => {
+            if !gguf {
+                anyhow::bail!("--instead-of compares GGUF models (llama.cpp) only");
+            }
+            let g = Given::open(name, a.offline, &snap, &gpu, &req, &known)?;
+            // The same context for every model, so that their memory compares.
+            req.ctx = Some(g.ctx);
+            Some(g)
         }
+        None => None,
+    };
+    let kind = match &given {
+        Some(g) if g.embedding => SuggestKind::Embed,
+        _ => a.kind,
+    };
+    let hub = super::hub(a.offline);
+    let disk = Disk::at(
+        super::roots(Vec::new())
+            .hf_hub
+            .expect("the default roots name a hub cache"),
+    );
+    let mut skipped = Skipped::default();
+    let candidates = candidates::find(&hub, a, kind, gguf, &mut skipped)?;
+    let job = Job {
+        hub: &hub,
+        snap: &snap,
+        gpu: &gpu,
+        req: &req,
+        reach,
+        usable,
+        kind,
+        given: given.as_ref(),
+        known: &known,
+        disk: &disk,
+    };
+    // In the Hub's order, and the answer does not depend on which download ends first.
+    let next = AtomicUsize::new(0);
+    let limited = AtomicBool::new(false);
+    let work = || {
+        let mut done = Vec::new();
+        while !stop.load(Ordering::SeqCst) && !limited.load(Ordering::SeqCst) {
+            let i = next.fetch_add(1, Ordering::SeqCst);
+            let Some(m) = candidates.repos.get(i) else {
+                break;
+            };
+            let outcome = job.run(m, i, gguf);
+            match &outcome {
+                Outcome::RateLimited => limited.store(true, Ordering::SeqCst),
+                Outcome::Planned(repo) => seen(&m.id, Some(repo)),
+                _ => seen(&m.id, None),
+            }
+            done.push((i, outcome));
+        }
+        done
+    };
+    let mut outcomes: Vec<(usize, Outcome)> = std::thread::scope(|s| {
+        let running: Vec<_> = (0..WORKERS).map(|_| s.spawn(work)).collect();
+        running
+            .into_iter()
+            .flat_map(|r| r.join().expect("no panic in a plan"))
+            .collect()
     });
-
-    skipped.not_needed = candidates.len() - sched.into_inner().unwrap().done;
-    let mut results = Vec::new();
-    let mut rate_limited = false;
-    for o in outcomes.into_inner().unwrap() {
+    if stop.load(Ordering::SeqCst) {
+        anyhow::bail!("the search was stopped");
+    }
+    outcomes.sort_by_key(|(i, _)| *i);
+    let (mut repos, mut read) = (Vec::new(), Vec::new());
+    for (i, o) in outcomes {
         match o {
-            Outcome::Planned(s) if s.fit == "no" && !a.all => skipped.too_large += 1,
-            Outcome::Planned(s) => results.push(*s),
+            Outcome::Planned(r) => repos.push(r),
             Outcome::TooLarge => skipped.too_large += 1,
             Outcome::Gated => skipped.gated += 1,
             Outcome::WrongKind => skipped.wrong_kind += 1,
+            Outcome::NoBetter => skipped.no_better += 1,
             Outcome::Failed => skipped.failed += 1,
-            Outcome::RateLimited => rate_limited = true,
+            Outcome::RateLimited => continue,
         }
+        read.push(candidates.repos[i].id.clone());
     }
-    rank(&mut results);
-    results.truncate(a.limit);
-    let any_fit = results.iter().any(|r| r.fit != "no");
-
-    if a.json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&serde_json::json!({
-                "hardware": hw,
-                "runtime": runtime.name(),
-                "ctx": a.ctx,
-                "query": a.query,
-                "searched": searched,
-                "rate_limited": rate_limited,
-                "results": results,
-                "skipped": skipped,
-            }))?
-        );
-    } else {
-        crate::ui::print(&render(
-            &a,
-            runtime,
-            &hw,
-            usable,
-            searched,
-            &results,
-            &skipped,
-            rate_limited,
-        ));
-    }
-    Ok(ExitCode::from(if any_fit { 0 } else { 1 }))
-}
-
-/// The Hub searches for these arguments, merged. `chat` adds no pipeline filter for GGUF
-/// (many GGUF repos state none; the header decides), `text-generation` for safetensors.
-fn search(hub: &Hub, a: &SuggestArgs, gguf: bool) -> anyhow::Result<Vec<HubModel>> {
-    let format = if gguf { "gguf" } else { "safetensors" };
-    let pipelines: Vec<Option<&str>> = match a.kind {
-        SuggestKind::Chat if gguf => vec![None],
-        SuggestKind::Chat => vec![Some("text-generation")],
-        SuggestKind::Vision => vec![Some("image-text-to-text")],
-        // Speech-input chat models, omni models (Gemma 4, MiniCPM-o) and ASR ports; the
-        // projector header decides.
-        SuggestKind::Audio => vec![
-            Some("audio-text-to-text"),
-            Some("any-to-any"),
-            Some("automatic-speech-recognition"),
-        ],
-        SuggestKind::Embed => vec![Some("feature-extraction"), Some("sentence-similarity")],
-    };
-    let sort = match a.sort {
-        SuggestSort::Trending => "trendingScore",
-        SuggestSort::Downloads => "downloads",
-        SuggestSort::New => "createdAt",
-    };
-    let mut out: Vec<HubModel> = Vec::new();
-    for p in pipelines {
-        let q = Search {
-            filters: std::iter::once(format.to_owned())
-                .chain(p.map(str::to_owned))
-                .collect(),
-            text: a.query.clone(),
-            sort,
-            // The publisher filter drops many; ask for more than will be planned.
-            limit: if a.any_publisher {
-                a.candidates
-            } else {
-                (a.candidates * 3).min(300)
-            },
-        };
-        for m in hub.search(&q)? {
-            if !out.iter().any(|o| o.id == m.id) {
-                out.push(m);
-            }
-        }
-    }
-    Ok(out)
-}
-
-fn author(repo: &str) -> &str {
-    repo.split('/').next().unwrap_or(repo)
-}
-
-/// A known publisher: a quantizer or a model maker from the lists above. (Being the base
-/// model's own organisation is not enough: fine-tuners publish GGUFs of their own
-/// fine-tunes.)
-fn preferred(m: &HubModel) -> bool {
-    let by = author(&m.id);
-    QUANTIZERS.contains(&by) || MAKERS.iter().any(|o| o.eq_ignore_ascii_case(by))
-}
-
-/// The repos to plan, in the Hub's order, until `limit` are kept: gated ones need a token,
-/// only known publishers unless `any_publisher`, and one repo per base model (a later repo
-/// by a preferred publisher replaces an earlier one that is not). Returns them and how many
-/// listings were examined; each skip is counted in `skipped`.
-fn select(
-    found: Vec<HubModel>,
-    any_publisher: bool,
-    has_token: bool,
-    limit: usize,
-    skipped: &mut Skipped,
-) -> (Vec<HubModel>, usize) {
-    let key = |m: &HubModel| m.base.clone().unwrap_or_else(|| m.id.clone());
-    let mut kept: Vec<HubModel> = Vec::new();
-    let mut examined = 0;
-    for m in found {
-        if kept.len() >= limit {
-            break;
-        }
-        examined += 1;
-        if m.gated && !has_token {
-            skipped.gated += 1;
-        } else if !any_publisher && !preferred(&m) {
-            skipped.other_publishers += 1;
-        } else if let Some(k) = kept.iter_mut().find(|k| key(k) == key(&m)) {
-            skipped.duplicates += 1;
-            if preferred(&m) && !preferred(k) {
-                *k = m;
-            }
-        } else {
-            kept.push(m);
-        }
-    }
-    (kept, examined)
+    let rate_limited = limited.into_inner();
+    Ok(Loaded {
+        runtime,
+        hw,
+        usable,
+        repos,
+        read,
+        searched: candidates.searched,
+        more: (candidates.more && a.candidates < crate::MAX_CANDIDATES) || rate_limited,
+        age: a.offline.then_some(candidates.age),
+        skipped,
+        rate_limited,
+        disk: disk.line(),
+        known,
+        given,
+        kind,
+    })
 }
 
 /// Bytes of safetensors weights from the Hub's per-dtype parameter counts.
@@ -380,31 +391,6 @@ fn safetensors_bytes(m: &HubModel) -> Option<u64> {
     )
 }
 
-/// Fits entirely on the GPU, then with offload, then not at all; within each, the largest
-/// model first (a rough proxy for quality), then the Hub's order.
-fn rank(results: &mut [Suggestion]) {
-    let class = |fit: &str| match fit {
-        "gpu" => 0,
-        "offload" => 1,
-        _ => 2,
-    };
-    results.sort_by(|a, b| {
-        class(a.fit)
-            .cmp(&class(b.fit))
-            .then(b.params.unwrap_or(0).cmp(&a.params.unwrap_or(0)))
-            .then(a.rank.cmp(&b.rank))
-    });
-}
-
-fn kind_matches(want: SuggestKind, got: &str) -> bool {
-    match want {
-        SuggestKind::Chat => got != "embed",
-        SuggestKind::Vision => matches!(got, "vision" | "omni"),
-        SuggestKind::Audio => matches!(got, "audio" | "omni"),
-        SuggestKind::Embed => got == "embed",
-    }
-}
-
 struct Job<'a> {
     hub: &'a Hub,
     snap: &'a HwSnapshot,
@@ -413,6 +399,9 @@ struct Job<'a> {
     reach: u64,
     usable: u64,
     kind: SuggestKind,
+    given: Option<&'a Given>,
+    known: &'a Known,
+    disk: &'a Disk,
 }
 
 impl Job<'_> {
@@ -447,37 +436,41 @@ impl Job<'_> {
         if smallest.size > self.reach {
             return Ok(Outcome::TooLarge);
         }
-        let mut rp = plan_repo_quants(self.hub, &spec, &files, self.snap, self.gpu, self.req)?;
-        // A "quant" far below any real one is a stray file, not the model.
-        if let Some(params) = m.params.filter(|&p| p > 0) {
-            rp.rows
-                .retain(|r| r.size_bytes as f64 * 8.0 / params as f64 >= MIN_BITS_PER_WEIGHT);
-            if rp.rows.is_empty() {
-                return Ok(Outcome::Failed);
-            }
-        }
+        let mut rp = plan_repo_quants(
+            self.hub, &spec, &files, self.snap, self.gpu, self.req, self.known,
+        )?;
+        // A "quant" far below any real one is a stray file, not the model. The one whose
+        // header was read has the parameters that its header says.
+        let params = rp.model.params_total();
+        let bits = |r: &RepoRow| r.size_bytes as f64 * 8.0 / params.max(1) as f64;
+        rp.rows
+            .retain(|r| r.exact || bits(r) >= MIN_BITS_PER_WEIGHT);
         let kind = rp.model.kind_label();
         if !kind_matches(self.kind, kind) {
             return Ok(Outcome::WrongKind);
         }
-        let i = best_fit(&rp.rows).unwrap_or(0);
-        let row = &rp.rows[i];
-        Ok(Outcome::Planned(Box::new(Suggestion {
-            repo: m.id.clone(),
-            params: m.params,
+        if self.given.is_some_and(|g| g.same_model(&rp.model)) {
+            return Ok(Outcome::NoBetter);
+        }
+        let quant = |row: RepoRow| Quant {
+            disk: self
+                .disk
+                .check(missing_hf(&self.disk.root, &m.id, &row.files)),
+            change: self.given.and_then(|g| g.change(&row)),
+            row,
+        };
+        let quants: Vec<Quant> = rp.rows.into_iter().map(quant).collect();
+        if self.given.is_some() && quants.iter().all(|q| q.change.is_none()) {
+            return Ok(Outcome::NoBetter);
+        }
+        Ok(Outcome::Planned(Repo {
+            id: m.id.clone(),
+            params: Some(params),
             kind,
-            quant: row.quant.clone(),
-            file: Some(row.file.clone()),
-            size_bytes: row.size_bytes,
-            fit: row.fit,
-            ctx: row.ctx,
-            gpu_bytes: row.gpu_bytes,
-            short_by: row.short_by,
-            exact: row.exact,
-            tok_s_x10: row.tok_s_x10,
-            plan: format!("loadmaster plan hf://{}/{}", m.id, row.file),
+            gguf: true,
             rank,
-        })))
+            quants,
+        }))
     }
 
     fn safetensors(&self, m: &HubModel, rank: usize) -> anyhow::Result<Outcome> {
@@ -494,36 +487,38 @@ impl Job<'_> {
         if !kind_matches(self.kind, kind) {
             return Ok(Outcome::WrongKind);
         }
-        let s = |fit, ctx, gpu_bytes, short_by| Suggestion {
-            repo: m.id.clone(),
+        // What vLLM loads: the weights, the configuration and the tokenizer.
+        let needed: Vec<_> = files
+            .iter()
+            .filter(|f| {
+                [".safetensors", ".json", ".txt", ".model", ".jinja"]
+                    .iter()
+                    .any(|e| f.path.ends_with(e))
+            })
+            .cloned()
+            .collect();
+        let name = model.quant.to_string();
+        let bytes = model.weight_bytes;
+        let (row, _) = plan_row(
+            &model, &name, "", bytes, true, self.snap, self.gpu, self.req,
+        )?;
+        Ok(Outcome::Planned(Repo {
+            id: m.id.clone(),
             params: m.params,
             kind,
-            quant: model.quant.to_string(),
-            file: None,
-            size_bytes: model.weight_bytes,
-            fit,
-            ctx,
-            gpu_bytes,
-            short_by,
-            exact: true,
-            tok_s_x10: None,
-            plan: format!("loadmaster plan hf://{} --runtime vllm", m.id),
+            gguf: false,
             rank,
-        };
-        Ok(Outcome::Planned(Box::new(
-            match loadmaster_plan::plan(&model, self.snap, self.gpu, self.req) {
-                Ok(p) => s("gpu", p.ctx, p.footprint.gpu_bytes, None),
-                Err(PlanError::CannotFit(n)) => {
-                    s("no", n.ctx, n.closest.gpu_bytes, Some(n.short_by))
-                }
-                Err(e) => return Err(e.into()),
-            },
-        )))
+            quants: vec![Quant {
+                disk: self.disk.check(missing_hf(&self.disk.root, &m.id, &needed)),
+                change: None,
+                row,
+            }],
+        }))
     }
 }
 
 /// `30.5B`, `596M`.
-fn params_text(p: Option<u64>) -> String {
+pub(crate) fn params_text(p: Option<u64>) -> String {
     match p {
         Some(p) if p >= 1_000_000_000 => format!("{:.1}B", p as f64 / 1e9),
         Some(p) => format!("{}M", p / 1_000_000),
@@ -531,128 +526,14 @@ fn params_text(p: Option<u64>) -> String {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn render(
-    a: &SuggestArgs,
-    runtime: loadmaster_plan::Runtime,
-    hw: &str,
-    usable: u64,
-    searched: usize,
-    results: &[Suggestion],
-    skipped: &Skipped,
-    rate_limited: bool,
-) -> String {
+/// How many repos were looked at, and why some are not in the list.
+fn searched_line(searched: usize, skipped: &Skipped, rate_limited: bool) -> String {
     let style = crate::ui::style();
     let mut out = String::new();
-    let source = match a.sort {
-        SuggestSort::Trending => "trending",
-        SuggestSort::Downloads => "most downloaded",
-        SuggestSort::New => "newest",
-    };
-    let format = if runtime == loadmaster_plan::Runtime::LlamaCpp {
-        "GGUF"
-    } else {
-        "safetensors"
-    };
-    out.push_str(&format!(
-        "{}  ·  {}  ·  {}  ·  {source} {format} on Hugging Face{}\n\n",
-        style.bold(&format!(
-            "Models for {hw}, {} usable",
-            explain::gib1(usable)
-        )),
-        runtime.name(),
-        a.ctx
-            .map_or("largest context that fits".to_owned(), |c| format!(
-                "ctx {c}"
-            )),
-        a.query
-            .as_deref()
-            .map_or(String::new(), |q| format!(" matching \"{q}\""))
-    ));
-    if results.is_empty() {
-        out.push_str(&format!(
-            "nothing that runs here among {searched} repos; try a search term, --sort downloads, a smaller --ctx, or --all\n"
-        ));
-    } else {
-        let fit_cell = |r: &Suggestion| {
-            let est = if r.exact { "" } else { "~" };
-            match r.short_by {
-                Some(s) => format!("✗ {} short", explain::gib1(s)),
-                None => format!("{est}{}", r.fit),
-            }
-        };
-        let tok_s = |r: &Suggestion| {
-            r.tok_s_x10.map_or("-".to_owned(), |t| {
-                format!(
-                    "~{}",
-                    loadmaster_plan::speed::band_text(t).trim_end_matches(" tok/s")
-                )
-            })
-        };
-        let name_w = results
-            .iter()
-            .map(|r| r.repo.chars().count())
-            .max()
-            .unwrap_or(5)
-            .clamp(5, 48);
-        let qw = results
-            .iter()
-            .map(|r| r.quant.len())
-            .max()
-            .unwrap_or(5)
-            .max(5);
-        let fw = results
-            .iter()
-            .map(|r| fit_cell(r).chars().count())
-            .max()
-            .unwrap_or(3)
-            .max(3);
-        let speed = results.iter().any(|r| r.tok_s_x10.is_some());
-        let line = |cells: [&str; 7]| {
-            let mut l = format!(
-                "{:<name_w$}  {:>6}  {:<qw$}  {:>9}  {:<fw$}  {:>6}",
-                cells[0], cells[1], cells[2], cells[3], cells[4], cells[5]
-            );
-            if speed {
-                l.push_str(&format!("  {:>9}", cells[6]));
-            }
-            l.trim_end().to_owned()
-        };
-        out.push_str(&style.bold(&line([
-            "MODEL", "PARAMS", "QUANT", "SIZE", "FIT", "CTX", "TOK/S",
-        ])));
-        out.push('\n');
-        for r in results {
-            let name = if r.repo.chars().count() > name_w {
-                let keep: String = r.repo.chars().take(name_w - 1).collect();
-                format!("{keep}…")
-            } else {
-                r.repo.clone()
-            };
-            let row = line([
-                &name,
-                &params_text(r.params),
-                &r.quant,
-                &explain::gib1(r.size_bytes),
-                &fit_cell(r),
-                &if r.fit == "no" {
-                    "-".to_owned()
-                } else {
-                    r.ctx.to_string()
-                },
-                &tok_s(r),
-            ]);
-            out.push_str(&match r.fit {
-                "no" => style.dim(&row),
-                _ => row,
-            });
-            out.push('\n');
-        }
-    }
-    out.push('\n');
     let mut counts = vec![format!("searched {searched} repos")];
     for (n, what) in [
         (skipped.too_large, "too large"),
+        (skipped.disk, "larger than the free disk space"),
         (skipped.duplicates, "duplicates"),
         (
             skipped.other_publishers,
@@ -660,7 +541,8 @@ fn render(
         ),
         (skipped.wrong_kind, "other kinds"),
         (skipped.failed, "unreadable"),
-        (skipped.not_needed, "smaller, not needed"),
+        (skipped.filtered, "hidden by the filters"),
+        (skipped.no_better, "neither lighter nor stronger"),
     ] {
         if n > 0 {
             counts.push(format!("{n} {what}"));
@@ -677,11 +559,209 @@ fn render(
             style.yellow("!")
         ));
     }
+    out
+}
+
+/// The answer to `--instead-of`: the given model, then a group of lighter models and a group
+/// of stronger ones.
+fn show_instead(a: &SuggestArgs, f: &Found, given: &Given) -> anyhow::Result<ExitCode> {
+    let l = &f.loaded;
+    let of = |why: Instead| -> Vec<&Suggestion> {
+        let same = |r: &&Suggestion| r.change.is_some_and(|c| c.why == why);
+        f.results.iter().filter(same).collect()
+    };
+    let (lighter, stronger) = (of(Instead::Lighter), of(Instead::Stronger));
+    let best = lighter.first().or(stronger.first()).copied();
+    let next = instead_of::next_step(given, best);
+    let code = ExitCode::from(if f.results.is_empty() { 1 } else { 0 });
+    if a.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "hardware": l.hw,
+                "runtime": l.runtime.name(),
+                "ctx": given.ctx,
+                "query": a.query,
+                "for": Goal::from(a.goal),
+                "searched": l.searched,
+                "rate_limited": l.rate_limited,
+                "instead_of": given,
+                "lighter": lighter,
+                "stronger": stronger,
+                "capability_is_estimate": true,
+                "skipped": l.skipped,
+            }))?
+        );
+        return Ok(code);
+    }
+    let style = crate::ui::style();
+    let mut out = format!(
+        "{}  ·  {}, {} usable  ·  ctx {}\n{}\n",
+        style.bold(&format!("Instead of {}", given.name)),
+        l.hw,
+        explain::gib1(l.usable),
+        given.ctx,
+        given.line()
+    );
+    if let Some(d) = &l.disk {
+        out.push_str(&format!("{d}\n"));
+    }
+    for (rows, title, none) in [
+        (
+            &lighter,
+            "Lighter or faster: less memory or more tok/s, at most one class (8 points) less capable",
+            "no lighter or faster model",
+        ),
+        (
+            &stronger,
+            "Stronger: more capable in the same memory",
+            "no stronger model",
+        ),
+    ] {
+        out.push_str(&format!("\n{}\n", style.bold(title)));
+        if rows.is_empty() {
+            out.push_str(&format!(
+                "{none} among these repos; a search term or --candidates 200 looks further\n"
+            ));
+            continue;
+        }
+        for line in instead_of::table(rows, &Suggestion::fit_cell) {
+            out.push_str(&line);
+            out.push('\n');
+        }
+    }
+    out.push_str("\nDIFF = this model minus the given one: GiB, tok/s, points\n");
+    if f.results.iter().any(|r| r.n_cpu_moe.is_some()) {
+        out.push_str(&style.dim(EXPERTS_NOTE));
+    }
+    for note in f.speed_notes.lines() {
+        out.push_str(&format!("{}\n", style.dim(note)));
+    }
+    out.push_str(&next);
+    out.push('\n');
+    out.push_str(&searched_line(l.searched, &l.skipped, l.rate_limited));
+    crate::ui::print(&out);
+    Ok(code)
+}
+
+fn render(a: &SuggestArgs, f: &Found, width: Option<usize>) -> String {
+    let Found {
+        results,
+        loaded: l,
+        speed_notes,
+    } = f;
+    let hw = &l.hw;
+    let style = crate::ui::style();
+    let mut out = String::new();
+    let source = match a.sort {
+        SuggestSort::Trending => "trending",
+        SuggestSort::Downloads => "most downloaded",
+        SuggestSort::New => "newest",
+    };
+    let format = if l.runtime == loadmaster_plan::Runtime::LlamaCpp {
+        "GGUF"
+    } else {
+        "safetensors"
+    };
+    out.push_str(&format!(
+        "{}  ·  {}  ·  {}  ·  {source} {format} on Hugging Face{}\n{}\n",
+        style.bold(&format!(
+            "Models for {hw}, {} usable",
+            explain::gib1(l.usable)
+        )),
+        l.runtime.name(),
+        a.ctx
+            .map_or("largest context that fits".to_owned(), |c| format!(
+                "ctx {c}"
+            )),
+        a.query
+            .as_deref()
+            .map_or(String::new(), |q| format!(" matching \"{q}\"")),
+        l.disk.as_ref().map_or(String::new(), |d| format!("{d}\n"))
+    ));
+    if results.is_empty() {
+        out.push_str(&format!(
+            "nothing that runs here among {} repos; try a search term, --sort downloads, a smaller --ctx, or --all\n",
+            l.searched
+        ));
+    } else {
+        let tok_s = |r: &Suggestion| speed_cell(r.tok_s_x10, r.speed_source);
+        let col = |head: &str, right: bool, cell: &dyn Fn(&Suggestion) -> String| {
+            Column::new(head, right, results.iter().map(cell).collect())
+        };
+        let mut cols = vec![
+            col("MODEL", false, &Suggestion::short_name),
+            col("SCORE", true, &|r| {
+                score_table::score_cell(r.score.as_ref())
+            }),
+            col("PARAMS", true, &Suggestion::params_cell),
+            col("KIND", false, &|r| r.kind.to_owned()),
+            col("QUANT", false, &|r| r.quant.clone()),
+            col("SIZE", true, &|r| explain::gib1(r.size_bytes)),
+            col("FIT", false, &Suggestion::fit_cell),
+            col("CTX", true, &|r| {
+                if r.fit == "no" {
+                    "-".to_owned()
+                } else {
+                    r.ctx.to_string()
+                }
+            }),
+        ];
+        if a.kind != SuggestKind::All {
+            cols.remove(3);
+        }
+        if results.iter().any(|r| r.tok_s_x10.is_some()) {
+            cols.push(col("TOK/S", true, &tok_s));
+        }
+        cols.push(col(score_table::PARTS, true, &|r| {
+            score_table::parts_cell(r.score.as_ref())
+        }));
+        let hidden = score_table::drop_parts(&mut cols, width);
+        out.push_str(&style.bold(&Column::line(&cols, None)));
+        out.push('\n');
+        for (i, r) in results.iter().enumerate() {
+            let row = Column::line(&cols, Some(i));
+            out.push_str(&if r.fit == "no" || r.disk.too_large() {
+                style.dim(&row)
+            } else {
+                row
+            });
+            out.push('\n');
+        }
+        if let Some(note) = hidden {
+            out.push_str(&format!("\n{}\n", style.dim(&note)));
+        }
+        let experts = results.iter().any(|r| r.n_cpu_moe.is_some());
+        if experts || !speed_notes.is_empty() {
+            out.push('\n');
+        }
+        if experts {
+            out.push_str(&style.dim(EXPERTS_NOTE));
+        }
+        if !speed_notes.is_empty() {
+            for note in speed_notes.lines() {
+                out.push_str(&style.dim(note));
+                out.push('\n');
+            }
+        }
+        if a.explain {
+            for r in results {
+                let name = format!("{} {}", r.repo, r.quant);
+                out.push_str(&score_table::explain(&name, r.score.as_ref()));
+            }
+        }
+    }
+    out.push('\n');
+    out.push_str(&searched_line(l.searched, &l.skipped, l.rate_limited));
     let fitting = results.iter().filter(|r| r.fit != "no").count();
-    if fitting > 0 && fitting < a.limit && !rate_limited {
+    if fitting > 0 && fitting < a.limit && !l.rate_limited && !a.quants {
+        let what = match l.skipped.filtered {
+            0 => "run here",
+            _ => "run here and pass the filters",
+        };
         out.push_str(&style.dim(&format!(
-            "only {fitting} of the {} repos considered run here; a search term (`loadmaster suggest 3b`) or --candidates 100 looks further",
-            a.candidates
+            "only {fitting} of the {} repos considered {what}; a search term (`loadmaster suggest 3b`) or --candidates 200 looks further",
+            l.read.len()
         )));
         out.push('\n');
     }
@@ -699,115 +779,139 @@ fn render(
 
 #[cfg(test)]
 mod tests {
+    use loadmaster_plan::score::Inputs;
+
+    use super::pick::rank;
     use super::*;
 
-    fn hub_model(id: &str, base: Option<&str>) -> HubModel {
-        HubModel {
-            id: id.into(),
-            downloads: 0,
-            trending: 0.0,
-            created: None,
-            gated: false,
-            pipeline: None,
-            tags: Vec::new(),
-            base: base.map(str::to_owned),
-            params: None,
-            arch: None,
-            dtypes: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn select_keeps_known_publishers_once_per_base_model() {
-        let found = || {
-            vec![
-                hub_model("someone/Qwen3-8B-GGUF", Some("Qwen/Qwen3-8B")),
-                hub_model("bartowski/Qwen3-8B-GGUF", Some("Qwen/Qwen3-8B")),
-                hub_model("unsloth/Qwen3-8B-GGUF", Some("Qwen/Qwen3-8B")),
-                hub_model(
-                    "google/gemma-3-4b-it-qat-q4_0-gguf",
-                    Some("google/gemma-3-4b-it"),
-                ),
-                hub_model("x/standalone-GGUF", None),
-            ]
-        };
-        let ids = |v: &[HubModel]| v.iter().map(|m| m.id.clone()).collect::<Vec<_>>();
-        let mut sk = Skipped::default();
-        let (kept, examined) = select(found(), false, false, 10, &mut sk);
-        assert_eq!(
-            ids(&kept),
-            [
-                "bartowski/Qwen3-8B-GGUF",
-                "google/gemma-3-4b-it-qat-q4_0-gguf"
-            ],
-            "a model maker counts as a known publisher; an unknown original upload does not"
-        );
-        assert_eq!((examined, sk.other_publishers, sk.duplicates), (5, 2, 1));
-
-        // --any-publisher: the first per base, replaced by a known quantizer's.
-        let mut sk = Skipped::default();
-        let (kept, _) = select(found(), true, false, 10, &mut sk);
-        assert_eq!(
-            ids(&kept),
-            [
-                "bartowski/Qwen3-8B-GGUF",
-                "google/gemma-3-4b-it-qat-q4_0-gguf",
-                "x/standalone-GGUF"
-            ]
-        );
-        assert_eq!(sk.duplicates, 2);
-
-        // Stops once `limit` are kept.
-        let mut sk = Skipped::default();
-        let (kept, examined) = select(found(), true, false, 1, &mut sk);
-        assert_eq!((kept.len(), examined), (1, 1));
-    }
-
-    fn suggestion(repo: &str, fit: &'static str, params: u64, rank: usize) -> Suggestion {
+    /// A row at 32k context, Q4_K_M, half of the memory free.
+    fn suggestion(repo: &str, full: bool, params: u64, tok_s: u32, goal: Goal) -> Suggestion {
+        let score = (tok_s > 0).then(|| {
+            Inputs {
+                full_gpu: full,
+                gpu_share_pct: if full { 100 } else { 60 },
+                needed_bytes: 1,
+                budget_bytes: 2,
+                fills_budget: false,
+                tok_s_x10: Some((tok_s * 10, tok_s * 10)),
+                speed_at: Some(4096),
+                speed_source: Default::default(),
+                ctx: 32_768,
+                embedding: false,
+                params,
+                params_active: None,
+                bits_x100: 489,
+            }
+            .score(goal)
+        });
         Suggestion {
             repo: repo.into(),
             params: Some(params),
             kind: "chat",
             quant: "Q4_K_M".into(),
             file: None,
-            size_bytes: 0,
-            fit,
-            ctx: 4096,
+            size_bytes: params / 2,
+            fit: match (tok_s, full) {
+                (0, _) => "no",
+                (_, true) => "gpu",
+                _ => "offload",
+            },
+            ctx: 32_768,
             gpu_bytes: 0,
-            short_by: None,
+            short_by: (tok_s == 0).then_some(9 << 30),
             exact: true,
-            tok_s_x10: None,
-            plan: String::new(),
-            rank,
+            params_active: None,
+            n_cpu_moe: None,
+            disk: DiskFit::default(),
+            change: None,
+            tok_s_x10: (tok_s > 0).then_some((tok_s * 10, tok_s * 10)),
+            speed_source: Source::Estimated,
+            plan: format!("loadmaster plan hf://{repo}"),
+            rank: 0,
+            fields: score.as_ref().into(),
+            score,
         }
     }
 
-    #[test]
-    fn ranking_is_gpu_then_offload_then_largest_then_popular() {
+    fn ranked(goal: Goal) -> Vec<Suggestion> {
         let mut r = vec![
-            suggestion("small-gpu", "gpu", 4_000_000_000, 0),
-            suggestion("huge-offload", "offload", 70_000_000_000, 1),
-            suggestion("big-gpu", "gpu", 14_000_000_000, 2),
-            suggestion("big-gpu-less-popular", "gpu", 14_000_000_000, 3),
-            suggestion("no", "no", 1_000_000_000, 4),
+            suggestion("a/huge-400b", true, 400_000_000_000, 0, goal),
+            suggestion("a/tiny-1b", true, 1_000_000_000, 400, goal),
+            suggestion("a/small-8b", true, 8_000_000_000, 90, goal),
+            suggestion("a/dense-27b", true, 27_000_000_000, 35, goal),
+            suggestion("a/moe-35b-a3b", true, 35_000_000_000, 160, goal),
+            suggestion("a/offload-120b", false, 120_000_000_000, 7, goal),
         ];
         rank(&mut r);
-        let order: Vec<&str> = r.iter().map(|s| s.repo.as_str()).collect();
-        assert_eq!(
-            order,
-            [
-                "big-gpu",
-                "big-gpu-less-popular",
-                "small-gpu",
-                "huge-offload",
-                "no"
-            ]
+        r
+    }
+
+    #[test]
+    fn the_goal_changes_the_order() {
+        let mut out = String::new();
+        for goal in [Goal::Balanced, Goal::Speed, Goal::Capability] {
+            out.push_str(&format!("--for {}\n", goal.name()));
+            for r in ranked(goal) {
+                out.push_str(&format!(
+                    "  {:<16} {:>3}  {}\n",
+                    r.repo,
+                    score_table::score_cell(r.score.as_ref()),
+                    score_table::parts_cell(r.score.as_ref())
+                ));
+            }
+        }
+        insta::assert_snapshot!(out);
+    }
+
+    #[test]
+    fn a_narrow_terminal_keeps_the_score() {
+        use clap::Parser;
+        let cli = crate::Cli::parse_from(["loadmaster", "suggest"]);
+        let crate::Command::Suggest(a) = cli.command else {
+            panic!("not suggest")
+        };
+        assert!(a.goal == crate::For::Balanced, "the default");
+        let text = |width| {
+            let found = Found {
+                results: ranked(a.goal.into()),
+                loaded: Loaded {
+                    runtime: loadmaster_plan::Runtime::LlamaCpp,
+                    hw: "RTX 4090".into(),
+                    usable: 24 << 30,
+                    repos: Vec::new(),
+                    read: Vec::new(),
+                    searched: 6,
+                    more: false,
+                    age: None,
+                    skipped: Skipped::default(),
+                    rate_limited: false,
+                    known: Known::default(),
+                    disk: None,
+                    given: None,
+                    kind: a.kind,
+                },
+                speed_notes: String::new(),
+            };
+            render(&a, &found, width)
+        };
+        let wide = text(None);
+        assert!(
+            wide.contains("SCORE") && wide.contains(score_table::PARTS),
+            "{wide}"
         );
+        assert!(wide.contains("✗ 9.0 GiB short"), "{wide}");
+        let narrow = text(Some(80));
+        assert!(
+            narrow.contains("SCORE") && !narrow.contains(score_table::PARTS),
+            "{narrow}"
+        );
+        assert!(narrow.contains("the terminal has 80"), "{narrow}");
     }
 
     #[test]
     fn safetensors_size_comes_from_dtype_counts() {
-        let mut m = hub_model("Qwen/Qwen3-8B-AWQ", None);
+        let id = serde_json::json!({ "id": "Qwen/Qwen3-8B-AWQ" });
+        let mut m = HubModel::from_json(&id).unwrap();
         m.dtypes = vec![
             ("I32".into(), 1_000),
             ("F16".into(), 500),

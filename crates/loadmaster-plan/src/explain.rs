@@ -1,12 +1,14 @@
 //! Human-readable output: the short summary (verdict first, one fact per line) and the
 //! `--explain` breakdown, grouped as WEIGHT (what the load is) and BALANCE (where it goes).
 
+mod set;
 mod style;
 
 use std::fmt::Write;
 
 use loadmaster_hw::Gpu;
 
+pub use set::{set_explain, set_no_fit, set_summary};
 pub use style::Style;
 
 use crate::{NoFit, Plan, Term, WarningKind, emit, gib};
@@ -65,14 +67,25 @@ fn plan_gpus(p: &Plan) -> Vec<&Gpu> {
     }
 }
 
-/// `Llama 3.3 70B Instruct  ·  Q4_K_M  ·  80 layers · MoE  ·  ctx 32768`.
+/// `30.5B parameters, 3.3B active` for a mixture-of-experts model, `None` for another.
+pub fn params(total: Option<u64>, active: Option<u64>) -> Option<String> {
+    let b = |n: u64| format!("{:.1}B", n as f64 / 1e9);
+    Some(format!("{} parameters, {} active", b(total?), b(active?)))
+}
+
+/// `Llama 3.3 70B Instruct  ·  Q4_K_M  ·  80 layers  ·  ctx 32768`; `· MoE, 30.5B parameters,
+/// 3.3B active` after the layers of a mixture-of-experts model.
 fn header(m: &crate::ModelSummary, ctx: u32, style: Style) -> String {
     format!(
         "{}  ·  {}  ·  {} layers{}  ·  ctx {ctx}",
         style.bold(m.name.as_deref().unwrap_or(&m.path)),
         m.quant,
         m.n_layer,
-        if m.moe { " · MoE" } else { "" }
+        match (m.moe, params(m.params, m.params_active)) {
+            (true, Some(p)) => format!(" · MoE, {p}"),
+            (true, None) => " · MoE".to_owned(),
+            (false, _) => String::new(),
+        }
     )
 }
 
@@ -256,6 +269,13 @@ pub fn summary(p: &Plan, style: Style) -> String {
     if !is_encoder(p) {
         fact(&mut out, "KV cache", kv_label(p));
     }
+    if let Some(s) = &p.slots {
+        fact(
+            &mut out,
+            "slots",
+            &format!("{} x {} tokens, {} each", s.n, p.ctx, gib(s.per_slot_bytes)),
+        );
+    }
     if let Some(v) = projector_line(p) {
         fact(&mut out, "projector", &v);
     }
@@ -266,7 +286,20 @@ pub fn summary(p: &Plan, style: Style) -> String {
         };
         fact(&mut out, "embeddings", &v);
     }
-    if let Some(a) = p.speed.as_ref().and_then(|s| s.at.last()) {
+    if let Some(m) = p.speed.as_ref().and_then(|s| s.measured) {
+        fact(
+            &mut out,
+            "speed",
+            &format!(
+                "{} {}",
+                crate::speed::band_text(m.tok_s_x10),
+                style.dim(&format!(
+                    "(measured on this machine with `loadmaster bench` at ctx {})",
+                    m.ctx
+                ))
+            ),
+        );
+    } else if let Some((s, a)) = p.speed.as_ref().and_then(|s| Some((s, s.at.last()?))) {
         fact(
             &mut out,
             "speed",
@@ -274,7 +307,13 @@ pub fn summary(p: &Plan, style: Style) -> String {
                 "~{} at {} context {}",
                 crate::speed::band_text(a.tok_s_x10),
                 tokens_k(a.fill),
-                style.dim("(estimate)")
+                style.dim(&match &s.calibration {
+                    Some(c) => format!(
+                        "(estimate, corrected {} by this machine's bench runs)",
+                        c.text()
+                    ),
+                    None => "(estimate)".to_owned(),
+                })
             ),
         );
     }
@@ -352,19 +391,35 @@ fn projector_line(p: &Plan) -> Option<String> {
 }
 
 fn tokens_k(fill: u32) -> String {
-    if fill >= 1024 && fill % 1024 == 0 {
+    if fill >= 1024 && fill.is_multiple_of(1024) {
         format!("{}k", fill / 1024)
     } else {
         fill.to_string()
     }
 }
 
-fn speed_section(out: &mut String, s: &crate::speed::Speed) {
-    let band = match s.backend {
-        "Metal" => crate::speed::METAL,
-        _ => crate::speed::CUDA,
-    };
+fn speed_section(out: &mut String, s: &crate::speed::Speed, moe: bool) {
+    use crate::speed::{CUDA, METAL, METAL_M5};
+    let band = [METAL, METAL_M5]
+        .into_iter()
+        .find(|b| b.name == s.backend)
+        .unwrap_or(CUDA);
+    let band = if moe { band.moe() } else { band };
     writeln!(out).unwrap();
+    if let Some(m) = &s.measured {
+        writeln!(out, "SPEED    generation, measured on this machine").unwrap();
+        writeln!(
+            out,
+            "  {:<18} {} (`loadmaster bench`, slowest and fastest prompt)",
+            format!("at ctx {}", m.ctx),
+            crate::speed::band_text(m.tok_s_x10)
+        )
+        .unwrap();
+        if s.at.is_empty() {
+            return;
+        }
+        writeln!(out).unwrap();
+    }
     writeln!(out, "SPEED    generation, memory-bound (estimate)").unwrap();
     writeln!(
         out,
@@ -385,6 +440,17 @@ fn speed_section(out: &mut String, s: &crate::speed::Speed) {
     .unwrap();
     if let Some(h) = &s.host_basis {
         writeln!(out, "  {:<18} {h}", "CPU-side reads").unwrap();
+    }
+    if let Some(c) = &s.calibration {
+        writeln!(
+            out,
+            "  {:<18} {}; low end x{:.2}, high end x{:.2} (ADR 0036)",
+            "correction",
+            c.basis(),
+            f64::from(c.low_x1000) / 1000.0,
+            f64::from(c.high_x1000) / 1000.0
+        )
+        .unwrap();
     }
     for a in &s.at {
         writeln!(
@@ -552,6 +618,27 @@ pub fn explain(p: &Plan, style: Style) -> String {
     } else {
         writeln!(out, "  KV cache {}: {}", kv_label(p), p.kv_reason).unwrap();
     }
+    if let Some(s) = &p.slots {
+        writeln!(out, "  slots {}: {}", s.n, s.reason).unwrap();
+        writeln!(
+            out,
+            "    each slot holds ctx {}: {} of KV cache and state; {} slot{}: {}",
+            p.ctx,
+            gib(s.per_slot_bytes),
+            s.n,
+            if s.n == 1 { "" } else { "s" },
+            gib(s.all_slots_bytes)
+        )
+        .unwrap();
+        writeln!(
+            out,
+            "    {} more than one slot, compute buffers included; llama-server shares -c {} over -np {}",
+            gib(s.extra_bytes),
+            s.total_ctx,
+            s.n
+        )
+        .unwrap();
+    }
     if p.runtime == crate::Runtime::LlamaCpp {
         writeln!(
             out,
@@ -576,7 +663,7 @@ pub fn explain(p: &Plan, style: Style) -> String {
         writeln!(out, "  {} {w}", style.yellow("!")).unwrap();
     }
     if let Some(s) = &p.speed {
-        speed_section(&mut out, s);
+        speed_section(&mut out, s, p.model.moe);
     }
     writeln!(out).unwrap();
     writeln!(out, "COMMAND").unwrap();

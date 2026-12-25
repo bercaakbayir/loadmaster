@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+ loadmaster  [1 Find]  2 Library   3 Serve   4 History                ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable     ←→ ctx auto  r runtime auto  g GPU auto
+╭ search the Hub ──────────────────────────────────────────────────────────────╮
+│ / press / and type a name, hf://org/repo or ollama://name                    │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ f size any · fit all · disk all · quants best · arch any · speed any ·
+   by known · order trending  s best for: speed
+╭ [all] chat  vision  audio  embed  v type ────────────────── 3 shown · 3 read ╮
+│  FIT       SCORE MODEL            QUANT        PARAMS KIND    SIZE     TOK/S │
+│ ▌● GPU        90 Qwen3-30B-A3B    Q4_K_M   30.5B/3.4B chat     0.0   ~69-117 │
+│  ● GPU        89 gemma-3-12b      Q4_K_M        11.8B chat     0.0    ~42-52 │
+│  ● GPU        83 Qwen3.5-0.8B     Q4_K_M         752M chat     0.0  ~147-204 │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰  disk: 120.0 GiB free · sizes in GiB  ───────────────────────────────────────╯
+╭ score 90 of 100 ─────────────────────────────────────────────────────────────╮
+│ unsloth/Qwen3-30B-A3B-GGUF                                                   │
+│ 36.3 KiB to download · 20.7 GiB of GPU memory · ctx 40k                      │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ Enter quants  / search  v type  f filters  s best for  c copy pull  ? all keys
+
+100x30
+ loadmaster  [1 Find]  2 Library   3 Serve   4 History                                    ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                         ←→ ctx auto  r runtime auto  g GPU auto
+╭ search the Hub ──────────────────────────────────────────────────────────────────────────────────╮
+│ / press / and type a name, hf://org/repo or ollama://name                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ f size any · fit all · disk all · quants best · arch any · speed any · by known · order trending
+   s best for: speed
+╭ [all] chat  vision  audio  embed  v type ────────────────────────────────────── 3 shown · 3 read ╮
+│  FIT       SCORE MODEL                    QUANT              PARAMS KIND    SIZE   CTX     TOK/S │
+│ ▌● GPU        90 Qwen3-30B-A3B            Q4_K_M         30.5B/3.4B chat     0.0   40k   ~69-117 │
+│  ● GPU        89 gemma-3-12b              Q4_K_M              11.8B chat     0.0  128k    ~42-52 │
+│  ● GPU        83 Qwen3.5-0.8B             Q4_K_M               752M chat     0.0  256k  ~147-204 │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+╰  disk: 120.0 GiB free · sizes in GiB  ───────────────────────────────────────────────────────────╯
+╭ score 90 of 100 ─────────────────────────────────────────────────────────────────────────────────╮
+│ unsloth/Qwen3-30B-A3B-GGUF                                                                       │
+│ fit         95 ███████████████████████████████████████████████░░░ 15% of score                   │
+│ speed      100 ██████████████████████████████████████████████████ 60% of score                   │
+│ context     86 ███████████████████████████████████████████░░░░░░░  5% of score                   │
+│ capability  57 ████████████████████████████░░░░░░░░░░░░░░░░░░░░░░ 20% of score                   │
+│ mixture of experts: 30.5B parameters, 3.4B active                                                │
+│ ~69-117 tok/s estimated                                                                          │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ Enter quants  / search  v type  f filters  s best for  c copy pull  C copy plan  ? all keys
+
+140x40
+ loadmaster  [1 Find]  2 Library   3 Serve   4 History                                                                            ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                                                                 ←→ ctx auto  r runtime auto  g GPU auto
+╭ search the Hub ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ / press / and type a name, hf://org/repo or ollama://name                                                                                │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ f size any · fit all · disk all · quants best · arch any · speed any · by known · order trending  s best for: speed
+╭ [all] chat  vision  audio  embed  v type ───────────────────────── 3 shown · 3 read ╮╭ score 90 of 100 ──────────────────────────────────╮
+│  FIT       SCORE MODEL                   QUANT        PARAMS KIND    SIZE     TOK/S ││ unsloth/Qwen3-30B-A3B-GGUF                        │
+│ ▌● GPU        90 Qwen3-30B-A3B           Q4_K_M   30.5B/3.4B chat     0.0   ~69-117 ││ fit         95 ████████████████░ 15% of score     │
+│  ● GPU        89 gemma-3-12b             Q4_K_M        11.8B chat     0.0    ~42-52 ││ speed      100 █████████████████ 60% of score     │
+│  ● GPU        83 Qwen3.5-0.8B            Q4_K_M         752M chat     0.0  ~147-204 ││ context     86 ███████████████░░  5% of score     │
+│                                                                                     ││ capability  57 ██████████░░░░░░░ 20% of score     │
+│                                                                                     ││ mixture of experts: 30.5B parameters, 3.4B active │
+│                                                                                     ││ ~69-117 tok/s estimated                           │
+│                                                                                     ││ 36.3 KiB to download · 20.7 GiB of GPU memory ·   │
+│                                                                                     ││   ctx 40k                                         │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+╰  disk: 120.0 GiB free · sizes in GiB  ──────────────────────────────────────────────╯╰───────────────────────────────────────────────────╯
+ Enter quants  / search  v type  f filters  s best for  c copy pull  C copy plan  ? all keys

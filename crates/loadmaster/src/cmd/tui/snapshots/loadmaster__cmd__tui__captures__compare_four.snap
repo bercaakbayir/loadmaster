@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                ○ stopped
+ plan for RTX 4090 · 23.5 GiB usable    ←→ ctx auto  r runtime auto  g GPU auto
+╭ compare · 4 models ────────────────────────────────────────────── at ctx 40k ╮
+│ The spider chart needs a terminal of 100x24 or more.                         │
+│              A Qwen3 8B      B Gemma 3 12B … C Qwen3 30B A3B D Meta Llama 3… │
+│ parameters   8.2 B           11.8 B          30.5 B          8.0 B           │
+│ active       8.2 B           11.8 B          ~3.4 B          8.0 B           │
+│ quant        Q4_K_M          Q4_K_M          Q4_K_M          Q4_K_M          │
+│ trained ctx  40960           131072          40960           131072          │
+│ file size    4.9 GiB         7.7 GiB         16.1 GiB        4.8 GiB ✓       │
+│ memory       11.7 GiB        12.8 GiB        20.9 GiB        10.9 GiB ✓      │
+│  on the GPU  11.3 GiB        12.2 GiB        20.7 GiB        10.6 GiB        │
+│ fit          GPU             GPU             GPU             GPU             │
+│ tok/s        112             ~73-101         ~97-220         ~109-150        │
+│ first token  48 ms           not tested      not tested      not tested      │
+│ load time    3.2 s           not tested      not tested      not tested      │
+│ tool calls   part 5/6        not tested      not tested      not tested      │
+│ structured   pass 3/3        not tested      not tested      not tested      │
+│ requests 30d -               -               -               -               │
+│                                                                              │
+│ A ───── Qwen3 8B                                                             │
+│ B ── ── Gemma 3 12B It · not tested: tool calls                              │
+╰ 19 of 25 lines · PgUp PgDn scroll ───────────────────────────────────────────╯
+ ←→ ctx  ↑↓ scroll  Esc back  ? all keys
+
+100x30
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                                    ○ stopped
+ plan for RTX 4090 · 23.5 GiB usable                        ←→ ctx auto  r runtime auto  g GPU auto
+╭ compare · 4 models ────────────────────────── at ctx 40k ╮╭ chart ───────────────────────────────╮
+│              A Qwen3 8B B Gemma 3… C Qwen3 3… D Meta Ll… ││                speed                 │
+│ parameters   8.2 B      11.8 B     30.5 B     8.0 B      ││                 ⢀C⠂⢀                 │
+│ active       8.2 B      11.8 B     ~3.4 B     8.0 B      ││ tool calls  ⢀ ⠐  AD⢀ ⠐       memory  │
+│ quant        Q4_K_M     Q4_K_M     Q4_K_M     Q4_K_M     ││           ⠐   ⢀⡠⠔⠊⠉⠒⠤⢄⣀⠈⡀⠠           │
+│ trained ctx  40960      131072     40960      131072     ││       ⠠ ⠈ ⣀⠤⠒⠊⠁  B⣀⣀ ⠐ ⠉⠑⠢⠤⣀⡀⢀D      │
+│ file size    4.9 GiB    7.7 GiB    16.1 GiB   4.8 GiB ✓  ││     ⢈ A⠤⠒⠉        ⠁   ⠉⠒⠂ ⠠⠤BA⡆⡇     │
+│ memory       11.7 GiB   12.8 GiB   20.9 GiB   10.9 GiB ✓ ││     ⢀  ⠱⡀ ⠄       ⠁     C⠠ ⠈⠰⠁⢣⠃     │
+│  on the GPU  11.3 GiB   12.2 GiB   20.7 GiB   10.6 GiB   ││     ⢀   ⠙⡄  ⠂ ⡀   ⠁  ⢀ ⠐⠄   ⡀ ⢸⠂     │
+│ fit          GPU        GPU        GPU        GPU        ││     ⢀    ⠈⢆     ⠂ ⠁⠐   ⠐   ⢸  ⢸⡆     │
+│ tok/s        112        ~73-101    ~97-220    ~109-150   ││     ⢀     ⠈⢆    ⠄ ⡁⠠ C⡈       ⢸⠇     │
+│ first token  48 ms      not tested not tested not tested ││     ⢀     CBAD⣀⡀ AC⡀⠠⠈ ⠠ B⢸   ⢸⠄     │
+│ load time    3.2 s      not tested not tested not tested ││     ⢀   ⡀ ⠈ ⠱⡀ ⠈⠉⠒⠒⠤⠤⢄⣀⣀ ⢠⠃⢀  ⢸⡄     │
+│ tool calls   part 5/6   not tested not tested not tested ││     ⢀ ⠂      ⠁⢆   ⡀     ⠉⠉⠑⠒⠒⠤AD     │
+│ structured   pass 3/3   not tested not tested not tested ││       ⠁ ⡀     ⠰⡀  ⡀   ⢠    ⡀⠠⠊⠁      │
+│ requests 30d -          -          -          -          ││ capability⠂ ⡀  ⠑⠂ ⡀  ⠒⠁⢀⡠⠄file size  │
+│                                                          ││               ⠄ ⠠BD⡠⡀⠄⠊⠁             │
+│ ✓ is the better value · ~ is an estimate                 ││               context                │
+│ speed has no mark, because not every model has a         ││                                      │
+│   measured one; the chart axis uses the estimates        ││ A ───── Qwen3 8B                     │
+│ not tested: B, C, D · Esc goes back, and t tests the     ││ B ── ── Gemma 3 12B It · not tested: │
+│   selected model                                         ││         tool calls                   │
+│                                                          ││ C ····· Qwen3 30B A3B · not tested:  │
+│                                                          ││         tool calls                   │
+│                                                          ││ D ──·── Meta Llama 3.1 8B Instruct · │
+│                                                          ││         not tested: tool calls       │
+╰──────────────────────────────────────────────────────────╯╰ further out is better ───────────────╯
+ ←→ ctx  ↑↓ scroll  Esc back  ? all keys
+
+140x40
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                                                                            ○ stopped
+ plan for RTX 4090 · 23.5 GiB usable                                                                ←→ ctx auto  r runtime auto  g GPU auto
+╭ compare · 4 models ────────────────────────────────────────────────── at ctx 40k ╮╭ chart ───────────────────────────────────────────────╮
+│              A Qwen3 8B       B Gemma 3 12B It C Qwen3 30B A3B  D Meta Llama 3.… ││                        speed                         │
+│ parameters   8.2 B            11.8 B           30.5 B           8.0 B            ││                         ⡀C⠂⢀                         │
+│ active       8.2 B            11.8 B           ~3.4 B           8.0 B            ││                       ⠄   ⠈⢀ ⠠                       │
+│ quant        Q4_K_M           Q4_K_M           Q4_K_M           Q4_K_M           ││                   ⠄ ⠁    D⡀ ⠠  ⠈ ⠠                   │
+│ trained ctx  40960            131072           40960            131072           ││ tool calls    ⡀ ⠁       ⣀A⠢⢄⣀⠐⠄    ⠈ ⢀       memory  │
+│ file size    4.9 GiB          7.7 GiB          16.1 GiB         4.8 GiB ✓        ││           ⡀ ⠂      ⢀⡠⠤⠒⠉  ⠁  ⠉⠑⠢⠤⣀⡀ ⢀  ⠐ ⢀           │
+│ memory       11.7 GiB         12.8 GiB         20.9 GiB         10.9 GiB ✓       ││         ⠂      ⢀⡠⠔⠊⠁      ⠁     ⠄ ⠈⠑⠒⠤⢄⡀⠢⠄ ⠐         │
+│  on the GPU  11.3 GiB         12.2 GiB         20.7 GiB         10.6 GiB         ││     ⠄ ⠁    ⢀⡠⠔⠊⠁         B⠤⠤  ⣀⡀ ⠂⡀    ⠈⠉⠒⠢⢄⣀⠒⠤⢄D    │
+│ fit          GPU              GPU              GPU              GPU              ││   ⡁ ⡀ A⢀⡠⠔⠊⠁              ⠁    ⠈⠁ ⠐⠒⠒  ⠤⠤⡀ ⢀ B⠑A⡄⢸   │
+│ tok/s        112              ~73-101          ~97-220          ~109-150         ││   ⡀   ⢪⠁⡀                 ⠁        ⠐       ⢀⠉⢩⠃ ⡇⠘   │
+│ first token  48 ms            not tested       not tested       not tested       ││   ⡀    ⠣⡀ ⠂               ⠁         ⠈⢀   ⠐   ⠈  ⡇⠐   │
+│ load time    3.2 s            not tested       not tested       not tested       ││   ⡀     ⠑⡄  ⠁ ⠄           ⠁          C⠂⠈    ⢰   ⡇⢰   │
+│ tool calls   part 5/6         not tested       not tested       not tested       ││   ⡀      ⠈⢆     ⠁ ⠄       ⠁      ⠠ ⠈⢀⠈      ⠊   ⡇⠸   │
+│ structured   pass 3/3         not tested       not tested       not tested       ││   ⡀       ⠈⢆        ⠂ ⡀   ⠁  ⢀ ⠐    ⠄      ⢠    ⢣⠠   │
+│ requests 30d -                -                -                -                ││   ⡀         ⢣           ⠂ ⠁⠐       ⠐       ⠇    ⢸⢠   │
+│                                                                                  ││   ⡀          ⠣⡀         ⠄ ⡁⠠      ⡈       ⢀     ⢸⢸   │
+│ ✓ is the better value · ~ is an estimate                                         ││   ⡀           ⠱⡀    ⠄ ⠁   ⡀  ⠈ ⠠C⠠        ⡇     ⢸⢀   │
+│ speed has no mark, because not every model has a measured one; the chart axis    ││   ⡀           BAD⡀⠂       ⡀   ⡀⠐ ⠁ ⢀            ⢸⢀   │
+│   uses the estimates                                                             ││   ⡀         C⡀⡀⢀⠸⠈⠉⠑⠒⠤⢄⣀⡀AC⡀⠐        ⠐ ⢀B⠇      ⢸⢸   │
+│ not tested: B, C, D · Esc goes back, and t tests the selected model              ││   ⡀       ⠄     ⢣⠁⠈ ⠁⠈ ⠁⠈⠉⠒⠒⠤⠤⢄⣀⣀      ⢠⠜⠠      ⠸⡀   │
+│                                                                                  ││   ⡀   ⠄ ⠁         ⠁⡀      ⡀      ⠉⠉⠑⠒⠢⠤⠤⣀⣀⡀⠈ ⠠   ⡇   │
+│                                                                                  ││   ⡀ ⠁             ⢣⠱⡀     ⡀         ⡠⠂    ⠈⠉⠉⠒⠒⠢AD   │
+│                                                                                  ││     ⠂ ⡀            ⠁⠁     ⡀        ⠐⠁        ⢀ ⠔⠉    │
+│                                                                                  ││         ⠄           ⢢⡀    ⡀      ⡠        ⣀⠄ ⠁       │
+│                                                                                  ││ capability⠁ ⠄        ⠁⢇   ⡀     ⠜     ⢀⠠⠐⠉file size  │
+│                                                                                  ││               ⠁ ⡀     ⠰⡀  ⡀   ⡀    ⣀⠤⠈               │
+│                                                                                  ││                   ⠂ ⡀  ⠑⠂ ⡀ ⢀⠎ ⢀⡀⠐⠉                  │
+│                                                                                  ││                       ⠂ ⠠BD ⣀⠔⠂                      │
+│                                                                                  ││                       context                        │
+│                                                                                  ││                                                      │
+│                                                                                  ││ A ───── Qwen3 8B                                     │
+│                                                                                  ││ B ── ── Gemma 3 12B It · not tested: tool calls      │
+│                                                                                  ││ C ····· Qwen3 30B A3B · not tested: tool calls       │
+│                                                                                  ││ D ──·── Meta Llama 3.1 8B Instruct · not tested:     │
+│                                                                                  ││         tool calls                                   │
+╰──────────────────────────────────────────────────────────────────────────────────╯╰ further out is better ───────────────────────────────╯
+ ←→ ctx  ↑↓ scroll  Esc back  ? all keys

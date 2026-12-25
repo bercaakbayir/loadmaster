@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+ loadmaster  [1 Find]  2 Library   3 Serve   4 History                ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable     ←→ ctx auto  r runtime auto  g GPU auto
+╭ search the Hub ──────────────────────────────────────────────────────────────╮
+│ / press / and type a name, hf://org/repo or ollama://name                    │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ f size any · fit all · disk all · quants best · arch any · speed any ·
+   by known · order trending  s best for: balanced
+╭  all [chat] vision  audi╭ filters ───────────────────────────────────────────╮
+│  FIT       SCORE MODEL  │  type                  chat             searches   │
+│  ● GPU        71 Qwen3-C│ ▌size in parameters  ‹ any ›                       │
+│  ● GPU        70 Qwen3-3│  fit                   all                         │
+│  ● GPU        64 Qwen3-8│  disk                  all                         │
+│ ▌● GPU        57 ultravo│  quants of a model     best                        │
+│  ✗ DISK       67 gpt-oss│  architecture          any                         │
+│                         │  speed                 any                         │
+│                         │  publisher             known            searches   │
+│                         │  order of the Hub      trending         searches   │
+│                         │  The others only hide rows, and search nothing.    │
+╰  disk: 40.0 GiB free · r╰ ←→ change  0 clear all  Esc close ─────────────────╯
+╭ score 57 of 100 ─────────────────────────────────────────────────────────────╮
+│ ggml-org/ultravox-4b-GGUF                                                    │
+│ 2.0 GiB to download · 4.0 GiB of GPU memory · ctx 32k                        │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ ↑↓ filter  ←→ change  0 clear all  Esc close
+
+100x30
+ loadmaster  [1 Find]  2 Library   3 Serve   4 History                                    ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                         ←→ ctx auto  r runtime auto  g GPU auto
+╭ search the Hub ──────────────────────────────────────────────────────────────────────────────────╮
+│ / press / and type a name, hf://org/repo or ollama://name                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ f size any · fit all · disk all · quants best · arch any · speed any · by known · order trending
+   s best for: balanced
+╭  all [chat] vision  audio  embed  v type ───╭ filters ───────────────────────────────────────────╮
+│  FIT       SCORE MODEL                    QU│  type                  chat             searches   │
+│  ● GPU        71 Qwen3-Coder-30B-A3B-Ins… Q4│ ▌size in parameters  ‹ any ›                       │
+│  ● GPU        70 Qwen3-30B-A3B            Q4│  fit                   all                         │
+│  ● GPU        64 Qwen3-8B                 Q4│  disk                  all                         │
+│ ▌● GPU        57 ultravox-4b              Q4│  quants of a model     best                        │
+│  ✗ DISK       67 gpt-oss-120b             Q4│  architecture          any                         │
+│                                             │  speed                 any                         │
+│                                             │  publisher             known            searches   │
+│                                             │  order of the Hub      trending         searches   │
+│                                             │  The others only hide rows, and search nothing.    │
+│                                             ╰ ←→ change  0 clear all  Esc close ─────────────────╯
+╰  disk: 40.0 GiB free · rate limited: HF_TOKEN gives more · sizes in GiB  ────────────────────────╯
+╭ score 57 of 100 ─────────────────────────────────────────────────────────────────────────────────╮
+│ ggml-org/ultravox-4b-GGUF                                                                        │
+│ fit        100 ██████████████████████████████████████████████████ 15% of score                   │
+│ speed       83 █████████████████████████████████████████░░░░░░░░░ 20% of score                   │
+│ context     80 ████████████████████████████████████████░░░░░░░░░░ 10% of score                   │
+│ capability  31 ███████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ 55% of score                   │
+│ 3.4B parameters                                                                                  │
+│ ~41-58 tok/s estimated                                                                           │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ ↑↓ filter  ←→ change  0 clear all  Esc close
+
+140x40
+ loadmaster  [1 Find]  2 Library   3 Serve   4 History                                                                            ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                                                                 ←→ ctx auto  r runtime auto  g GPU auto
+╭ search the Hub ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ / press / and type a name, hf://org/repo or ollama://name                                                                                │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ f size any · fit all · disk all · quants best · arch any · speed any · by known · order trending  s best for: balanced
+╭  all [chat] vision  audio  embed  v type ──────────────────────── 5 shown · 40 read ╭ filters ───────────────────────────────────────────╮
+│  FIT       SCORE MODEL                   QUANT        PARAMS KIND    SIZE     TOK/S │  type                  chat             searches   │
+│  ● GPU        71 Qwen3-Coder-30B-A3B-In… Q4_K_M   30.6B/3.4B chat    18.0    ~41-58 │ ▌size in parameters  ‹ any ›                       │
+│  ● GPU        70 Qwen3-30B-A3B           Q4_K_M   28.9B/3.2B chat    17.0    ~41-58 │  fit                   all                         │
+│  ● GPU        64 Qwen3-8B                Q4_K_M~        8.5B chat     5.0       61* │  disk                  all                         │
+│ ▌● GPU        57 ultravox-4b             Q4_K_M~        3.4B audio    2.0    ~41-58 │  quants of a model     best                        │
+│  ✗ DISK       67 gpt-oss-120b            Q4_K_M   119B/13.2B chat    70.0    ~41-58 │  architecture          any                         │
+│                                                                                     │  speed                 any                         │
+│                                                                                     │  publisher             known            searches   │
+│                                                                                     │  order of the Hub      trending         searches   │
+│                                                                                     │  The others only hide rows, and search nothing.    │
+│                                                                                     ╰ ←→ change  0 clear all  Esc close ─────────────────╯
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+│                                                                                     ││                                                   │
+╰  disk: 40.0 GiB free · rate limited: HF_TOKEN gives more · sizes in GiB  ───────────╯╰───────────────────────────────────────────────────╯
+ ↑↓ filter  ←→ change  0 clear all  Esc close

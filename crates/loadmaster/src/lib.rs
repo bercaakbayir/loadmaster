@@ -37,6 +37,20 @@ enum Command {
         #[arg(long)]
         wide: bool,
         #[command(flatten)]
+        state: cmd::StateArgs,
+        #[command(flatten)]
+        hw: HwArgs,
+    },
+    /// Manage your local models in one screen: what fits and how fast, the running server
+    /// live, downloads, bench, history and clean-up. `?` lists the keys. Q on a model
+    /// prints its launch command and quits.
+    Tui {
+        /// Extra directories to scan for GGUF files and HF model directories.
+        #[arg(long)]
+        path: Vec<PathBuf>,
+        #[command(flatten)]
+        lock: LockArgs,
+        #[command(flatten)]
         hw: HwArgs,
     },
     /// Detect GPUs and usable memory.
@@ -44,11 +58,13 @@ enum Command {
         #[arg(long)]
         json: bool,
         #[command(flatten)]
+        speed: cmd::measured::SpeedArgs,
+        #[command(flatten)]
         hw: HwArgs,
     },
     /// Compute the memory budget and the exact launch command for a model.
     Plan(PlanArgs),
-    /// Search the Hugging Face Hub for models that run on this machine, best fit first.
+    /// Search the Hugging Face Hub for models that run on this machine, best score first.
     Suggest(SuggestArgs),
     /// Scan, plan the chosen models, and write models.lock.
     Init(InitArgs),
@@ -80,6 +96,16 @@ enum Command {
     /// Run a model once and write what it really used (and how fast it was) next to the
     /// prediction, as a validation case you can review and share. Nothing is uploaded.
     Report(ReportArgs),
+    Bench(cmd::bench::Args),
+    Pull(cmd::pull::Args),
+    Gc(cmd::gc::Args),
+    Outdated(cmd::outdated::Args),
+    History(cmd::history::Args),
+    Test(cmd::test::Args),
+    Compare(cmd::compare::Args),
+    Disk(cmd::disk::Args),
+    Rm(cmd::rm::Args),
+    Connect(cmd::connect::Args),
     /// A fake OpenAI-compatible runtime for tests.
     #[command(name = "__fake-runtime", hide = true)]
     FakeRuntime(cmd::fake::FakeArgs),
@@ -197,6 +223,9 @@ struct AddArgs {
     name: Option<String>,
     #[arg(long)]
     ctx: Option<u32>,
+    /// Parallel llama-server slots, each with the full context: a number, or `auto`.
+    #[arg(long, value_name = "N|auto", value_parser = parse_parallel)]
+    parallel: Option<loadmaster_plan::Parallel>,
     #[arg(long, value_enum)]
     runtime: Option<Runtime>,
     /// Extra names the proxy maps to this model.
@@ -219,6 +248,13 @@ struct UpArgs {
     /// models.lock.
     #[arg(long)]
     verify: bool,
+    /// Load every model of this models.lock group and keep them loaded together
+    /// (`plan A B --group NAME` writes one).
+    #[arg(long, value_name = "NAME")]
+    group: Option<String>,
+    /// Print only the address, warnings and errors: no line per event, no live status.
+    #[arg(long, short)]
+    quiet: bool,
     #[command(flatten)]
     lock: LockArgs,
     #[command(flatten)]
@@ -265,7 +301,7 @@ struct ReportArgs {
     hw: HwArgs,
 }
 
-#[derive(Args)]
+#[derive(Args, Clone, Default)]
 pub(crate) struct HwArgs {
     /// Plan for hardware you don't have: a card (`rtx 4090`, `r9700`), a Mac (`m4 pro 48gb`),
     /// an APU (`ryzen ai max 128gb`) or a size (`24GB`, `48GB-unified`), optionally with host
@@ -279,6 +315,17 @@ pub(crate) struct HwArgs {
     pub(crate) hw_file: Option<PathBuf>,
 }
 
+/// `--parallel`: a slot count, or `auto`.
+fn parse_parallel(s: &str) -> Result<loadmaster_plan::Parallel, String> {
+    match s {
+        "auto" => Ok(loadmaster_plan::Parallel::Auto),
+        _ => match s.parse::<u32>() {
+            Ok(n) if n > 0 => Ok(loadmaster_plan::Parallel::Slots(n)),
+            _ => Err("a number of slots (1 or more), or `auto`".to_owned()),
+        },
+    }
+}
+
 #[derive(Args)]
 struct PlanArgs {
     /// A .gguf file (any part of a split model), a Hugging Face model directory, a name
@@ -287,6 +334,15 @@ struct PlanArgs {
     /// Hub models not in the local cache are planned from their headers (a few MB), not
     /// downloaded.
     model: String,
+    /// More models: plan all of them to stay in memory together (GGUF, llama.cpp).
+    more_models: Vec<String>,
+    /// With two or more models: write their settings to models.lock as this group, for
+    /// `loadmaster up --group NAME`.
+    #[arg(long, value_name = "NAME", requires = "more_models")]
+    group: Option<String>,
+    /// With two or more models: when they do not fit, keep part of one on the CPU.
+    #[arg(long, requires = "more_models")]
+    offload: bool,
     /// Use only Hub headers already cached; never touch the network.
     #[arg(long)]
     offline: bool,
@@ -297,6 +353,10 @@ struct PlanArgs {
     /// Context length in tokens. Default: the largest that fits fully on the GPU.
     #[arg(long)]
     ctx: Option<u32>,
+    /// Parallel llama-server slots, each with the full context: a number, or `auto` for
+    /// the most that fit (up to 8). Default: one slot.
+    #[arg(long, value_name = "N|auto", value_parser = parse_parallel)]
+    parallel: Option<loadmaster_plan::Parallel>,
     #[arg(long, value_enum, default_value_t = Runtime::LlamaCpp)]
     runtime: Runtime,
     /// Keep a vision or audio model's projector on the CPU (llama.cpp `--no-mmproj-offload`).
@@ -316,15 +376,17 @@ struct PlanArgs {
     #[arg(long, default_value = loadmaster_lock::FILE_NAME)]
     lock: PathBuf,
     #[command(flatten)]
+    speed: cmd::measured::SpeedArgs,
+    #[command(flatten)]
     hw: HwArgs,
 }
 
-#[derive(Args)]
+#[derive(Args, Clone)]
 struct SuggestArgs {
     /// Search term, matched against repo names (e.g. `qwen`, `gemma 12b`).
     query: Option<String>,
     /// `chat` (text generation, vision and audio models included), `vision`, `audio`
-    /// (speech input) or `embed`.
+    /// (speech input), `embed`, or `all` of them.
     #[arg(long, value_enum, default_value_t = SuggestKind::Chat)]
     kind: SuggestKind,
     /// llama.cpp searches GGUF repos and compares every quant; vllm searches safetensors.
@@ -339,15 +401,43 @@ struct SuggestArgs {
     /// Which models the Hub lists first.
     #[arg(long, value_enum, default_value_t = SuggestSort::Trending)]
     sort: SuggestSort,
+    /// What the score favours: the weights of its parts.
+    #[arg(long = "for", value_enum, default_value_t = For::Balanced)]
+    goal: For,
+    /// Show every input of each score.
+    #[arg(long)]
+    explain: bool,
     /// Rows to show.
     #[arg(long, default_value_t = 10)]
     limit: usize,
     /// Repos to consider from the Hub (each costs a listing and, if it may fit, a header).
-    #[arg(long, default_value_t = 40, value_parser = clap::value_parser!(u32).range(1..=100))]
+    #[arg(long, default_value_t = 40, value_parser = clap::value_parser!(u32).range(1..=MAX_CANDIDATES as i64))]
     candidates: u32,
     /// Also list models that do not fit.
     #[arg(long)]
     all: bool,
+    /// Hide models that are larger than the free disk space.
+    #[arg(long)]
+    fits_disk: bool,
+    /// Only models of this size, in parameters (all of them for a mixture of experts).
+    #[arg(long, value_enum)]
+    size: Option<SizeClass>,
+    /// Only models that are all on the GPU, or only those with a part on the CPU.
+    #[arg(long, value_enum, conflicts_with = "all")]
+    fit: Option<SuggestFit>,
+    /// Only mixture-of-experts models.
+    #[arg(long)]
+    moe: bool,
+    /// Only models with this many tokens per second or more (the middle of the estimate).
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=100_000))]
+    min_tok_s: Option<u32>,
+    /// One row for each quant, and not only the best one of each model. `--limit` counts models.
+    #[arg(long)]
+    quants: bool,
+    /// Compare with a model you run (a name from `loadmaster scan`, a file, or `hf://...`):
+    /// list lighter models, and stronger ones that need the same memory.
+    #[arg(long, value_name = "MODEL")]
+    instead_of: Option<String>,
     /// Include repos by anyone, not just known quantizers (ggml-org, unsloth, bartowski,
     /// lmstudio-community) and the model's own maker.
     #[arg(long)]
@@ -358,18 +448,67 @@ struct SuggestArgs {
     #[arg(long)]
     json: bool,
     #[command(flatten)]
+    speed: cmd::measured::SpeedArgs,
+    #[command(flatten)]
     hw: HwArgs,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+/// The most repos that one search reads.
+const MAX_CANDIDATES: u32 = 500;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum SuggestKind {
+    All,
     Chat,
     Vision,
     Audio,
     Embed,
 }
 
+/// Parameters, in whole billions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum SizeClass {
+    /// Up to 4B
+    #[value(name = "4b")]
+    Small,
+    /// Over 4B, up to 12B
+    #[value(name = "4-12b")]
+    Medium,
+    /// Over 12B, up to 30B
+    #[value(name = "12-30b")]
+    Large,
+    /// Over 30B
+    #[value(name = "30b+")]
+    Huge,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum SuggestFit {
+    /// Everything on the GPU
+    Gpu,
+    /// A part on the CPU
+    Offload,
+}
+
+/// What a score favours (`--for`).
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum For {
+    Balanced,
+    Speed,
+    Capability,
+}
+
+impl From<For> for loadmaster_plan::score::Goal {
+    fn from(f: For) -> Self {
+        match f {
+            For::Balanced => Self::Balanced,
+            For::Speed => Self::Speed,
+            For::Capability => Self::Capability,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum SuggestSort {
     Trending,
     Downloads,
@@ -383,7 +522,7 @@ enum Color {
     Never,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum Runtime {
     #[value(name = "llama.cpp")]
     LlamaCpp,
@@ -404,13 +543,13 @@ impl From<Runtime> for loadmaster_plan::Runtime {
 /// Entry point shared by the `loadmaster` and `lm` binaries.
 pub fn main() -> ExitCode {
     let cli = Cli::parse();
-    init_tracing(cli.verbose);
     match cli.color {
         Color::Auto => anstream::ColorChoice::Auto,
         Color::Always => anstream::ColorChoice::Always,
         Color::Never => anstream::ColorChoice::Never,
     }
     .write_global();
+    init_tracing(cli.verbose);
     match run(cli) {
         Ok(code) => code,
         Err(err) => {
@@ -431,7 +570,8 @@ fn init_tracing(verbose: u8) {
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(level));
     tracing_subscriber::fmt()
         .with_env_filter(filter)
-        .with_writer(std::io::stderr)
+        .with_ansi(ui::stderr_style().color)
+        .with_writer(|| ui::LogWriter)
         .init();
 }
 
@@ -441,9 +581,12 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             path,
             json,
             wide,
+            state,
             hw,
-        } => cmd::scan::run(path, json, wide, &hw),
-        Command::Gpu { json, hw } => cmd::gpu::run(json, &hw),
+        } => cmd::scan::run(path, json, wide, state, &hw),
+        Command::Tui { path, lock, hw } => cmd::tui::run(path, lock.lock, &hw),
+        Command::Gpu { json, speed, hw } => cmd::gpu::run(json, &speed, &hw),
+        Command::Plan(args) if !args.more_models.is_empty() => cmd::plan_set::run(args),
         Command::Plan(args) if args.update => cmd::lock::update(args),
         Command::Plan(args) => cmd::plan::run(args),
         Command::Suggest(args) => cmd::suggest::run(args),
@@ -452,7 +595,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Up(args) => cmd::serve::up(args),
         Command::Down(lock) => cmd::serve::down(&lock.lock),
         Command::Swap { name, lock } => cmd::serve::swap(&lock.lock, &name),
-        Command::Status { json, lock } => cmd::serve::status(&lock.lock, json),
+        Command::Status { json, lock } => cmd::status::run(&lock.lock, json),
         Command::Import(ImportCmd::LlamaSwap {
             config,
             force,
@@ -474,6 +617,16 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             lock: r.lock.lock,
             hw: r.hw,
         }),
+        Command::Bench(args) => cmd::bench::run(args),
+        Command::Pull(args) => cmd::pull::run(args),
+        Command::Gc(args) => cmd::gc::run(args),
+        Command::Outdated(args) => cmd::outdated::run(args),
+        Command::History(args) => cmd::history::run(args),
+        Command::Test(args) => cmd::test::run(args),
+        Command::Compare(args) => cmd::compare::run(args),
+        Command::Disk(args) => cmd::disk::run(args),
+        Command::Rm(args) => cmd::rm::run(args),
+        Command::Connect(args) => cmd::connect::run(args),
         Command::FakeRuntime(args) => cmd::fake::run(args),
     }
 }

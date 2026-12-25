@@ -10,6 +10,10 @@ Two files hold ground truth:
   30 cases across NVIDIA and Apple hardware). `cargo xtask validate --markdown` prints the
   table for the README.
 
+`validation/observed.toml` also holds measured **speeds** (`[[model.speed]]`), ours and
+published ones with their source. `cargo xtask validate` fails when one is outside the band of
+its estimate ([ADR 0036](decisions/0036-measured-speed.md)).
+
 Neither needs the model files: `cargo xtask fetch-headers` downloads just the GGUF header of
 every listed model (a few MB, by HTTP range request) into `validation/headers/`.
 

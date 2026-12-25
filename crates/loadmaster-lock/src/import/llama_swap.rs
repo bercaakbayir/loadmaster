@@ -162,6 +162,7 @@ pub fn parse(yaml: &str, env: impl Fn(&str) -> Option<String>) -> Result<Importe
                 runtime: launch.runtime.into(),
                 runtime_bin: launch.bin,
                 ctx: launch.ctx.unwrap_or(4096),
+                parallel: None,
                 footprint_gb: None,
                 flags: launch.flags,
                 mmproj: launch.mmproj,

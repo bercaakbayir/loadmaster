@@ -1,0 +1,16 @@
+---
+source: crates/loadmaster/src/cmd/history.rs
+expression: "render(&shown, &f, None, T0, T0 + 2 * HOUR, plain)"
+---
+loadmaster history · 2026-12-22 10:00 to 2026-12-22 12:00 UTC
+
+USAGE  LOADED  LOADS  EVICTED  REQUESTS  PER DAY  TOKENS IN  TOKENS OUT         LAST USED
+alpha  1h 40m      2        0         8      8.0       1800        1024  2026-12-22 11:00
+beta       0s      0        0         0      0.0          0           0             never
+total  1h 40m      2        0         8      8.0       1800        1024  2026-12-22 11:00
+
+FINGERPRINT             MEMORY             GPU MEM   PLANNED  OF PLAN          CPU        GPU   LOAD  TOK/S  FIRST TOKEN
+alpha        2.0 GiB / 2.0 GiB  10.0 GiB / 9.0 GiB  10.0 GiB     100%  120% / 120%  80% / 80%  2.5 s   40.0        50 ms
+beta         3.0 GiB / 3.0 GiB             unknown   4.0 GiB      75%  120% / 120%    unknown      -      -            -
+total        5.0 GiB / 5.0 GiB             unknown  14.0 GiB      36%  120% / 120%    unknown  2.5 s   40.0        50 ms
+memory, CPU and GPU: peak / mean while loaded. OF PLAN: peak GPU memory (else memory) against the planned footprint

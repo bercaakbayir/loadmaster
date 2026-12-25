@@ -4,6 +4,281 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-24
+
+loadmaster now covers the whole life of a local model on one path: **find** it by a score,
+**get** it when the disk has room, **test** it, **serve** it to your projects, **watch** who uses
+it, and **clean** up what nobody uses. The TUI has the same path in four screens. Everything
+below is tested end to end against fake backends (a fake Hub, a fake runtime), on the command
+line and in a scripted terminal. It is not validated under real load on an NVIDIA GPU yet.
+
+### Changes that affect scripts and clients
+- `suggest` sorts by the new score, not by placement and size. `pull --list` and `pull --yes`
+  recommend the largest quant within 2 points of the best score, so the recommended quant can
+  differ from 0.4.0.
+- `suggest --json` and `pull --list --json` have new fields for the score, the disk and the active
+  parameters. No field was removed.
+- `pull` refuses a download that is larger than the free disk space, with exit code 3. `--force`
+  starts it anyway. On Windows, loadmaster cannot read the free space and does not check it.
+- After `bench` or `test`, `plan`, `scan`, `suggest` and `pull` show the measured speed of that model, and
+  correct the estimates of the others. `--json` then has `speed_source`. With no measurement the
+  output has the same bytes as before. `--no-calibration` turns the correction off.
+- `status` has a new section `PROJECT` at the end, and each model in `status --json` has `projects`.
+  `/metrics` has four new counters, `loadmaster_project_*_total`.
+- The state database gets new tables for tests and projects when 0.5.0 opens it. The rows of 0.4.0
+  stay.
+- The TUI has four screens in place of six, and new keys. An old key says where its work is now.
+
+### Added (find and get)
+- A score from 0 to 100 in `suggest`, `pull --list` and the TUI, with its four parts: fit, speed,
+  context and capability. `--for speed` or `--for capability` changes the weights, and `--explain`
+  shows every input (ADR 0035, `docs/suggest.md`).
+- `suggest --instead-of MODEL`: lighter or faster models than the one you run, and stronger ones
+  that need the same memory.
+- Mixture-of-experts models show their active parameters next to the total, and the fit
+  `experts on CPU` when expert weights stay in RAM. `suggest` gives a second row when that placement
+  allows a better quant.
+- `suggest --kind all`, `--size`, `--fit gpu|offload`, `--moe`, `--min-tok-s` and `--quants`: every type in one
+  list, and filters. `--candidates` goes up to 500 (`docs/suggest.md`).
+- `suggest` reads only the part of a GGUF header that a plan needs: often less than 1 MB, not 5 to 15 MB.
+- The free disk space and what fits on it, in `suggest`, `pull --list` and the TUI.
+  `suggest --fits-disk` hides the models that are too large.
+- Speeds measured on this machine in place of estimates, and estimates corrected with what was
+  measured. `gpu` shows the correction (ADR 0036, `docs/speed.md`).
+
+### Added (test and compare)
+- `loadmaster test <model>`: starts a model once and tests its load, speed, tool calls and structured
+  output. It prints a verdict for each part and keeps the result. `--only`, `--last`, `--json`; exit 0
+  pass, 1 partial, 2 fail (ADR 0040, `docs/test.md`).
+- `loadmaster compare <model> <model> [more]`: two to six models side by side at one context, with the
+  better value marked. A value that was not measured says `not tested`. `--json` has axes from 0 to
+  100 for a chart (ADR 0041, `docs/compare.md`).
+
+### Added (serve and watch)
+- Requests per project. A client names its project with the header `X-Loadmaster-Project` or an
+  API key `lm-<project>`. Loadmaster never stores an API key, and a key without `lm-` is ignored (ADR 0037).
+- `loadmaster connect [--project NAME]`: the base URL, the model names, and ready lines for the
+  environment, curl and Python (ADR 0039).
+- `loadmaster history --by project` and `--project NAME`: which project uses which model, and how
+  often. `--unused DAYS` lists the local models with no request. The model table has requests per day.
+
+### Added (clean)
+- `loadmaster disk`: the space that local models take, per volume, store and model, with the last use
+  of each. Shared files count once (ADR 0038, `docs/lifecycle.md`).
+- `loadmaster rm MODEL...` or `--unused DAYS`: removes models from their stores after a list of each file
+  and a question. A file that another model needs stays. A loaded model is refused, and one in
+  `models.lock` needs `--force`. `--dry-run`, `--revision`, `--json`.
+
+### Changed (one screen)
+- `loadmaster tui` has four screens in the order of the work: Find, Library, Serve and History. One line on
+  top, one line of keys below, and no text is cut without a mark (ADR 0042, `docs/tui.md`).
+  - **Find** lists the models that fit this machine when it opens, with no search and no key: 40 or more
+    of all types, and more at the end of the list. The first ones show after a few seconds. `s` ranks
+    them for balanced use, speed or capability. The list stays for the session, and results from the
+    cache show at once with their age.
+  - **Find** has types and filters. `v` shows chat, vision, audio or embedding models. `f` filters by size,
+    fit, disk, quants, mixture of experts, speed, publisher and the order of the Hub. `0` clears them.
+  - **Find** shows the score with its parts, the active parameters and the disk fit. `i` in Library
+    shows lighter and stronger alternatives to a model.
+  - **Library** shows the last use, the space on disk and the last test of each model. `t` tests a model, `D`
+    removes it after a question with each file, and `f` lists the unused ones.
+  - **Compare**: mark two to four models and press `C` for the table of `compare` and a spider
+    chart. A model with no value on an axis has a gap there, never a 0.
+  - **Serve** and **History** show which project uses which model.
+  - One memory bar with a scale, and charts in History.
+
+### Changed
+- Models with the `gemma4` architecture are planned, from GGUF and safetensors: shared KV layers take
+  no KV memory (ADR 0016).
+- Per-layer embedding tables count as RAM and not as GPU memory, as llama.cpp loads them. They
+  no longer count as parameters.
+- The speed estimates for M5 Pro, Max and Ultra are higher, and those for mixture-of-experts models
+  are lower, both fitted to published results (ADR 0036).
+
+### Fixed
+- `tui`: SIGTERM, SIGHUP or a closed terminal end it within a second. It gives the terminal back and
+  leaves no `bench` or `test` runtime behind.
+
+## [0.4.0] - 2026-12-22
+
+loadmaster grows from "does this model fit and how do I launch it" into the layer that
+manages local models day to day: it gets the files, serves several models under load, and
+measures what they really use. Everything below is tested end to end against fake backends
+(a fake Hub, a fake Ollama registry, a fake runtime). `up`, its output and its stop also ran
+with llama-server on Apple Silicon. None of it is validated under real load on a GPU yet.
+
+### Changes that affect scripts and clients
+- `status`: the text output has new sections after the model table (`GROUP`, `TRAFFIC`,
+  `MEMORY`, `RESOURCES`, `QUEUE`). A script that reads the text to the end must stop at the first
+  blank line, or use `--json`. In `status --json` and `/loadmaster/status` each model gains
+  `traffic`, `memory`, `resources`, `queue`, `group` and `slots`; no field was removed or renamed.
+- The proxy holds a request that needs a load, a free slot or a swap in a queue, for up to
+  `proxy.queue_timeout_s` (default: `load_timeout_s`). Then it answers 503 with what the
+  request waited for and a `Retry-After` header. A client with a short timeout of its own
+  now sees that timeout where it saw a fast 503 before.
+- The proxy answers 400 `context_length_exceeded` for a prompt that is longer than the
+  model's context, where the runtime truncated or refused it before. The estimate is 4
+  bytes per token. `context_fit = "off"` under `[proxy]` in `models.lock` turns the check
+  off.
+- `scan` lists every Ollama tag, also when two tags share one model file. `scan --json` can
+  have more entries than before: the second tag has `same_file_as` and `size_bytes` 0, so a
+  sum of the sizes stays right.
+- `plan` accepts more than one model. `plan A B`, an error before, now plans the set; its
+  `--json` is `{"result": "fits" | "cannot_fit", "set": {...}}`, and the exit code is 1 when
+  the set does not fit.
+- `/metrics` has new families (traffic, resources, queue). The families of 0.3.0 are
+  byte-identical for the same events.
+- `models.lock` has new optional keys: `queue_timeout_s` and `context_fit` under `[proxy]`,
+  `parallel` per model, and `[[group]]`. A 0.3.0 lockfile loads unchanged.
+- `up` gives a running response at most 5 seconds after SIGTERM or `down`, then cuts it. Before,
+  it waited without a limit. Requests in the queue get a 503 `shutting_down`.
+- `up` prints more on stderr: a start block, then lines for events. The first line still starts
+  with `loadmaster: serving N models on http://...`, but the budget and the log directory moved
+  to lines of their own. A script that reads stderr can use `up --quiet`.
+- `POST /loadmaster/shutdown` also answers `in_flight` and `grace_s`, and `down` prints how many
+  responses the server waits for.
+- `bench --json` gives times and speeds with one decimal.
+- New files: the state database `~/.loadmaster/state.db` (`$LOADMASTER_STATE_DB` or
+  `--state-db` moves it) and bench logs in `~/.loadmaster/bench/`.
+
+### Added (measure)
+- `loadmaster bench <model>`: starts the planned llama-server command once per context size
+  (two or more), sends a fixed, checked-in prompt set, and prints load time, time to first
+  token, prompt tok/s and generation tok/s next to the `plan` estimate. `--json`, `--repeat`,
+  `--no-store`. Results go to the state database by prompt id (ADR 0018, `docs/bench.md`).
+- Live traffic per model: requests in flight, live generation tok/s (over the last 5
+  seconds), last and average speed, time to first token and token totals, read from a copy
+  of each response as the proxy forwards it. In `status` (`TRAFFIC`), `status --json`,
+  `/loadmaster/status` and ten new `/metrics` families (ADR 0019).
+- Measured resources per loaded model: memory and CPU of the runtime's process tree
+  (`/proc` on Linux, `ps` on macOS), GPU memory and GPU use from NVML, next to the planned
+  footprint, with a total and the machine split into the models and other processes. In
+  `status` (`MEMORY`, `RESOURCES`), the status JSON and `/metrics`. A number that the platform cannot
+  give is `unknown` (`null` in JSON), never a guess (ADR 0020). Windows has no per-process
+  numbers: `up` and `status` say so.
+- `status`: a `MEMORY` section with a bar of the machine, or of each NVIDIA GPU, divided into
+  the loaded models, other processes and free memory, and a row per part. It names the budget
+  and what is left of it by plan. `up` prints the split after a load and an unload, and the
+  live line has the memory of each model. The status JSON has the same numbers in `memory`,
+  and the GPU memory of a model per GPU in `resources.gpu_memory` (ADR 0020).
+- `loadmaster history [MODEL] [--since] [--until] [--json] [--samples]`: usage (time loaded,
+  loads, evictions, requests, tokens) and a resource fingerprint (peak and mean memory, CPU
+  and GPU, load time, speed, and the measured peak against the plan) per model and in
+  total. `up` records it every 10 seconds; it survives a restart. Samples are kept 24
+  hours, hourly totals and events 90 days (ADR 0021, `docs/history.md`).
+- A state database for measured numbers, in the new `loadmaster-state` crate: one SQLite
+  file in WAL mode with numbered migrations. It holds names, counts, sizes and times, and
+  no prompt text or model output (ADR 0017).
+
+### Added (get and keep model files)
+- `loadmaster pull hf://org/repo`: lists every GGUF quant with size, fit on this machine,
+  estimated tok/s, the recommended one and the ones on disk, then asks which to download.
+  `--list` only lists; `--quant`, a file name or `--yes` download with no question;
+  `--all-repos` covers every GGUF repo of the base model. Files go into the Hugging Face
+  hub cache in its own layout, with resume, a sha256 check, every part of a split model and
+  the projector (ADR 0022, `docs/pull.md`).
+- `loadmaster pull ollama://name[:tag]`: the same from the Ollama registry, into Ollama's
+  own store, with no daemon. A name with no tag lists the tags. A model that stock
+  llama-server cannot load is reported, and confirmed, before the download (ADR 0023).
+- `loadmaster plan ollama://name:tag`: plans from the registry with no download, and notes
+  what Ollama's template and parameter layers do that llama-server does not.
+- `loadmaster gc`: finds model files with the same sha256 in more than one store (HF cache,
+  Ollama, LM Studio, `--path` directories) and the bytes each extra copy wastes. `--link`
+  replaces extra copies with hard links, `--delete` removes them; both ask first. `--keep`,
+  `--json` (ADR 0024, `docs/lifecycle.md`).
+- `loadmaster outdated [names]`: compares each `hf://` and `ollama://` model in
+  `models.lock` with its source by sha256, with no download, and shows a short diff when the
+  chat template changed with the file. Exit 0 unchanged, 1 changed, 3 when a check failed.
+  `--json` (ADR 0025, `docs/lockfile.md`).
+
+### Added (serve under load)
+- A request queue in the supervisor: every request takes its turn in arrival order, a swap
+  starts only when the outgoing model has no request in flight, and a request past
+  `proxy.queue_timeout_s` gets a 503 that says what it waited for. Queue depth and wait
+  times are in `status` (`QUEUE`), the status JSON and `/metrics` (ADR 0026).
+- `plan --parallel N|auto`: N llama-server slots, each with the full context; `auto` takes
+  the most that fit with the same context, KV type and placement. The KV cache counts once
+  per slot, `models.lock` records `parallel`, and `up` starts the runtime with it (ADR 0027).
+- Context fit at request time: a prompt over the model's context goes to a larger-context
+  entry of the same model, or gets a 400 that names the prompt size, the loaded context and
+  the largest context that fits this machine. `proxy.context_fit` is `route` (default),
+  `reject` or `off` (ADR 0028).
+- `plan A B ...`: one combined budget for models that stay in memory together, with the
+  context, KV type, layers and GPU of each, on one GPU, several, or unified memory. A set
+  that does not fit gets alternatives: a shorter context, a smaller quant, or `--offload`.
+  `--group NAME` writes the set to `models.lock` (ADR 0029, `docs/co-residency.md`).
+- `up --group NAME`: loads every model of the group and keeps them loaded together. They do
+  not evict each other or unload when idle; a request for another model still works, and
+  the group returns after it. `status` shows the group and which members are ready.
+- `up` says what it is doing. At the start: the address, each model with its context and
+  planned memory, and a `curl` line to try. Then one line per event: a load and its reason,
+  ready, a request that waits and for what, a finished response with its speed, an eviction,
+  a crash, a refused request. On a terminal a live line under them shows the current state.
+  Output that nobody reads never holds up a request. `--quiet` keeps the address, warnings
+  and errors (ADR 0030).
+- `up` says how it stops: how many responses it waits for, how much time they have left, and
+  that a second Ctrl-C stops at once (ADR 0031, `docs/stop.md`).
+
+### Added (one screen)
+- `loadmaster tui`: one screen to manage local models (ADR 0033, `docs/tui.md`). Hardware
+  meters on top, six screens below, and every number from the code behind the command of the
+  same name. Downloads, `bench`, hashing and checks run in the background with their progress,
+  can be stopped, and quitting asks first.
+  - **Models**: every scanned model planned at the context (`←→`), runtime (`r`) and GPUs (`g`)
+    of your choice, with its footprint against the budget. Add it to `models.lock`, copy or
+    print its command, measure it with `bench` next to the estimate, or mark several, plan
+    them together and save them as a group.
+  - **Served**: the server, live. Each model's state, tok/s, time to first token, requests in
+    flight and waiting, CPU, GPU and memory against the plan; the memory bar; and the events
+    in the words of `up`. Start it (with a group), load, unload, stop, or stop at once.
+  - **Hub**: the `suggest` search, the quants of a repo or of an `ollama://` name with their
+    fit, and the download, after a question that shows the size and the free disk space.
+  - **Layers**: every layer on a GPU or the CPU; `+`/`−` and `[`/`]` move layers and MoE experts,
+    and memory, speed and the command follow.
+  - **History**: use and fingerprint per model and in total. **Upkeep**: models that changed
+    upstream, and duplicate files to link or delete, only the ones you choose.
+- `GET /loadmaster/events`: what the server does, one JSON object per event, with `?after=N` and
+  `?follow=true`. It never has prompt or response text (ADR 0034).
+- `loadmaster-plan`: `PlanRequest::placement` evaluates a given `-ngl`/`--n-cpu-moe`
+  instead of searching for one.
+- `report --from-log` reads `offloaded N/M layers to GPU`.
+
+### Changed
+- The minimum Rust version is 1.89, which `rusqlite` already needed. The CI job for it now
+  really builds with that version.
+- `proxy.rs` and `metrics.rs` in `loadmaster-serve` are now `proxy/` (precheck, admit,
+  observe) and `metrics/` (one source per kind of number). The `status` text is built from
+  one file per section.
+- `report` and `bench` share the function that starts a runtime.
+- A backend that crashes counts as unloaded until its restart is ready.
+- README: a section per new capability with a real command and its output. A test checks
+  every command and flag that the docs name against the help text.
+- Packaging: the PKGBUILD is at 0.4.0, the Docker image ships `lm`, and the systemd unit
+  and the Dockerfile document where the state database is kept.
+
+### Fixed
+- `up`: Ctrl-C while a response ran could take 30 seconds and more, and a second Ctrl-C did
+  nothing. Now a running response gets 5 seconds and can really finish, because the runtime no
+  longer gets the terminal's Ctrl-C. Then it is cut. All runtimes stop at the same time, with
+  SIGKILL after 3 seconds, and a second Ctrl-C kills them at once (ADR 0031).
+- `up`: a closed terminal (SIGHUP) stops the runtimes too, and a runtime started by a wrapper
+  script is stopped with its children.
+- `up`: Ctrl-C no longer restarts a runtime that ended because of the same Ctrl-C.
+- On Windows, `gc` counts two hard links to one file as one file, as on Linux and macOS
+  (ADR 0032).
+- `-v` log lines have no colour codes when stderr is not a terminal.
+- `scan`: two Ollama tags on one model file were listed as one model, so the second tag did
+  not resolve by name in `plan`, `add` and `outdated`.
+- `Cargo.lock`: `serde_json` 1.0.157 (RUSTSEC-2026-0649, -0650, -0659) and `url` 2.5.9
+  (RUSTSEC-2026-0592), `rustix` 1.1.6 (RUSTSEC-2026-0486), and `serde` 1.0.230 and
+  `pin-project-lite` 0.2.19 in place of yanked versions. This matters for the release
+  binaries; `cargo install` resolves its own.
+
+### Known limits
+- The memory budget of several models loaded together is not validated: the headroom
+  covers the driver and one CUDA context, but each model is a process with its own
+  (`plan` prints this warning; ADR 0029).
+
 ## [0.3.0] - 2026-11-06
 
 ### Added (planning without the hardware)

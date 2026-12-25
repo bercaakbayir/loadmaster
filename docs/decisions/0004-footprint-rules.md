@@ -14,6 +14,11 @@ loadmaster follows llama.cpp, because the goal is to predict what `llama-server`
   `N > n_layer`; observed runs at `-ngl 1, 8, 16` on llama.cpp build 11669 disproved it.)
 - Token embeddings (`token_embd*`) always stay on the CPU, whatever `-ngl` is. (§7 says
   "unless -ngl covers all layers"; observed `CPU_Mapped` 266 MiB at every `-ngl`.)
+- Per-layer embedding tables (`per_layer_token_embd*`: Gemma 3n, Gemma 4 E2B, Qwen4) also stay
+  on the CPU: llama.cpp makes them an input tensor, and always keeps the input layer there.
+  (Amended 2026-12-24, from `load_tensors` in src/llama-model.cpp at 38eff130; before, they
+  counted as GPU memory.) They count in full as host memory. This is an upper bound: llama.cpp
+  reads some tables over 4 GiB from the file on demand (`TENSOR_READ_LAZY`).
 - A tied output head (no `output.weight`) is loaded as a second copy of `token_embd` on the
   output device, so its bytes count on the GPU.
 - `--n-cpu-moe k` keeps the routed-expert tensors (`*_exps*`) of layers `0..k` on the CPU.
@@ -29,7 +34,8 @@ Metal) weights and KV match to within 0.3 MiB on both devices, at `-ngl` 0, 1, 8
 
 - **KV**: per layer `(row(K) + row(V)) × cells`, with ggml row sizes (q8_0 = 34 B per 32,
   q4_0 = 18 B per 32). `cells` = ctx padded to 256. Sliding-window layers use
-  `min(cells, pad256(window × n_seq + n_ubatch))`, as llama.cpp's `size_swa`.
+  `min(cells, pad256(window + n_ubatch))`, as llama.cpp's `size_swa`. Every parallel slot
+  holds its own cells (ADR 0027).
   MLA layers store K = `kv_lora_rank + rope_dim` and V = `kv_lora_rank`. This is
   conservative if the runtime keeps V as a view of K; validation decides.
 - **Compute buffer**: uses `n_ubatch` (default 512), not `n_batch`, because llama.cpp sizes

@@ -60,6 +60,10 @@ pub struct LoadLog {
     /// `build N (commit)` when the trace-level line is present.
     pub build: Option<String>,
     pub outcome: Option<Outcome>,
+    /// `offloaded 12/25 layers to GPU`: layer slots on the GPU (the output head counts as
+    /// one) and the total.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offloaded: Option<(u32, u32)>,
 }
 
 /// `   CUDA0 model buffer size =  4455.35 MiB` after the `func:` prefix.
@@ -106,6 +110,13 @@ pub fn parse(log: &str) -> LoadLog {
                 .and_then(|n| n.trim().parse().ok());
         } else if let Some(p) = rest.strip_prefix("projector:") {
             out.projector = Some(p.trim().to_owned());
+        } else if let Some(o) = rest
+            .strip_prefix("offloaded ")
+            .and_then(|o| o.strip_suffix(" layers to GPU"))
+            && let Some((a, b)) = o.split_once('/')
+            && let (Ok(a), Ok(b)) = (a.parse(), b.parse())
+        {
+            out.offloaded = Some((a, b));
         } else if let Some(b) = rest.strip_prefix("build ") {
             // `build 6700 (abc1234) with cc ... for ...`
             out.build = b.split(" with ").next().map(str::to_owned);
@@ -163,6 +174,12 @@ impl LoadLog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offloaded_layers() {
+        let l = parse("0.00.235.242 I load_tensors: offloaded 12/25 layers to GPU\n");
+        assert_eq!(l.offloaded, Some((12, 25)));
+    }
 
     fn fixture(name: &str) -> LoadLog {
         let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/llama-log/");

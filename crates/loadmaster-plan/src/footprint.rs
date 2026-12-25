@@ -98,7 +98,9 @@ pub struct Headroom {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Config {
+    /// The context of one sequence (one llama-server slot).
     pub ctx: u32,
+    /// Sequences decoded in parallel: llama-server's slot count (ADR 0027).
     pub n_seq: u32,
     pub n_ubatch: u32,
     pub kv: KvType,
@@ -149,23 +151,55 @@ impl Footprint {
     }
 }
 
-/// KV cells a layer allocates. Sliding-window layers hold the window plus one ubatch
-/// (llama.cpp `size_swa`), never more than the full context.
+/// KV cells a layer allocates for one sequence. Sliding-window layers hold the window plus
+/// one ubatch (llama.cpp `size_swa`), never more than the full context. Each parallel
+/// sequence has its own cells: see [`Config::n_seq`] and [`kv_cells_all`].
 pub fn kv_cells(cfg: &Config, layer: &Layer, window: Option<u32>) -> u64 {
     let full = u64::from(cfg.ctx.next_multiple_of(KV_PAD));
     match (layer.swa, window) {
         (true, Some(w)) => {
-            let swa = (u64::from(w) * u64::from(cfg.n_seq) + u64::from(cfg.n_ubatch))
-                .next_multiple_of(u64::from(KV_PAD));
+            let swa = (u64::from(w) + u64::from(cfg.n_ubatch)).next_multiple_of(u64::from(KV_PAD));
             swa.min(full)
         }
         _ => full,
     }
 }
 
-/// Bytes per KV cell for one layer, or `None` when the row width is not a whole number
-/// of blocks for a quantised cache type.
+/// KV cells a layer allocates for every parallel sequence (ADR 0027). llama.cpp keeps one
+/// stream of cells per sequence when the cache is not unified: the K and V tensors are
+/// `kv_size x n_stream` rows, with `n_stream = n_seq_max` (`llama_kv_cache` constructor,
+/// src/llama-kv-cache.cpp at 20ec61bb), and each stream holds `n_ctx_seq = pad256(n_ctx /
+/// n_seq_max)` cells (`llama_context` constructor, src/llama-context.cpp at 20ec61bb).
+pub fn kv_cells_all(cfg: &Config, layer: &Layer, window: Option<u32>) -> u64 {
+    kv_cells(cfg, layer, window) * u64::from(cfg.n_seq.max(1))
+}
+
+/// The cells the compute buffer's masks and K/V views span: the padded context of every
+/// parallel sequence. For one sequence this is the padded context. For more it is an upper
+/// bound that no measurement backs yet (ADR 0027).
+fn compute_ctx(cfg: &Config) -> u64 {
+    u64::from(cfg.ctx.next_multiple_of(KV_PAD)) * u64::from(cfg.n_seq.max(1))
+}
+
+/// Appended to a compute buffer's detail when it covers more than one slot.
+fn slots_note(cfg: &Config) -> String {
+    match cfg.n_seq {
+        0 | 1 => String::new(),
+        n => format!("; ctx is all {n} slots"),
+    }
+}
+
+/// Bytes per KV cell that one layer allocates, or `None` when the row width is not a whole
+/// number of blocks for a quantised cache type. A layer that shares the cache of another
+/// allocates nothing (`llama_kv_cache` constructor skips layers without `has_kv`,
+/// src/llama-kv-cache.cpp at 38eff130).
 pub fn kv_bytes_per_cell(kv: KvType, layer: &Layer) -> Option<u64> {
+    let read = kv_read_per_cell(kv, layer)?;
+    Some(if layer.kv_shared { 0 } else { read })
+}
+
+/// Bytes per KV cell that one layer reads, from its own cache or from a shared one.
+pub fn kv_read_per_cell(kv: KvType, layer: &Layer) -> Option<u64> {
     Some(kv.row_bytes(layer.k_dim.into())? + kv.row_bytes(layer.v_dim.into())?)
 }
 
@@ -194,7 +228,8 @@ pub fn kv_type_valid(model: &ModelInfo, kv: KvType) -> bool {
 /// - without: `32 MiB + n_ubatch x ctx x (4 B x n_head + 4 B)` (f32 scores and mask).
 pub fn compute_buffer(model: &ModelInfo, cfg: &Config) -> Term {
     let ub = u64::from(cfg.n_ubatch);
-    let ctx = u64::from(cfg.ctx.next_multiple_of(KV_PAD));
+    let ctx = compute_ctx(cfg);
+    let slots = slots_note(cfg);
     let (k, v) = kv_width(model);
     let q = u64::from(model.n_head) * u64::from(model.head_dim);
     let embd = u64::from(model.n_embd);
@@ -219,7 +254,7 @@ pub fn compute_buffer(model: &ModelInfo, cfg: &Config) -> Term {
             key: "compute",
             bytes: COMPUTE_BASE + mask + peak,
             detail: format!(
-                "16 MiB + mask 2 B x n_ubatch {ub} x ctx {ctx} + peak of {which}; flash attention"
+                "16 MiB + mask 2 B x n_ubatch {ub} x ctx {ctx} + peak of {which}; flash attention{slots}"
             ),
         }
     } else {
@@ -228,7 +263,7 @@ pub fn compute_buffer(model: &ModelInfo, cfg: &Config) -> Term {
             key: "compute",
             bytes: COMPUTE_BASE_NO_FA + scores,
             detail: format!(
-                "32 MiB + f32 scores and mask n_ubatch {ub} x ctx {ctx} x (4 B x n_head {} + 4 B)",
+                "32 MiB + f32 scores and mask n_ubatch {ub} x ctx {ctx} x (4 B x n_head {} + 4 B){slots}",
                 model.n_head
             ),
         }
@@ -241,13 +276,14 @@ pub fn compute_buffer(model: &ModelInfo, cfg: &Config) -> Term {
 pub fn host_compute_buffer(model: &ModelInfo, cfg: &Config, all_layers_on_gpu: bool) -> Term {
     if all_layers_on_gpu {
         let ub = u64::from(cfg.n_ubatch);
-        let ctx = u64::from(cfg.ctx.next_multiple_of(KV_PAD));
+        let ctx = compute_ctx(cfg);
         Term {
             key: "compute_cpu",
             bytes: 2 * ub * ctx + 16 * ub * u64::from(model.n_embd),
             detail: format!(
-                "mask 2 B x n_ubatch {ub} x ctx {ctx} + 16 B x n_ubatch x n_embd {}",
-                model.n_embd
+                "mask 2 B x n_ubatch {ub} x ctx {ctx} + 16 B x n_ubatch x n_embd {}{}",
+                model.n_embd,
+                slots_note(cfg)
             ),
         }
     } else {
@@ -322,7 +358,7 @@ fn projector_terms(model: &ModelInfo) -> Vec<Term> {
 pub fn footprint(model: &ModelInfo, placement: Placement, cfg: &Config) -> Option<Footprint> {
     let n_layer = model.n_layer;
     let mut w_gpu = 0u64;
-    let mut w_cpu = model.embd_bytes;
+    let mut w_cpu = model.embd_bytes + model.lookup_bytes;
     let mut experts_cpu = 0u64;
     let mut kv_gpu = 0u64;
     let mut kv_cpu = 0u64;
@@ -330,7 +366,7 @@ pub fn footprint(model: &ModelInfo, placement: Placement, cfg: &Config) -> Optio
     let mut gpu_layers = 0u32;
     for (il, layer) in (0u32..).zip(&model.layers) {
         let kv = if model.has_kv_cache() {
-            kv_bytes_per_cell(cfg.kv, layer)? * kv_cells(cfg, layer, model.swa_window)
+            kv_bytes_per_cell(cfg.kv, layer)? * kv_cells_all(cfg, layer, model.swa_window)
         } else {
             0
         };
@@ -390,7 +426,11 @@ pub fn footprint(model: &ModelInfo, placement: Placement, cfg: &Config) -> Optio
     } else if gpu_layers > 0 {
         weights_detail += "; output head on CPU";
     }
-    weights_detail += &format!("; token embeddings {} stay on CPU", gib(model.embd_bytes));
+    weights_detail += &format!("; token embeddings {}", gib(model.embd_bytes));
+    if model.lookup_bytes > 0 {
+        weights_detail += &format!(" and per-layer embeddings {}", gib(model.lookup_bytes));
+    }
+    weights_detail += " stay on CPU";
 
     let mut gpu = vec![
         Term {
@@ -510,7 +550,12 @@ pub fn footprint(model: &ModelInfo, placement: Placement, cfg: &Config) -> Optio
         key: "weights_cpu",
         bytes: w_cpu,
         detail: format!(
-            "token embeddings{}{}{}",
+            "token embeddings{}{}{}{}",
+            if model.lookup_bytes > 0 {
+                " + per-layer embeddings"
+            } else {
+                ""
+            },
             if gpu_layers < n_layer {
                 format!(" + {} layers", n_layer - gpu_layers)
             } else {
@@ -580,13 +625,24 @@ fn kv_detail(model: &ModelInfo, cfg: &Config, gpu_layers: u32) -> String {
     let ty = cfg.kv.flag();
     let on_gpu = &model.layers[(model.n_layer - gpu_layers) as usize..];
     // Recurrent layers keep no KV cache: count the attention layers "8 of 32".
-    let gpu: Vec<&Layer> = on_gpu.iter().filter(|l| !l.is_recurrent()).collect();
+    let shared = on_gpu.iter().filter(|l| l.kv_shared).count();
+    let gpu: Vec<&Layer> = on_gpu
+        .iter()
+        .filter(|l| !l.is_recurrent() && !l.kv_shared)
+        .collect();
+    let shared_note = match shared {
+        0 => String::new(),
+        n => format!("; {n} more layers share these caches"),
+    };
     let of = if gpu.len() < on_gpu.len() {
         format!(" of {}", on_gpu.len())
     } else {
         String::new()
     };
     let Some(&sample) = gpu.first() else {
+        if shared > 0 {
+            return format!("{ty}, {shared} layers on GPU share the caches of CPU layers");
+        }
         return format!("{ty}, no layers on GPU");
     };
     let width = |l: &Layer| format!("(K {} + V {})", l.k_dim, l.v_dim);
@@ -597,11 +653,16 @@ fn kv_detail(model: &ModelInfo, cfg: &Config, gpu_layers: u32) -> String {
         KvType::Fp8 => "1 B".to_owned(),
     };
     let swa = gpu.iter().filter(|l| l.swa).count();
+    // Each slot has its own cells (ADR 0027).
+    let slots = match cfg.n_seq {
+        0 | 1 => String::new(),
+        n => format!(" x {n} slots"),
+    };
     if swa > 0 {
         let swa_layer = gpu.iter().copied().find(|l| l.swa).unwrap_or(sample);
         let global_layer = gpu.iter().copied().find(|l| !l.swa).unwrap_or(sample);
         format!(
-            "{ty}: {} global layers x {} cells x {} + {swa} sliding-window layers x {} cells (window {}) x {}, x {elem}",
+            "{ty}: {} global layers x {} cells x {} + {swa} sliding-window layers x {} cells (window {}) x {}, x {elem}{slots}{shared_note}",
             gpu.len() - swa,
             kv_cells(cfg, global_layer, model.swa_window),
             width(global_layer),
@@ -611,7 +672,7 @@ fn kv_detail(model: &ModelInfo, cfg: &Config, gpu_layers: u32) -> String {
         )
     } else {
         format!(
-            "{ty}: {}{of} layers x {} cells x {}{} x {elem}",
+            "{ty}: {}{of} layers x {} cells x {}{} x {elem}{slots}{shared_note}",
             gpu.len(),
             kv_cells(cfg, sample, model.swa_window),
             width(sample),
@@ -659,6 +720,7 @@ mod tests {
             k_dim: k,
             v_dim: v,
             swa,
+            kv_shared: false,
             recurrent_bytes: 0,
         }
     }

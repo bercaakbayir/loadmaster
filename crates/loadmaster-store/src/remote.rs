@@ -3,11 +3,13 @@
 //! by two small ranges, and small JSON files whole. Everything fetched is cached under the
 //! directory the caller gives, and that directory is the only place this module writes.
 
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use loadmaster_model::gguf::{Error as GgufError, Gguf};
+use loadmaster_model::gguf::{Error as GgufError, Gguf, sparse};
 use loadmaster_model::safetensors::{self, HfParts, StHeader};
 use loadmaster_model::{Mmproj, ModelInfo, Source, mmproj_candidates, split_part_names};
 use serde::{Deserialize, Serialize};
@@ -21,18 +23,20 @@ const GGUF_LIMIT: u64 = 256 << 20;
 const ST_HEADER_LIMIT: u64 = 100 << 20;
 /// How long a branch's file list is trusted; a commit hash never changes.
 const TREE_TTL: Duration = Duration::from_secs(24 * 3600);
+/// The cached file list. `2`: the list carries hashes, which older caches lack.
+const TREE_FILE: &str = ".tree2.json";
 /// How long a search's results are reused.
 const SEARCH_TTL: Duration = Duration::from_secs(3600);
 /// Fields `GET /api/models` returns per model; with `expand[]` it returns only these
-/// and `id` (checked against the live API, 2026-10-20; ADR 0014).
-const SEARCH_EXPAND: [&str; 9] = [
+/// and `id` (checked against the live API, 2026-10-20; ADR 0014). Not `gguf`: it has the chat
+/// template of every model, which makes the answer 20 times larger.
+const SEARCH_EXPAND: [&str; 8] = [
     "downloads",
     "trendingScore",
     "createdAt",
     "tags",
     "pipeline_tag",
     "baseModels",
-    "gguf",
     "safetensors",
     "gated",
 ];
@@ -74,6 +78,32 @@ pub enum Error {
 pub struct RemoteFile {
     pub path: String,
     pub size: u64,
+    /// The content's sha256, for files stored in LFS (every real model file).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    /// The git blob id; the Hub's ETag for files not in LFS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oid: Option<String>,
+}
+
+impl RemoteFile {
+    pub fn new(path: impl Into<String>, size: u64) -> Self {
+        RemoteFile {
+            path: path.into(),
+            size,
+            sha256: None,
+            oid: None,
+        }
+    }
+}
+
+/// What the Hub says about a repo at a revision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoInfo {
+    /// The commit the revision points at.
+    pub commit: String,
+    /// The model this repo quantizes, when its tags record one.
+    pub base: Option<String>,
 }
 
 /// `hf://org/repo[@rev][/path/in/repo]`.
@@ -113,6 +143,16 @@ pub struct Search {
     /// `trendingScore`, `downloads` or `createdAt`, always descending.
     pub sort: &'static str,
     pub limit: u32,
+}
+
+/// One page of a search.
+#[derive(Debug, Clone)]
+pub struct Page {
+    pub models: Vec<HubModel>,
+    /// The address of the page after it.
+    pub next: Option<String>,
+    /// How long ago the Hub gave it.
+    pub age: Duration,
 }
 
 /// One search result: what the listing says about a repo, before any file is read.
@@ -196,12 +236,17 @@ impl HubModel {
     }
 }
 
+#[derive(Clone)]
 pub struct Hub {
     http: reqwest::blocking::Client,
+    /// For model files: no total timeout, a download takes as long as it takes.
+    download: reqwest::blocking::Client,
     endpoint: String,
     token: Option<String>,
     cache: PathBuf,
     offline: bool,
+    /// Where the tensor table was in files with this vocabulary.
+    tables: Arc<Mutex<HashMap<sparse::Vocabulary, u64>>>,
 }
 
 impl Hub {
@@ -213,10 +258,17 @@ impl Hub {
                 .user_agent(concat!("loadmaster/", env!("CARGO_PKG_VERSION")))
                 .build()
                 .expect("default client"),
+            download: reqwest::blocking::Client::builder()
+                .timeout(None)
+                .connect_timeout(Duration::from_secs(30))
+                .user_agent(concat!("loadmaster/", env!("CARGO_PKG_VERSION")))
+                .build()
+                .expect("default client"),
             endpoint: endpoint.trim_end_matches('/').to_owned(),
             token,
             cache,
             offline,
+            tables: Arc::default(),
         }
     }
 
@@ -267,12 +319,27 @@ impl Hub {
         url: &str,
         range: Option<(u64, u64)>,
     ) -> Result<reqwest::blocking::Response, Error> {
-        let mut req = self.http.get(url);
-        if let Some(t) = &self.token {
+        self.send(
+            &self.http,
+            url,
+            range.map(|(a, b)| format!("bytes={a}-{b}")),
+            self.token.as_deref(),
+        )
+    }
+
+    fn send(
+        &self,
+        client: &reqwest::blocking::Client,
+        url: &str,
+        range: Option<String>,
+        token: Option<&str>,
+    ) -> Result<reqwest::blocking::Response, Error> {
+        let mut req = client.get(url);
+        if let Some(t) = token {
             req = req.bearer_auth(t);
         }
-        if let Some((a, b)) = range {
-            req = req.header(reqwest::header::RANGE, format!("bytes={a}-{b}"));
+        if let Some(r) = range {
+            req = req.header(reqwest::header::RANGE, r);
         }
         let resp = req.send().map_err(|e| Error::Http {
             url: url.to_owned(),
@@ -304,13 +371,82 @@ impl Hub {
         Ok(out)
     }
 
-    fn file_url(&self, repo: &str, rev: &str, path: &str) -> String {
+    /// Make `have`, the start of `url`, `n` bytes long, or as long as the file.
+    fn go_on(&self, url: &str, have: &mut Vec<u8>, n: u64) -> Result<(), Error> {
+        let resp = self.get(url, Some((have.len() as u64, n - 1)))?;
+        if resp.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+            have.clear();
+        }
+        let room = n - have.len() as u64;
+        let read = resp.take(room).read_to_end(have);
+        read.map(|_| ()).map_err(|e| Error::Http {
+            url: url.to_owned(),
+            reason: e.to_string(),
+        })
+    }
+
+    pub fn file_url(&self, repo: &str, rev: &str, path: &str) -> String {
         format!("{}/{repo}/resolve/{rev}/{path}", self.endpoint)
+    }
+
+    /// A file's bytes from `from` to its end, for a download. The flag says whether the
+    /// server honoured the range (`206`); when it did not, the body starts at byte 0.
+    pub(crate) fn stream(
+        &self,
+        repo: &str,
+        rev: &str,
+        path: &str,
+        from: u64,
+    ) -> Result<(reqwest::blocking::Response, bool), Error> {
+        let url = self.file_url(repo, rev, path);
+        let range = (from > 0).then(|| format!("bytes={from}-"));
+        let resp = self
+            .send(&self.download, &url, range, self.token.as_deref())
+            .map_err(|e| match e {
+                Error::Gated(_) => Error::Gated(format!("hf://{repo}")),
+                e => e,
+            })?;
+        let partial = resp.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+        Ok((resp, partial))
+    }
+
+    /// The commit a revision points at and the repo's base model, asked fresh each time:
+    /// a download pins the commit it starts from.
+    pub fn repo_info(&self, repo: &str, rev: &str) -> Result<RepoInfo, Error> {
+        if self.offline {
+            return Err(Error::Offline(format!("hf://{repo}@{rev}")));
+        }
+        let url = format!("{}/api/models/{repo}/revision/{rev}", self.endpoint);
+        let resp = self.get(&url, None).map_err(|e| match e {
+            Error::NotFound(_) => Error::NotFound(format!("hf://{repo}@{rev}")),
+            Error::Gated(_) => Error::Gated(format!("hf://{repo}")),
+            e => e,
+        })?;
+        let v: serde_json::Value = resp.json().map_err(|e| Error::Format {
+            url: url.clone(),
+            reason: e.to_string(),
+        })?;
+        let commit = v
+            .get("sha")
+            .and_then(|s| s.as_str())
+            .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or_else(|| Error::Format {
+                url,
+                reason: "no commit (`sha`) in the model info".into(),
+            })?
+            .to_owned();
+        let base = v.get("tags").and_then(|t| t.as_array()).and_then(|tags| {
+            tags.iter()
+                .filter_map(|t| t.as_str())
+                .find_map(|t| t.strip_prefix("base_model:quantized:"))
+                .map(str::to_owned)
+        });
+        Ok(RepoInfo { commit, base })
     }
 
     /// Every file in the repo, sub-directories included.
     pub fn list(&self, repo: &str, rev: &str) -> Result<Vec<RemoteFile>, Error> {
-        let cached = self.cache_path(repo, rev, ".tree.json");
+        let cached = self.cache_path(repo, rev, TREE_FILE);
         let ttl = if self.offline { None } else { Self::ttl(rev) };
         if let Some(bytes) = Self::read_cache(&cached, ttl)
             && let Ok(files) = serde_json::from_slice(&bytes)
@@ -327,6 +463,14 @@ impl Hub {
             path: String,
             #[serde(default)]
             size: u64,
+            #[serde(default)]
+            oid: Option<String>,
+            #[serde(default)]
+            lfs: Option<Lfs>,
+        }
+        #[derive(Deserialize)]
+        struct Lfs {
+            oid: String,
         }
         let mut url = Some(format!(
             "{}/api/models/{repo}/tree/{rev}?recursive=true",
@@ -340,11 +484,7 @@ impl Hub {
                 e => e,
             })?;
             // The tree API pages with `Link: <...>; rel="next"`.
-            url = resp
-                .headers()
-                .get(reqwest::header::LINK)
-                .and_then(|v| v.to_str().ok())
-                .and_then(next_link);
+            url = link_to_next(&resp);
             let page: Vec<Entry> = resp.json().map_err(|e| Error::Format {
                 url: u.clone(),
                 reason: e.to_string(),
@@ -355,6 +495,8 @@ impl Hub {
                     .map(|e| RemoteFile {
                         path: e.path,
                         size: e.size,
+                        sha256: e.lfs.map(|l| l.oid),
+                        oid: e.oid,
                     }),
             );
         }
@@ -364,9 +506,8 @@ impl Hub {
         Ok(files)
     }
 
-    /// Search the Hub's model listing. Results are cached for an hour, and any cached
-    /// result is used with `--offline`.
-    pub fn search(&self, q: &Search) -> Result<Vec<HubModel>, Error> {
+    /// The address of the first page of a search.
+    fn search_url(&self, q: &Search) -> Result<reqwest::Url, Error> {
         let mut params: Vec<(&str, String)> =
             q.filters.iter().map(|f| ("filter", f.clone())).collect();
         if let Some(t) = &q.text {
@@ -376,36 +517,49 @@ impl Hub {
         params.push(("limit", q.limit.to_string()));
         params.extend(SEARCH_EXPAND.iter().map(|e| ("expand[]", (*e).to_owned())));
         let base = format!("{}/api/models", self.endpoint);
-        let url = reqwest::Url::parse_with_params(&base, &params).map_err(|e| Error::Http {
+        reqwest::Url::parse_with_params(&base, &params).map_err(|e| Error::Http {
             url: base.clone(),
             reason: e.to_string(),
-        })?;
+        })
+    }
+
+    /// Search the Hub's model listing: its first page. Results are cached for an hour, and any
+    /// cached result is used with `--offline`.
+    pub fn search(&self, q: &Search) -> Result<Page, Error> {
+        self.search_page(self.search_url(q)?.as_str())
+    }
+
+    /// The page of a search at `url`, which is [`Page::next`] of the page before it.
+    pub fn search_page(&self, url: &str) -> Result<Page, Error> {
         // FNV-1a of the query: a short, stable file name (the query itself is too long).
         let key = url
-            .query()
-            .unwrap_or_default()
+            .split_once('?')
+            .map_or("", |(_, query)| query)
             .bytes()
             .fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
                 (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
             });
         let cached = self.cache.join(".search").join(format!("{key:016x}.json"));
+        let next_file = cached.with_extension("next");
         let ttl = if self.offline { None } else { Some(SEARCH_TTL) };
-        let body = match Self::read_cache(&cached, ttl) {
-            Some(b) => b,
+        let (body, next) = match Self::read_cache(&cached, ttl) {
+            Some(b) => {
+                let next = std::fs::read_to_string(&next_file).unwrap_or_default();
+                (b, Some(next).filter(|n| !n.is_empty()))
+            }
             None if self.offline => {
-                return Err(Error::Offline(format!(
-                    "search {}",
-                    q.text.as_deref().unwrap_or("(popular models)")
-                )));
+                return Err(Error::Offline("a search of popular models".into()));
             }
             None => {
-                let resp = self.get(url.as_str(), None)?;
+                let resp = self.get(url, None)?;
+                let next = link_to_next(&resp);
                 let b = resp.bytes().map_err(|e| Error::Http {
-                    url: url.to_string(),
+                    url: url.to_owned(),
                     reason: e.to_string(),
                 })?;
+                Self::write_cache(&next_file, next.as_deref().unwrap_or("").as_bytes())?;
                 Self::write_cache(&cached, &b)?;
-                b.to_vec()
+                (b.to_vec(), next)
             }
         };
         let v: serde_json::Value = serde_json::from_slice(&body).map_err(|e| Error::Format {
@@ -416,12 +570,25 @@ impl Hub {
             url: url.to_string(),
             reason: "expected a JSON list of models".into(),
         })?;
-        Ok(list.iter().filter_map(HubModel::from_json).collect())
+        let at = std::fs::metadata(&cached).and_then(|m| m.modified()).ok();
+        Ok(Page {
+            models: list.iter().filter_map(HubModel::from_json).collect(),
+            next,
+            age: at.map_or(Duration::ZERO, |at| {
+                SystemTime::now().duration_since(at).unwrap_or_default()
+            }),
+        })
     }
 
     /// A GGUF file's header (metadata and tensor table), truncated to where tensor data
     /// starts. Returns the bytes; parse them with [`Gguf::parse_bytes`].
-    pub fn gguf_header(&self, repo: &str, rev: &str, path: &str) -> Result<Vec<u8>, Error> {
+    pub fn gguf_header(
+        &self,
+        repo: &str,
+        rev: &str,
+        path: &str,
+        size: u64,
+    ) -> Result<Vec<u8>, Error> {
         let cached = self.cache_path(repo, rev, &format!("{path}.header"));
         if let Some(bytes) = Self::read_cache(&cached, None) {
             return Ok(bytes);
@@ -429,11 +596,86 @@ impl Hub {
         if self.offline {
             return Err(Error::Offline(format!("hf://{repo}@{rev}/{path}")));
         }
-        let bytes = fetch_gguf_header(&self.file_url(repo, rev, path), |url, n| {
-            self.prefix(url, n)
-        })?;
+        let url = self.file_url(repo, rev, path);
+        let bytes = match self.sparse_header(&url, size)? {
+            Some(bytes) => bytes,
+            None => {
+                // Each read goes on where the last one ended.
+                let mut have = Vec::new();
+                fetch_gguf_header(&url, |url, n| {
+                    self.go_on(url, &mut have, n)?;
+                    Ok(have.clone())
+                })?
+            }
+        };
         Self::write_cache(&cached, &bytes)?;
         Ok(bytes)
+    }
+
+    /// The header of the GGUF file at `url` without its vocabulary: some 100 KB in place of 5 to
+    /// 16 MB. `None` when it must be read as a whole.
+    fn sparse_header(&self, url: &str, size: u64) -> Result<Option<Vec<u8>>, Error> {
+        if size == 0 {
+            return Ok(None);
+        }
+        // The Hub answers with the address of the file on its storage. The other reads go there,
+        // so only the first one asks the Hub.
+        let storage: Mutex<Option<reqwest::Url>> = Mutex::new(None);
+        let one = |(from, len): (u64, u64)| -> Result<Vec<u8>, Error> {
+            let at = storage.lock().expect("no panic with the lock").clone();
+            let range = format!("bytes={from}-{}", from + len - 1);
+            let resp = match at {
+                // The address carries its own permission: the token stays with the Hub.
+                Some(at) => self.send(&self.http, at.as_str(), Some(range), None)?,
+                None => {
+                    let resp = self.send(&self.http, url, Some(range), self.token.as_deref())?;
+                    if resp.url().host()
+                        != reqwest::Url::parse(url)
+                            .ok()
+                            .as_ref()
+                            .and_then(|u| u.host())
+                    {
+                        *storage.lock().expect("no panic with the lock") = Some(resp.url().clone());
+                    }
+                    resp
+                }
+            };
+            let whole = resp.status().as_u16() != 206;
+            let mut out = Vec::new();
+            // A server that ignores the range starts at the first byte.
+            let skip = if whole { from } else { 0 };
+            resp.take(skip + len)
+                .read_to_end(&mut out)
+                .map_err(|e| Error::Http {
+                    url: url.to_owned(),
+                    reason: e.to_string(),
+                })?;
+            Ok(out.split_off((skip as usize).min(out.len())))
+        };
+        let read = |ranges: &[(u64, u64)]| -> Result<Vec<Vec<u8>>, Error> {
+            if let [only] = ranges {
+                return Ok(vec![one(*only)?]);
+            }
+            std::thread::scope(|s| {
+                let running: Vec<_> = ranges.iter().map(|&r| s.spawn(move || one(r))).collect();
+                running
+                    .into_iter()
+                    .map(|r| r.join().expect("no panic in a read"))
+                    .collect()
+            })
+        };
+        let known = |v: &sparse::Vocabulary| {
+            let tables = self.tables.lock().expect("no panic with the lock");
+            tables.get(v).copied()
+        };
+        let Some(s) = sparse::read(size, read, known)? else {
+            return Ok(None);
+        };
+        if let Some(v) = s.vocabulary {
+            let mut tables = self.tables.lock().expect("no panic with the lock");
+            tables.insert(v, s.table);
+        }
+        Ok(Some(s.bytes))
     }
 
     /// A safetensors file's header: the 8-byte length and the JSON that follows.
@@ -524,7 +766,7 @@ impl Hub {
             });
         };
         let header = |path: &str, size: u64| -> Result<Gguf, Error> {
-            let bytes = self.gguf_header(repo, rev, path)?;
+            let bytes = self.gguf_header(repo, rev, path, size)?;
             let mut g = Gguf::parse_bytes(&bytes).map_err(loadmaster_model::Error::from)?;
             g.path = PathBuf::from(format!("hf://{repo}/{path}"));
             g.file_size = size;
@@ -673,6 +915,12 @@ impl Hub {
         };
         Ok(info)
     }
+}
+
+/// The address of the next page, from the `Link` header of this one.
+fn link_to_next(resp: &reqwest::blocking::Response) -> Option<String> {
+    let link = resp.headers().get(reqwest::header::LINK)?;
+    next_link(link.to_str().ok()?)
 }
 
 fn next_link(header: &str) -> Option<String> {

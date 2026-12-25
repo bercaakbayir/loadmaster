@@ -1,5 +1,6 @@
 //! `cargo xtask validate [--markdown]`: replay `validation/cases.toml` through the planner
-//! and compare with ground truth.
+//! and compare with ground truth, then the `[[model.speed]]` rows of
+//! `validation/observed.toml`: a measured speed must be inside the estimate's band.
 
 use std::path::Path;
 
@@ -168,6 +169,82 @@ pub fn run(root: &Path, markdown: bool) -> anyhow::Result<()> {
                 String::new()
             }
         );
+    }
+    speeds(root, markdown)
+}
+
+#[derive(Deserialize)]
+struct Observed {
+    model: Vec<ObservedModel>,
+}
+
+#[derive(Deserialize)]
+struct ObservedModel {
+    name: String,
+    sha256: String,
+    #[serde(default)]
+    speed: Vec<ObservedSpeed>,
+}
+
+/// Generation speeds that somebody measured, slowest and fastest.
+#[derive(Deserialize)]
+struct ObservedSpeed {
+    /// As for `--pretend`.
+    hardware: String,
+    ctx: u32,
+    tok_s: (f64, f64),
+}
+
+/// Fails when a measured speed is outside the band of the estimate.
+fn speeds(root: &Path, markdown: bool) -> anyhow::Result<()> {
+    let text = std::fs::read_to_string(root.join("validation/observed.toml"))?;
+    let file: Observed = toml::from_str(&text).context("validation/observed.toml")?;
+    let mut outside = 0;
+    if markdown {
+        println!("\n| model | hardware | ctx | measured tok/s | estimate | inside |");
+        println!("| --- | --- | ---: | ---: | --- | --- |");
+    } else {
+        println!();
+    }
+    for m in &file.model {
+        for s in &m.speed {
+            let header = root.join(format!("validation/headers/{}.gguf", m.sha256));
+            let (estimate, mark) = if let Ok(model) = ModelInfo::open(&header) {
+                let hw = loadmaster_hw::pretend(&s.hardware)?;
+                let req = PlanRequest {
+                    ctx: Some(s.ctx),
+                    ..PlanRequest::default()
+                };
+                let plan = loadmaster_plan::plan(&model, &hw, &hw.gpus[0], &req)
+                    .map_err(|e| anyhow::anyhow!("{} on {}: {e}", m.name, s.hardware))?;
+                let band = plan.speed.as_ref().and_then(|s| s.short());
+                let (lo, hi) = band.context("the plan has no speed estimate")?;
+                let x10 = |t: f64| (t * 10.0).round() as u32;
+                let ok = lo <= x10(s.tok_s.0) && x10(s.tok_s.1) <= hi;
+                outside += usize::from(!ok);
+                (
+                    loadmaster_plan::speed::band_text((lo, hi)),
+                    if ok { "yes" } else { "NO" },
+                )
+            } else {
+                ("no header".to_owned(), "-")
+            };
+            let (lo, hi) = s.tok_s;
+            if markdown {
+                println!(
+                    "| {} | {} | {} | {lo}-{hi} | {estimate} | {mark} |",
+                    m.name, s.hardware, s.ctx
+                );
+            } else {
+                println!(
+                    "{:<40} {:<14} ctx {:>6}  measured {lo}-{hi} tok/s  estimate {estimate}  inside {mark}",
+                    m.name, s.hardware, s.ctx
+                );
+            }
+        }
+    }
+    if outside > 0 {
+        bail!("{outside} measured speeds are outside the band of their estimate");
     }
     Ok(())
 }

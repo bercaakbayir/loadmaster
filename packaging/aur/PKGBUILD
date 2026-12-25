@@ -1,6 +1,6 @@
 # Maintainer: Berca Akbayir <berca@ratel.sh>
 pkgname=loadmaster
-pkgver=0.3.0
+pkgver=0.5.0
 pkgrel=1
 pkgdesc="Weight, balance and preflight for local LLMs: will it fit, how to launch it, does it emit tool calls"
 arch=('x86_64' 'aarch64')
@@ -8,9 +8,12 @@ url="https://github.com/bercaakbayir/loadmaster"
 license=('MIT' 'Apache-2.0')
 depends=('gcc-libs' 'glibc')
 optdepends=('llama.cpp: the llama.cpp runtime'
-            'nvidia-utils: NVIDIA GPU detection (NVML)')
+            'nvidia-utils: NVIDIA GPU detection (NVML) and GPU use per model'
+            'ollama: run the models that `loadmaster pull ollama://` downloads')
 makedepends=('cargo')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
+# Set to the sha256 of the v$pkgver source archive when the tag exists:
+#   curl -sL "$url/archive/v$pkgver.tar.gz" | sha256sum
 sha256sums=('SKIP')
 
 prepare() {

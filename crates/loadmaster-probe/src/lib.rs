@@ -3,6 +3,7 @@
 //! [`run::probe`] runs declarative [`fixture`]s against any OpenAI-compatible endpoint and
 //! classifies each failure; [`eval`] runs a user's prompts and stores results in SQLite.
 
+pub mod bench;
 pub mod check;
 pub mod client;
 pub mod compare;

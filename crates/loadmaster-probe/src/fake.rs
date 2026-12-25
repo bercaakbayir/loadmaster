@@ -121,6 +121,15 @@ pub struct Config {
     pub chat_template: String,
     /// Prompt and generation speed (tokens/s) reported in llama.cpp `/completion` timings.
     pub speed: (f64, f64),
+    /// Take real time: a plain text answer is `max_tokens` tokens long, one token per
+    /// streamed chunk, and arrives at `speed`. For tests of live measurements.
+    pub pace: bool,
+    /// A chat completion waits this long before it answers, and a streamed one again
+    /// before each event: a stand-in for generation time.
+    pub reply_delay: std::time::Duration,
+    /// A chat completion waits until this file exists before it answers, so a test decides
+    /// how long the request runs.
+    pub reply_when: Option<std::path::PathBuf>,
 }
 
 impl Default for Config {
@@ -131,6 +140,9 @@ impl Default for Config {
             impersonate: Impersonate::LlamaCpp,
             chat_template: "{% for m in messages %}{{ m.content }}{% endfor %}".into(),
             speed: (1000.0, 50.0),
+            pace: false,
+            reply_delay: std::time::Duration::ZERO,
+            reply_when: None,
         }
     }
 }
@@ -250,23 +262,11 @@ async fn native_completion(State(f): St, axum::Json(body): axum::Json<Value>) ->
         _ => 0,
     } as f64;
     let predicted_n = body["n_predict"].as_u64().unwrap_or(16) as f64;
-    let (pp, tg) = f.cfg.speed;
-    let (prompt_ms, predicted_ms) = (prompt_n / pp * 1000.0, predicted_n / tg * 1000.0);
     axum::Json(json!({
         "content": "fake ".repeat(predicted_n as usize),
         "tokens_predicted": predicted_n,
         "tokens_evaluated": prompt_n,
-        "timings": {
-            "cache_n": 0,
-            "prompt_n": prompt_n,
-            "prompt_ms": prompt_ms,
-            "prompt_per_token_ms": if prompt_n > 0.0 { prompt_ms / prompt_n } else { 0.0 },
-            "prompt_per_second": pp,
-            "predicted_n": predicted_n,
-            "predicted_ms": predicted_ms,
-            "predicted_per_token_ms": predicted_ms / predicted_n.max(1.0),
-            "predicted_per_second": tg,
-        }
+        "timings": timings(f.cfg.speed, prompt_n, predicted_n),
     }))
     .into_response()
 }
@@ -386,10 +386,10 @@ fn decide(f: &Fake, req: &Value) -> Reply {
     // A tool result: answer with it, unless told to misbehave.
     if last["role"] == "tool" {
         let result = last["content"].as_str().unwrap_or("").to_owned();
-        if bad.contains(&Misbehavior::LoopsOnTool) {
-            if let Some(tool) = req["tools"].get(0) {
-                return Reply::Calls(vec![call_for(tool, bad)]);
-            }
+        if bad.contains(&Misbehavior::LoopsOnTool)
+            && let Some(tool) = req["tools"].get(0)
+        {
+            return Reply::Calls(vec![call_for(tool, bad)]);
         }
         let content = if bad.contains(&Misbehavior::IgnoresResult) {
             "I could not find that information.".to_owned()
@@ -509,10 +509,22 @@ async fn chat(State(f): St, axum::Json(req): axum::Json<Value>) -> Response {
     let n = f.requests.fetch_add(1, Ordering::SeqCst);
     let id = format!("chatcmpl-fake{n}");
     let stream = req["stream"].as_bool().unwrap_or(false);
-    match decide(&f, &req) {
+    if !f.cfg.reply_delay.is_zero() {
+        tokio::time::sleep(f.cfg.reply_delay).await;
+    }
+    if let Some(gate) = &f.cfg.reply_when {
+        while !gate.exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+    let reply = decide(&f, &req);
+    if f.cfg.pace && matches!(reply, Reply::Text { .. }) {
+        return paced(&f, &id, &req, stream).await;
+    }
+    match reply {
         // A server error after streaming began arrives as an SSE `error` event.
         reply @ Reply::Error(status, _) if stream && status.is_server_error() => {
-            sse(&f, &id, reply)
+            sse(&f, &id, reply, &req)
         }
         Reply::Error(status, msg) => {
             let kind = if status.is_server_error() {
@@ -528,13 +540,13 @@ async fn chat(State(f): St, axum::Json(req): axum::Json<Value>) -> Response {
             )
                 .into_response()
         }
-        reply if stream => sse(&f, &id, reply),
+        reply if stream => sse(&f, &id, reply, &req),
         Reply::Text { content, reasoning } => {
             let mut msg = json!({ "role": "assistant", "content": content });
             if let Some(r) = reasoning {
                 msg["reasoning_content"] = json!(r);
             }
-            axum::Json(completion(&f, &id, msg, "stop")).into_response()
+            axum::Json(completion(&f, &id, msg, "stop", &req)).into_response()
         }
         Reply::Calls(calls) => {
             let tool_calls: Vec<Value> = calls
@@ -543,25 +555,136 @@ async fn chat(State(f): St, axum::Json(req): axum::Json<Value>) -> Response {
                 .map(|(i, c)| json!({ "id": format!("call_{i}"), "type": "function", "function": { "name": c.name, "arguments": c.arguments } }))
                 .collect();
             let msg = json!({ "role": "assistant", "content": null, "tool_calls": tool_calls });
-            axum::Json(completion(&f, &id, msg, "tool_calls")).into_response()
+            axum::Json(completion(&f, &id, msg, "tool_calls", &req)).into_response()
         }
     }
 }
 
-fn completion(f: &Fake, id: &str, message: Value, finish: &str) -> Value {
-    json!({
+/// A text answer that takes real time (see [`Config::pace`]): the prompt is processed at
+/// the prompt speed, then one token per chunk arrives at the generation speed.
+async fn paced(f: &Fake, id: &str, req: &Value, stream: bool) -> Response {
+    use futures_util::StreamExt;
+    let (prompt_n, predicted_n) = chat_counts(req);
+    let (pp, tg) = f.cfg.speed;
+    let prompt = std::time::Duration::from_secs_f64(prompt_n as f64 / pp);
+    let token = std::time::Duration::from_secs_f64(1.0 / tg);
+    let usage = json!({ "prompt_tokens": prompt_n, "completion_tokens": predicted_n,
+        "total_tokens": prompt_n + predicted_n });
+    if !stream {
+        tokio::time::sleep(prompt + token * predicted_n as u32).await;
+        let msg = json!({ "role": "assistant", "content": "tok ".repeat(predicted_n as usize) });
+        let mut c = completion(f, id, msg, "length", req);
+        c["usage"] = usage;
+        return axum::Json(c).into_response();
+    }
+    let chunk = |delta: Value, finish: Option<&str>| {
+        json!({ "id": id, "object": "chat.completion.chunk", "created": 0, "model": f.cfg.model,
+            "choices": [{ "index": 0, "delta": delta, "finish_reason": finish }] })
+    };
+    let event = |v: &Value| format!("data: {v}\n\n");
+    // Each event with the time to wait before it.
+    let mut events = vec![(
+        std::time::Duration::ZERO,
+        event(&chunk(json!({ "role": "assistant" }), None)),
+    )];
+    for i in 0..predicted_n {
+        let wait = if i == 0 { prompt + token } else { token };
+        events.push((wait, event(&chunk(json!({ "content": "tok " }), None))));
+    }
+    let mut last = chunk(json!({}), Some("length"));
+    if let Some(t) = chat_timings(f, req) {
+        last["timings"] = t;
+    }
+    events.push((std::time::Duration::ZERO, event(&last)));
+    if req["stream_options"]["include_usage"] == json!(true) {
+        let mut u = chunk(json!({}), None);
+        u["choices"] = json!([]);
+        u["usage"] = usage;
+        events.push((std::time::Duration::ZERO, event(&u)));
+    }
+    events.push((std::time::Duration::ZERO, "data: [DONE]\n\n".into()));
+    let body = Body::from_stream(
+        futures_util::stream::iter(events).then(|(wait, e)| async move {
+            tokio::time::sleep(wait).await;
+            Ok::<_, std::io::Error>(e)
+        }),
+    );
+    Response::builder()
+        .header(header::CONTENT_TYPE, "text/event-stream")
+        .header(header::CACHE_CONTROL, "no-cache")
+        .body(body)
+        .expect("static response")
+}
+
+fn completion(f: &Fake, id: &str, message: Value, finish: &str, req: &Value) -> Value {
+    let mut c = json!({
         "id": id, "object": "chat.completion", "created": 0, "model": f.cfg.model,
         "choices": [{ "index": 0, "message": message, "finish_reason": finish }],
         "usage": { "prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20 },
+    });
+    if let Some(t) = chat_timings(f, req) {
+        c["timings"] = t;
+    }
+    c
+}
+
+/// Tokens the fake counts for a chat request: one per whitespace-separated word of the
+/// messages' text, and `max_tokens` generated (16 when the request gives none).
+fn chat_counts(req: &Value) -> (u64, u64) {
+    let prompt = req["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m["content"].as_str())
+        .map(|c| c.split_whitespace().count() as u64)
+        .sum();
+    let predicted = req["max_tokens"]
+        .as_u64()
+        .or(req["max_completion_tokens"].as_u64())
+        .unwrap_or(16);
+    (prompt, predicted)
+}
+
+/// llama-server puts `timings` in its chat completions (in the last chunk of a stream):
+/// the same object as `/completion`, at the configured speeds. Other runtimes send none.
+fn chat_timings(f: &Fake, req: &Value) -> Option<Value> {
+    (f.cfg.impersonate == Impersonate::LlamaCpp).then(|| {
+        let (prompt_n, predicted_n) = chat_counts(req);
+        timings(f.cfg.speed, prompt_n as f64, predicted_n as f64)
     })
 }
 
-fn sse(f: &Fake, id: &str, reply: Reply) -> Response {
+fn timings((pp, tg): (f64, f64), prompt_n: f64, predicted_n: f64) -> Value {
+    let (prompt_ms, predicted_ms) = (prompt_n / pp * 1000.0, predicted_n / tg * 1000.0);
+    json!({
+        "cache_n": 0,
+        "prompt_n": prompt_n,
+        "prompt_ms": prompt_ms,
+        "prompt_per_token_ms": if prompt_n > 0.0 { prompt_ms / prompt_n } else { 0.0 },
+        "prompt_per_second": pp,
+        "predicted_n": predicted_n,
+        "predicted_ms": predicted_ms,
+        "predicted_per_token_ms": predicted_ms / predicted_n.max(1.0),
+        "predicted_per_second": tg,
+    })
+}
+
+fn sse(f: &Fake, id: &str, reply: Reply, req: &Value) -> Response {
     let bad = &f.cfg.misbehave;
     let chunk = |delta: Value, finish: Option<&str>| {
         let c = json!({ "id": id, "object": "chat.completion.chunk", "created": 0, "model": f.cfg.model,
             "choices": [{ "index": 0, "delta": delta, "finish_reason": finish }] });
         format!("data: {c}\n\n")
+    };
+    // The last chunk carries llama-server's `timings`.
+    let last = |event: String| match chat_timings(f, req) {
+        Some(t) => {
+            let mut c: Value =
+                serde_json::from_str(event.trim_start_matches("data: ").trim()).expect("a chunk");
+            c["timings"] = t;
+            format!("data: {c}\n\n")
+        }
+        None => event,
     };
     let mut events = vec![chunk(json!({ "role": "assistant" }), None)];
     let mut truncated = false;
@@ -573,7 +696,7 @@ fn sse(f: &Fake, id: &str, reply: Reply) -> Response {
             for piece in split_in(&content, 3) {
                 events.push(chunk(json!({ "content": piece }), None));
             }
-            events.push(chunk(json!({}), Some("stop")));
+            events.push(last(chunk(json!({}), Some("stop"))));
         }
         Reply::Calls(calls) => {
             for (i, c) in calls.iter().enumerate() {
@@ -597,7 +720,7 @@ fn sse(f: &Fake, id: &str, reply: Reply) -> Response {
                 }
             }
             if !truncated {
-                events.push(chunk(json!({}), Some("tool_calls")));
+                events.push(last(chunk(json!({}), Some("tool_calls"))));
             }
         }
         Reply::Error(status, msg) => {
@@ -608,11 +731,26 @@ fn sse(f: &Fake, id: &str, reply: Reply) -> Response {
         }
     }
     if !truncated {
+        // OpenAI's `stream_options.include_usage`: one more chunk, with no choices.
+        if req["stream_options"]["include_usage"] == json!(true) {
+            let (p, g) = chat_counts(req);
+            let u = json!({ "id": id, "object": "chat.completion.chunk", "created": 0, "model": f.cfg.model,
+                "choices": [], "usage": { "prompt_tokens": p, "completion_tokens": g, "total_tokens": p + g } });
+            events.push(format!("data: {u}\n\n"));
+        }
         events.push("data: [DONE]\n\n".into());
     }
-    let body = Body::from_stream(futures_util::stream::iter(
-        events.into_iter().map(Ok::<_, std::io::Error>),
-    ));
+    let delay = f.cfg.reply_delay;
+    let events = futures_util::stream::iter(events.into_iter().map(Ok::<_, std::io::Error>));
+    let body = if delay.is_zero() {
+        Body::from_stream(events)
+    } else {
+        use futures_util::StreamExt;
+        Body::from_stream(events.then(move |event| async move {
+            tokio::time::sleep(delay).await;
+            event
+        }))
+    };
     Response::builder()
         .header(header::CONTENT_TYPE, "text/event-stream")
         .header(header::CACHE_CONTROL, "no-cache")

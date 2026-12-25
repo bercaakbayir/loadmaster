@@ -1,0 +1,30 @@
+---
+source: crates/loadmaster-plan/tests/snapshots.rs
+expression: "render(GEMMA4_E2B, FakeHw::rtx_3060_12g(), None, None)"
+---
+WEIGHT   gemma-4-E2B-it · gemma4 · Q8_0 · 35 layers
+  weights              2.29 GiB   35/35 layers + output head 0.40 GiB (tied: second copy of token embeddings); token embeddings 0.40 GiB and per-layer embeddings 2.32 GiB stay on CPU
+  KV cache             0.76 GiB   f16: 3 global layers x 131072 cells x (K 512 + V 512) + 12 sliding-window layers x 1024 cells (window 512) x (K 256 + V 256), x 2 B; 20 more layers share these caches
+  compute buffer       0.43 GiB   16 MiB + mask 2 B x n_ubatch 512 x ctx 131072 + peak of attention 12 B x n_ubatch 512 x (n_embd 1536 + q 4096 + k 512 + v 512) + 2 B x ctx 131072 x (k + v); flash attention
+  headroom             0.78 GiB   NVIDIA driver and CUDA context (default 800 MiB)
+  ------------------------------
+  GPU total            4.26 GiB   of 11.74 GiB usable on NVIDIA GeForce RTX 3060 (NVML free; 0.26 GiB held by other processes)
+  weights on CPU       2.72 GiB   token embeddings + per-layer embeddings
+  compute on CPU       0.14 GiB   mask 2 B x n_ubatch 512 x ctx 131072 + 16 B x n_ubatch x n_embd 1536
+  host total           2.86 GiB   of 24.00 GiB available host memory
+
+BALANCE  all 35 layers and the output head on GPU
+  ctx 131072: not given; the training context 131072 fits on GPU with f16 KV
+  KV cache f16: f16 fits with every layer on GPU
+  flash attention on: required for a quantised V cache and smaller compute buffers
+  tried:
+    fits all layers on GPU, f16 KV                          GPU    4.26 GiB  host    2.86 GiB
+
+COMMAND
+  llama-server -m fixtures/gguf/gemma-4-e2b/gemma-4-E2B-it-Q8_0.gguf -c 131072 -ngl 36 -fa on -np 1 --jinja
+
+Other options:
+  F16   ~6.3 GiB  all on GPU, f16 KV  full GPU speed
+        size estimated from 16.00 bpw; plan the real file to confirm
+  Q6_K  ~3.7 GiB  all on GPU, f16 KV  full GPU speed
+        size estimated from 6.56 bpw; plan the real file to confirm

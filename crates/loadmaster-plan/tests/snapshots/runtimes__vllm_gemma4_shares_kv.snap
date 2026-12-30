@@ -1,0 +1,24 @@
+---
+source: crates/loadmaster-plan/tests/runtimes.rs
+expression: out
+---
+WEIGHT   gemma-4-E2B-it · gemma4 · BF16 · 35 layers
+  weights              8.66 GiB   every tensor on GPU (vLLM does not offload by default)
+  activations          0.59 GiB   vLLM profiling reserve: 512 MiB + 20 MiB x 4.6B params
+  KV cache            13.30 GiB   KV pool 13.30 GiB: what --gpu-memory-utilization 0.94 leaves; 131072 tokens of auto (model dtype) KV fit, one 32768-token sequence needs 0.19 GiB; 20 of 35 layers share the KV of earlier layers
+  headroom             0.78 GiB   NVIDIA driver and CUDA context (default 800 MiB); outside --gpu-memory-utilization
+  ------------------------------
+  GPU total           23.33 GiB   of 23.50 GiB usable on NVIDIA GeForce RTX 4090 (NVML free; 0.49 GiB held by other processes)
+  host total           0.00 GiB   of 48.00 GiB available host memory
+
+BALANCE  all 35 layers and the output head on GPU
+  ctx 32768: requested with --ctx
+  KV cache auto: the model dtype fits
+  tried:
+    fits KV auto (model dtype): pool holds 131072 tokens    GPU   10.22 GiB  host    0.00 GiB
+
+COMMAND
+  vllm serve fixtures/hf/gemma-4-E2B-it --max-model-len 32768 --gpu-memory-utilization 0.94
+
+Other options:
+  ctx 65536  23.3 GiB  all on GPU, f16 KV  full GPU speed

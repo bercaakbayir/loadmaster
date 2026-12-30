@@ -5,7 +5,7 @@
 | Release binaries, shell, PowerShell and Homebrew installers | `dist-workspace.toml` (cargo-dist) | used for every release since v0.3.0 (ADR 0006) |
 | Docker (CUDA / CPU) | `docker/Dockerfile` | written for 0.4.0, **not yet built or run** |
 | systemd | `systemd/loadmaster.service` | written for 0.4.0, **not yet tested** on a systemd host |
-| AUR | `aur/PKGBUILD` | at 0.4.0, **not yet built** with makepkg; set `sha256sums` when the tag exists |
+| AUR | `aur/PKGBUILD` | at 0.5.0, **not yet built** with makepkg; set `sha256sums` when the tag exists |
 
 The systemd unit uses the `/etc/systemd/system` path in its install comment, but
 `/usr/lib/systemd/system` (as the AUR package installs it) works the same.

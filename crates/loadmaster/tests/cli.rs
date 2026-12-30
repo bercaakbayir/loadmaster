@@ -554,9 +554,11 @@ fn gpu_selection_splits_by_default_and_pins_one() {
 }
 
 #[test]
-fn every_0_4_command_has_a_one_line_help_text() {
+fn every_command_since_0_4_has_a_one_line_help_text() {
     let help = stdout(&run(&["--help"]));
-    for name in ["bench", "pull", "gc", "outdated", "history"] {
+    for name in [
+        "bench", "pull", "gc", "outdated", "history", "test", "compare", "disk", "rm", "connect",
+    ] {
         let line = help
             .lines()
             .find(|l| l.trim_start().starts_with(&format!("{name} ")))

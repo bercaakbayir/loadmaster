@@ -96,3 +96,5 @@ every point stays inside its band.
 
 `loadmaster report` records measured generation and prompt speed with the plan, so each
 submitted run is a new point to check and refit against.
+
+ADR 0036 adds a fit for the M5 Pro, Max and Ultra, and speeds measured on the user's machine.

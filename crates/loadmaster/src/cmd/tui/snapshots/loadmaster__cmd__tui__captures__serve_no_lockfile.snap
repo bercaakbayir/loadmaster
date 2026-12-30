@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+ loadmaster   1 Find   2 Library  [3 Serve]  4 History                ○ stopped
+╭ endpoints ───────────────────────────────────────────────────────────────────╮
+│                                                                              │
+│ No model to serve yet.                                                       │
+│ Press 2 for Library, select a model and press a to add it.                   │
+│ Then come back with 3 and press u to start the server.                       │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ 2 add a model  ? all keys
+
+100x30
+ loadmaster   1 Find   2 Library  [3 Serve]  4 History                                    ○ stopped
+╭ endpoints ───────────────────────────────────────────────────────────────────────────────────────╮
+│                                                                                                  │
+│ No model to serve yet.                                                                           │
+│ Press 2 for Library, select a model and press a to add it.                                       │
+│ Then come back with 3 and press u to start the server.                                           │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ 2 add a model  ? all keys
+
+140x40
+ loadmaster   1 Find   2 Library  [3 Serve]  4 History                                                                            ○ stopped
+╭ endpoints ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│                                                                                                                                          │
+│ No model to serve yet.                                                                                                                   │
+│ Press 2 for Library, select a model and press a to add it.                                                                               │
+│ Then come back with 3 and press u to start the server.                                                                                   │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ 2 add a model  ? all keys

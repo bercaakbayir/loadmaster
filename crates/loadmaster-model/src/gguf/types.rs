@@ -157,7 +157,7 @@ impl GgmlType {
     /// number of blocks, which ggml rejects.
     pub fn row_bytes(self, n: u64) -> Option<u64> {
         let (blk, size) = self.block();
-        (n % blk == 0).then(|| n / blk * size)
+        n.is_multiple_of(blk).then(|| n / blk * size)
     }
 
     pub fn name(self) -> &'static str {

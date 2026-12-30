@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::io::Read;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use loadmaster_model::Source;
@@ -33,7 +34,7 @@ impl Store {
         }
     }
 
-    fn of(source: &Source) -> Store {
+    pub fn of(source: &Source) -> Store {
         match source {
             Source::HfCache { .. } | Source::HfRemote { .. } => Store::Hf,
             Source::Ollama { .. } => Store::Ollama,
@@ -76,10 +77,13 @@ pub struct Report {
     pub unreadable: Vec<(PathBuf, String)>,
 }
 
+#[cfg(unix)]
+pub(crate) type Identity = (u64, u64, PathBuf);
+
 /// A file as the operating system identifies it: two hard links to one file are one file,
 /// and waste nothing.
 #[cfg(unix)]
-fn identity(real: &Path, meta: &std::fs::Metadata) -> (u64, u64, PathBuf) {
+pub(crate) fn identity(real: &Path, meta: &std::fs::Metadata) -> Identity {
     use std::os::unix::fs::MetadataExt;
     let _ = real;
     (meta.dev(), meta.ino(), PathBuf::new())
@@ -90,14 +94,14 @@ fn identity(real: &Path, meta: &std::fs::Metadata) -> (u64, u64, PathBuf) {
 /// compared (ADR 0032).
 #[cfg(not(unix))]
 #[derive(PartialEq, Eq, Hash)]
-enum Identity {
+pub(crate) enum Identity {
     File(same_file::Handle),
     /// A file that cannot be opened. It is reported as unreadable if its hash is needed.
     Path(PathBuf),
 }
 
 #[cfg(not(unix))]
-fn identity(real: &Path, _meta: &std::fs::Metadata) -> Identity {
+pub(crate) fn identity(real: &Path, _meta: &std::fs::Metadata) -> Identity {
     match same_file::Handle::from_path(real) {
         Ok(file) => Identity::File(file),
         Err(_) => Identity::Path(real.to_owned()),
@@ -113,25 +117,41 @@ fn named_hash(real: &Path) -> Option<String> {
         .then(|| hex.to_ascii_lowercase())
 }
 
-fn hash_file(path: &Path) -> std::io::Result<String> {
+/// `None`: `progress` said stop.
+fn hash_file(
+    path: &Path,
+    progress: &mut dyn FnMut(u64) -> ControlFlow<()>,
+) -> std::io::Result<Option<String>> {
     let mut f = std::fs::File::open(path)?;
     let mut h = Sha256::new();
     let mut buf = vec![0u8; 1 << 20];
+    let mut done = 0;
     loop {
+        if progress(done).is_break() {
+            return Ok(None);
+        }
         match f.read(&mut buf)? {
             0 => break,
-            n => h.update(&buf[..n]),
+            n => {
+                h.update(&buf[..n]);
+                done += n as u64;
+            }
         }
     }
-    Ok(crate::pull::hex(&h.finalize()))
+    Ok(Some(crate::pull::hex(&h.finalize())))
 }
 
 /// Find the duplicates among the model files of a scan (every part of a split model, and
 /// projectors). Files are compared by size first and hashed only when two have the same
-/// size; `hashing(path, bytes)` is called before each file that is read. `keep` is the
+/// size; `hashing(path, done, bytes)` is called before each file that is read (`done` is 0)
+/// and while it is read, and can stop the search: the result is then `None`. `keep` is the
 /// order of preference for the copy that stays; stores not named come after, in the order
 /// hf, ollama, lmstudio, loose.
-pub fn find(scan: &Scan, keep: &[Store], hashing: &mut dyn FnMut(&Path, u64)) -> Report {
+pub fn find(
+    scan: &Scan,
+    keep: &[Store],
+    hashing: &mut dyn FnMut(&Path, u64, u64) -> ControlFlow<()>,
+) -> Option<Report> {
     struct File {
         copy: Copy,
         size: u64,
@@ -181,8 +201,13 @@ pub fn find(scan: &Scan, keep: &[Store], hashing: &mut dyn FnMut(&Path, u64)) ->
             let hash = match named_hash(&f.copy.real) {
                 Some(h) => Ok(h),
                 None => {
-                    hashing(&f.copy.real, f.size);
-                    hash_file(&f.copy.real)
+                    match hash_file(&f.copy.real, &mut |done| {
+                        hashing(&f.copy.real, done, f.size)
+                    }) {
+                        Ok(Some(h)) => Ok(h),
+                        Ok(None) => return None,
+                        Err(e) => Err(e),
+                    }
                 }
             };
             match hash {
@@ -210,7 +235,7 @@ pub fn find(scan: &Scan, keep: &[Store], hashing: &mut dyn FnMut(&Path, u64)) ->
     report
         .duplicates
         .sort_by(|a, b| (b.wasted_bytes, &a.sha256).cmp(&(a.wasted_bytes, &b.sha256)));
-    report
+    Some(report)
 }
 
 /// How to get the space of a duplicate back.
@@ -305,7 +330,10 @@ mod tests {
     }
 
     fn run(roots: &Roots) -> Report {
-        find(&crate::scan(roots), &[], &mut |_, _| {})
+        find(&crate::scan(roots), &[], &mut |_, _, _| {
+            ControlFlow::Continue(())
+        })
+        .unwrap()
     }
 
     #[test]
@@ -336,6 +364,22 @@ mod tests {
         let r = run(&roots);
         assert_eq!((r.duplicates.len(), r.wasted_bytes), (0, 0), "{r:?}");
         assert_eq!(crate::scan(&roots).entries.len(), 3);
+    }
+
+    #[test]
+    fn a_search_can_be_stopped_while_it_hashes() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a.gguf", "b.gguf"] {
+            std::fs::copy(model(), dir.path().join(name)).unwrap();
+        }
+        let roots = Roots {
+            extra: vec![dir.path().to_owned()],
+            ..Roots::default()
+        };
+        let stopped = find(&crate::scan(&roots), &[], &mut |_, _, _| {
+            ControlFlow::Break(())
+        });
+        assert!(stopped.is_none());
     }
 
     /// `pull` on Windows puts a hard link to the blob in the snapshot.

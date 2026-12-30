@@ -2,9 +2,12 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use loadmaster_hw::{Gpu, HwSnapshot};
-use loadmaster_model::{Format, ModelInfo, Quant, Source};
+use loadmaster_model::{Format, ModelInfo, Quant, Source as Store};
+use loadmaster_plan::speed::Source;
 use loadmaster_plan::{Error, KvType, PlanRequest, Runtime};
 use serde::Serialize;
+
+use super::measured::{Known, SpeedArgs, speed_cell};
 
 const CTXS: [u32; 3] = [8192, 32768, 131072];
 
@@ -85,13 +88,13 @@ fn fit(m: &ModelInfo, hw: &HwSnapshot, gpu: Option<&Gpu>, ctx: u32) -> (Fit, Opt
     }
 }
 
-fn source_kind(s: &Source) -> &'static str {
+fn source_kind(s: &Store) -> &'static str {
     match s {
-        Source::HfCache { .. } => "hf",
-        Source::Ollama { .. } => "ollama",
-        Source::LmStudio { .. } => "lmstudio",
-        Source::Loose => "path",
-        Source::HfRemote { .. } => "hf-remote",
+        Store::HfCache { .. } => "hf",
+        Store::Ollama { .. } => "ollama",
+        Store::LmStudio { .. } => "lmstudio",
+        Store::Loose => "path",
+        Store::HfRemote { .. } => "hf-remote",
     }
 }
 
@@ -99,7 +102,7 @@ fn source_kind(s: &Source) -> &'static str {
 struct Row<'a> {
     name: &'a str,
     path: &'a Path,
-    source: &'a Source,
+    source: &'a Store,
     /// 0 when `same_file_as` names the model that counts the bytes.
     size_bytes: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -117,6 +120,14 @@ struct Row<'a> {
     /// What each fit costs, if anything.
     caveats: Option<[Option<Caveat>; 3]>,
     error: Option<&'a str>,
+    /// Generation speed that `loadmaster bench` measured for this file on this machine, tok/s
+    /// x10, slowest and fastest prompt, at `measured_ctx`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tok_s_x10: Option<(u32, u32)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    speed_source: Option<Source>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    measured_ctx: Option<u32>,
     /// Why the model is not planned (image generation, speech-to-text), instead of `error`.
     unsupported: Option<&'a str>,
 }
@@ -132,16 +143,24 @@ pub fn run(
     path: Vec<PathBuf>,
     json: bool,
     wide: bool,
+    state: super::StateArgs,
     hw: &crate::HwArgs,
 ) -> anyhow::Result<ExitCode> {
     let scan = loadmaster_store::scan(&super::roots(path));
     let hw = super::snapshot(hw)?;
     let gpu = hw.best_gpu();
+    let speed_args = SpeedArgs {
+        // No estimate is shown here, so none is corrected.
+        no_calibration: true,
+        state,
+    };
+    let known = gpu.map_or_else(Known::default, |g| Known::load(&speed_args, &[g]));
     let rows: Vec<Row> = scan
         .entries
         .iter()
         .map(|e| {
             let info = e.info.as_deref().ok();
+            let measured = info.and_then(|m| known.of_path(&m.path).first().copied());
             let fits = info.map(|m| CTXS.map(|c| fit(m, &hw, gpu, c)));
             Row {
                 name: &e.name,
@@ -162,6 +181,9 @@ pub fn run(
                 runtime: info.map(|m| runtime_for(m).name()),
                 fits: fits.map(|f| f.map(|(fit, _)| fit)),
                 caveats: fits.map(|f| f.map(|(_, c)| c)),
+                tok_s_x10: measured.map(|m| m.tok_s_x10),
+                speed_source: measured.map(|_| Source::Measured),
+                measured_ctx: measured.map(|m| m.ctx),
                 error: e
                     .info
                     .as_ref()
@@ -211,6 +233,22 @@ pub fn run(
                 "ARCH", "CTX", "MMPROJ", "TEMPLATE"
             ));
         }
+        // A column of its own only when something was measured.
+        let tok_s = |r: &Row| {
+            let t = speed_cell(r.tok_s_x10, Source::Measured);
+            match r.speed_source {
+                Some(_) => t,
+                None => "-".to_owned(),
+            }
+        };
+        let speed_w = rows
+            .iter()
+            .filter(|r| r.speed_source.is_some())
+            .map(|r| tok_s(r).len().max(5))
+            .max();
+        if let Some(w) = speed_w {
+            header.push_str(&format!("  {:>w$}", "TOK/S"));
+        }
         header.push_str(&format!("  {:<8} {:<8} {}", "8k", "32k", "128k"));
         out.push_str(style.bold(header.trim_end()).as_str());
         out.push('\n');
@@ -253,6 +291,9 @@ pub fn run(
                     r.chat_template_blake3.map_or("-", |h| &h[..8]),
                 ));
             }
+            if let Some(w) = speed_w {
+                line.push_str(&format!("  {:>w$}", tok_s(r)));
+            }
             line.push_str(&format!("  {} {} {}", cell(0), cell(1), cell(2)));
             out.push_str(line.trim_end());
             out.push('\n');
@@ -275,6 +316,11 @@ pub fn run(
                     loadmaster_plan::explain::hw_label(&[g])
                 )));
                 out.push('\n');
+                let sources = rows.iter().filter_map(|r| r.speed_source);
+                for note in known.notes(sources).lines() {
+                    out.push_str(&style.dim(note));
+                    out.push('\n');
+                }
                 if tight {
                     out.push_str(&style.dim(&format!(
                         "* = only with q4_0 KV or under the {}% free-RAM margin; `loadmaster plan <name> --ctx <n>` says which",

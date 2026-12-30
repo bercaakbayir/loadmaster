@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+ loadmaster   1 Find   2 Library   3 Serve  [4 History]               ○ stopped
+╭ history · qwen3-8b ───────────────────────────────────────── ← last 7 days → ╮
+│ DAY               LOADED   REQ TOKENS IN TOKENS OUT  TOK/S FIRST TOKEN       │
+│ 2026-12-19           20m    14     24680       8000   40.0      100 ms       │
+│ 2026-12-20           40m    28     49360      16000   40.0      100 ms       │
+│ 2026-12-21         1h 0m    42     74040      24000   40.0      100 ms       │
+│ 2026-12-22        1h 20m    56     98720      32000   40.0      100 ms       │
+│                                                                              │
+│ LOADS AND UNLOADS · 4, the newest first                                      │
+│ 2026-12-22 11:00 load      took 2.5 s                                        │
+│ 2026-12-21 11:00 load      took 2.5 s                                        │
+│ 2026-12-20 11:00 load      took 2.5 s                                        │
+│ 2026-12-19 11:00 load      took 2.5 s                                        │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰ 2026-12-15 12:00 to 2026-12-22 12:00 UTC ────────────────────────────────────╯
+ Esc back  ←→ range  PgUp PgDn scroll  ? all keys
+
+100x30
+ loadmaster   1 Find   2 Library   3 Serve  [4 History]                                   ○ stopped
+╭ history · qwen3-8b ───────────────────────────────────────────────────────────── ← last 7 days → ╮
+│ DAY               LOADED   REQ TOKENS IN TOKENS OUT  TOK/S FIRST TOKEN                           │
+│ 2026-12-19           20m    14     24680       8000   40.0      100 ms                           │
+│ 2026-12-20           40m    28     49360      16000   40.0      100 ms                           │
+│ 2026-12-21         1h 0m    42     74040      24000   40.0      100 ms                           │
+│ 2026-12-22        1h 20m    56     98720      32000   40.0      100 ms                           │
+│                                                                                                  │
+│ LOADS AND UNLOADS · 4, the newest first                                                          │
+│ 2026-12-22 11:00 load      took 2.5 s                                                            │
+│ 2026-12-21 11:00 load      took 2.5 s                                                            │
+│ 2026-12-20 11:00 load      took 2.5 s                                                            │
+│ 2026-12-19 11:00 load      took 2.5 s                                                            │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+╰ 2026-12-15 12:00 to 2026-12-22 12:00 UTC ────────────────────────────────────────────────────────╯
+ Esc back  ←→ range  PgUp PgDn scroll  ? all keys
+
+140x40
+ loadmaster   1 Find   2 Library   3 Serve  [4 History]                                                                           ○ stopped
+╭ history · qwen3-8b ───────────────────────────────────────────────────────────────────────────────────────────────────── ← last 7 days → ╮
+│ DAY               LOADED   REQ TOKENS IN TOKENS OUT  TOK/S FIRST TOKEN                MEMORY           CPU         GPU                   │
+│ 2026-12-19           20m    14     24680       8000   40.0      100 ms     1.0 GiB / 1.0 GiB     53% / 53%   80% / 80%                   │
+│ 2026-12-20           40m    28     49360      16000   40.0      100 ms     1.0 GiB / 1.0 GiB     52% / 52%   80% / 80%                   │
+│ 2026-12-21         1h 0m    42     74040      24000   40.0      100 ms     1.0 GiB / 1.0 GiB     51% / 51%   80% / 80%                   │
+│ 2026-12-22        1h 20m    56     98720      32000   40.0      100 ms     1.0 GiB / 1.0 GiB     50% / 50%   80% / 80%                   │
+│                                                                                                                                          │
+│ LOADS AND UNLOADS · 4, the newest first                                                                                                  │
+│ 2026-12-22 11:00 load      took 2.5 s                                                                                                    │
+│ 2026-12-21 11:00 load      took 2.5 s                                                                                                    │
+│ 2026-12-20 11:00 load      took 2.5 s                                                                                                    │
+│ 2026-12-19 11:00 load      took 2.5 s                                                                                                    │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+╰ 2026-12-15 12:00 to 2026-12-22 12:00 UTC ────────────────────────────────────────────────────────────────────────────────────────────────╯
+ Esc back  ←→ range  PgUp PgDn scroll  ? all keys

@@ -1,0 +1,17 @@
+---
+source: crates/loadmaster-plan/tests/score.rs
+expression: "format!(\"mixture of experts\\n{}\\n\\nthe same size, dense\\n{}\",\nmoe.explain().join(\"\\n\"), dense.explain().join(\"\\n\"))"
+---
+mixture of experts
+fit         100  all on the GPU; needs 17.6 GiB of 23.5 GiB, 25.23% free (full marks from 15%)
+speed       100  97-220 tok/s with 4096 tokens in the context, middle 158.9 (0 at 5, 100 at 80); each token uses 3.353B of the parameters
+context      40  8192 tokens (0 at 2048, 100 at 65536)
+capability   57  30.532B total parameters at 4.53 bits per weight, 0.12 doublings lost to the quant (estimate, not a benchmark)
+score        70  15% x 100 fit + 20% x 100 speed + 10% x 40 context + 55% x 57 capability (--for balanced)
+
+the same size, dense
+fit         100  all on the GPU; needs 17.6 GiB of 23.5 GiB, 25.23% free (full marks from 15%)
+speed        81  42-52 tok/s with 4096 tokens in the context, middle 47.1 (0 at 5, 100 at 80)
+context      40  8192 tokens (0 at 2048, 100 at 65536)
+capability   57  30.532B parameters at 4.53 bits per weight, 0.12 doublings lost to the quant (estimate, not a benchmark)
+score        67  15% x 100 fit + 20% x 81 speed + 10% x 40 context + 55% x 57 capability (--for balanced)

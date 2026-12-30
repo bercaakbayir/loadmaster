@@ -4,7 +4,11 @@ use loadmaster_hw::MemoryKind;
 use loadmaster_hw::catalog::{APUS, CARDS, CHIPS};
 use loadmaster_plan::gib;
 
-pub fn run(json: bool, hw: &crate::HwArgs) -> anyhow::Result<ExitCode> {
+pub fn run(
+    json: bool,
+    speed: &super::measured::SpeedArgs,
+    hw: &crate::HwArgs,
+) -> anyhow::Result<ExitCode> {
     if hw.pretend.as_deref() == Some("list") {
         print_catalog();
         return Ok(ExitCode::SUCCESS);
@@ -33,6 +37,12 @@ pub fn run(json: bool, hw: &crate::HwArgs) -> anyhow::Result<ExitCode> {
         );
         if g.bandwidth_bytes_s.is_some() {
             println!("       memory bandwidth {}", g.bandwidth_basis);
+        }
+        if let Some(c) = super::measured::Known::load(speed, &[g]).calibration {
+            println!(
+                "       speed estimates corrected {} (--no-calibration: off)",
+                c.basis()
+            );
         }
     }
     println!(

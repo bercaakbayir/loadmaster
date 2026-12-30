@@ -25,10 +25,12 @@ expression: "w.shape(&history, HISTORY_MEASURED)"
       "usage": {
         "evictions": 0,
         "gen_tokens": 600,
+        "last_used": "[measured]",
         "loaded_seconds": "[measured]",
         "loads": 1,
         "prompt_tokens": 24,
         "requests": 6,
+        "requests_per_day": 6.0,
         "tok_s": 50.0,
         "ttft_ms": "[measured]",
         "unloads": 1
@@ -54,10 +56,12 @@ expression: "w.shape(&history, HISTORY_MEASURED)"
       "usage": {
         "evictions": 0,
         "gen_tokens": 600,
+        "last_used": "[measured]",
         "loaded_seconds": "[measured]",
         "loads": 1,
         "prompt_tokens": 24,
         "requests": 6,
+        "requests_per_day": 6.0,
         "tok_s": 50.0,
         "ttft_ms": "[measured]",
         "unloads": 1
@@ -84,10 +88,12 @@ expression: "w.shape(&history, HISTORY_MEASURED)"
     "usage": {
       "evictions": 0,
       "gen_tokens": 1200,
+      "last_used": "[measured]",
       "loaded_seconds": "[measured]",
       "loads": 2,
       "prompt_tokens": 48,
       "requests": 12,
+      "requests_per_day": 12.0,
       "tok_s": 50.0,
       "ttft_ms": "[measured]",
       "unloads": 2

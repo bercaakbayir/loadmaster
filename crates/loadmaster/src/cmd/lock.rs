@@ -44,10 +44,11 @@ impl Stores {
             return Ok(ModelInfo::open(path)?);
         }
         // `org/repo` as vLLM writes it.
-        if !source.starts_with('/') && source.matches('/').count() == 1 {
-            if let Ok(m) = by_name(self, source) {
-                return Ok(m);
-            }
+        if !source.starts_with('/')
+            && source.matches('/').count() == 1
+            && let Ok(m) = by_name(self, source)
+        {
+            return Ok(m);
         }
         bail!("model source `{source}` not found on disk or in the scanned stores")
     }
@@ -106,7 +107,7 @@ pub(crate) fn default_name(m: &ModelInfo) -> String {
     raw.to_ascii_lowercase().replace(char::is_whitespace, "-")
 }
 
-fn unique(lock: &Lockfile, base: String) -> String {
+pub(crate) fn unique(lock: &Lockfile, base: String) -> String {
     let taken = |n: &str| {
         lock.models
             .iter()

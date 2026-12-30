@@ -1,4 +1,4 @@
-//! Stage 2: wait for the model, and take a lease on it.
+//! Stage 3: wait for the model, and take a lease on it.
 //!
 //! The supervisor's queue does the waiting (ADR 0026): the request takes its turn in arrival
 //! order while the model loads, while its parallel slots are in use, or while other models

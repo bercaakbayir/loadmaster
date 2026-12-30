@@ -78,19 +78,19 @@ can paste any of them without a GPU or a download. The `probe` and `report` outp
 loadmaster's fake runtime, so their numbers are illustrative.
 
 **Not sure what to run?** `suggest` searches the Hugging Face Hub for models that run here,
-best fit first ([docs/suggest.md](docs/suggest.md)):
+best score first ([docs/suggest.md](docs/suggest.md)):
 
 ```console
 $ lm suggest --pretend "rtx 4090" --ctx 32768
 Models for RTX 4090 (pretend), 23.5 GiB usable  ·  llama.cpp  ·  ctx 32768  ·  trending GGUF on Hugging Face
+disk: 251.4 GiB free in ~/.cache/huggingface/hub
 
-MODEL                                      PARAMS  QUANT            SIZE  FIT      CTX      TOK/S
-unsloth/flint-GGUF                          39.8B  UD-Q3_K_XL   17.2 GiB  ~gpu   32768   ~123-220
-unsloth/Qwen3.6-35B-A3B-GGUF                34.7B  UD-Q4_K_XL   20.8 GiB  ~gpu   32768   ~124-197
-unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF   30.5B  UD-Q5_K_XL   20.2 GiB  ~gpu   32768   ~106-171
-unsloth/Qwen3.8-27B-GGUF                    27.3B  UD-Q6_K      20.5 GiB  ~gpu   32768     ~33-41
+MODEL                                           SCORE              PARAMS  QUANT          SIZE  FIT     CTX     TOK/S  FIT/SPEED/CTX/CAP
+unsloth/Qwen4-35B-A3B-GGUF                         73  35.9B, 3.9B active  UD-Q4_K_S  31.8 GiB  ~gpu  32768   ~92-169       85/100/80/59
+unsloth/gemma-4-26B-A4B-it-GGUF                    72  25.2B, 3.8B active  UD-Q5_K_S  17.6 GiB  ~gpu  32768  ~100-161       93/100/80/55
+openbmb/MiniCPM5-15B-A2.5B-GGUF                    70  15.0B, 2.8B active  Q8_0       14.9 GiB  ~gpu  32768  ~118-200      100/100/80/49
 ...
-exact plan: loadmaster plan hf://unsloth/flint-GGUF/flint-UD-Q3_K_XL.gguf
+exact plan: loadmaster plan hf://unsloth/Qwen4-35B-A3B-GGUF/UD-Q4_K_S/Qwen4-35B-A3B-UD-Q4_K_S-00001-of-00002.gguf
 ```
 
 Image generation (FLUX, SD3, Wan), speech-to-text and encoder-decoder models are not planned,
@@ -101,7 +101,7 @@ $ lm plan hf://city96/FLUX.2-dev-gguf --pretend "rtx 4090"
 error: hf://city96/FLUX.2-dev-gguf/flux2-dev-Q4_K_M.gguf: image generation model (flux): not supported, see docs/known-issues.md
 ```
 
-`lm suggest qwen`, `--kind vision|audio|embed`, `--runtime vllm` and `--sort downloads` narrow it.
+`lm suggest qwen`, `--kind vision|audio|embed|all`, `--size 4-12b`, `--moe`, `--runtime vllm` and `--sort downloads` narrow it.
 
 **Find what you already have.** `scan` reads the HF cache, Ollama and LM Studio:
 
@@ -237,7 +237,7 @@ embedding model):
 
 ```console
 $ lm probe http://127.0.0.1:8080 --model qwen3-8b
-loadmaster probe 0.4.0 · http://127.0.0.1:8080 · model qwen3-8b · llama.cpp b6700-abc1234
+loadmaster probe 0.5.0 · http://127.0.0.1:8080 · model qwen3-8b · llama.cpp b6700-abc1234
   tool.single*             FAIL  call_in_content
   tool.parallel            FAIL  parallel_in_content
   schema.strict*           pass
@@ -265,9 +265,150 @@ review and submit it here (loadmaster sends nothing):
   https://github.com/bercaakbayir/loadmaster/issues/new?template=validation.yml&...
 ```
 
+## The path: find, get, test, serve, watch, clean
+
+New in 0.5.0: one path for the life of a local model. Each step is one command:
+
+| Step | Command | It answers |
+|---|---|---|
+| Find | `lm suggest` | Which model is the best one for this machine? |
+| Get | `lm pull hf://org/repo` | Which quant, and does the disk have room? |
+| Test | `lm test MODEL`, `lm compare A B` | Does it load as planned, how fast is it, does it call tools? |
+| Serve | `lm up`, `lm connect --project shop` | How does my project reach it? |
+| Watch | `lm status`, `lm history --by project` | Who uses which model, and how often? |
+| Clean | `lm disk`, `lm rm --unused 30` | What takes the space, and what can go? |
+
+`lm tui` has the same path in four screens: Find, Library, Serve and History
+([docs/tui.md](docs/tui.md)). Mark two to four models in its Library and press `C` to compare them in
+a table and a chart:
+
+```text
+╭ compare · 2 models ────────────────────────── at ctx 40k ╮╭ chart ───────────────────────────────╮
+│              A Qwen3 8B        B Gemma 3 12B It          ││                speed                 │
+│ parameters   8.2 B             11.8 B                    ││                 ⢀A⠦⣀                 │
+│ active       8.2 B             11.8 B                    ││ tool calls   ⡀⡠⠔⠁ ⠁ ⠉⠒⢄⡀     memory  │
+│ quant        Q4_K_M            Q4_K_M                    ││          ⡀ ⢀⠔⠊   B⠁    ⠈⠑⠢⣀          │
+│ trained ctx  40960             131072                    ││        ⠂ ⡠⠒⠁      ⠓⠢  ⣀    ⠉⠒⢄⡀      │
+│ file size    4.9 GiB ✓         7.7 GiB                   ││    ⠄ ⠁⢀⠔⠉         ⠁    ⠉⠁ ⠠⢄⣀ ⠈⠑⠢A   │
+│ memory       11.7 GiB ✓        12.8 GiB                  ││  ⡁⠂A⣀⠔⠉           ⠁            ⠒B⡄⢹  │
+│  on the GPU  11.3 GiB          12.2 GiB                  ││  ⡀  ⠱⡀⠄           ⠁          ⠠ ⠈⠸ ⢸  │
+│ fit          GPU               GPU                       ││  ⡀   ⠘⡄ ⠁ ⠄       ⠁      ⠠ ⠈   ⢀  ⢸  │
+│ tok/s        112               ~73-101                   ││  ⡀    ⠘⢄    ⠂ ⡀   ⠁  ⢀ ⠐       ⠞  ⢸  │
+│ first token  48 ms             not tested                ││  ⡀     ⠈⢆       ⠂ ⠁⠐          ⢀   ⢸  │
+│ load time    3.2 s             not tested                ││  ⡀      ⠈⢆      ⠄ ⡁⠠         ⢀⠇   ⢸  │
+│ tool calls   part 5/6          not tested                ││  ⡀       BA⡀⠄ ⠁   ⡀  ⠈ ⠠          ⢸  │
+│ structured   pass 3/3          not tested                ││  ⡀      ⡀ ⠱⠈⠉⠒⠒⠤⢄A⡀      ⠐ B⢠⠃    ⢸  │
+│ requests 30d -                 -                         ││  ⡀  ⡀ ⠂    ⠁      ⠉⠉⠒⠒⠢⠤⢄⣀⣀⡠⠊⠐ ⢀  ⢸  │
+│                                                          ││  ⡀⠄         ⠰⡀    ⡀        ⠉⠉⠑⠒⠢⠤A⣸  │
+│ ✓ is the better value · ~ is an estimate                 ││   ⠁ ⠄        ⠑    ⡀    ⢀⠤⠂    ⢀ ⠐    │
+│ speed has no mark, because not every model has a         ││       ⠁ ⡀     ⠠⡀  ⡀    ⠁    ⠠        │
+│   measured one; the chart axis uses the estimates        ││ capability⠂ ⡀  ⠙  ⡀ ⢀⠔  ⠠ file size  │
+│ not tested: B · Esc goes back, and t tests the selected  ││               ⠄  B⡀⠐⠁ ⠈              │
+│   model                                                  ││               context                │
+│                                                          ││                                      │
+│                                                          ││ A ───── Qwen3 8B                     │
+│                                                          ││ B ── ── Gemma 3 12B It · not tested: │
+│                                                          ││         tool calls                   │
+╰──────────────────────────────────────────────────────────╯╰ further out is better ───────────────╯
+```
+
+The layouts below are real. The numbers are examples, not measurements.
+
+**Test a model once, for everything.** `test` starts the model, gives each part a verdict and keeps
+the result ([docs/test.md](docs/test.md)):
+
+```console
+$ lm test Qwen3-8B-Q4_K_M.gguf --ctx 32768        # on a machine with a GPU
+load: starting Qwen3 8B at ctx 32768
+speed: testing
+tools: testing
+output: testing
+loadmaster test · Qwen3 8B Q4_K_M · RTX 4090 24 GB · llama.cpp b6700 · ctx 32768 · 2026-12-24 16:00 UTC
+  load    pass     ready in 2.5 s, 9.1 GiB on the GPU, plan 9.3 GiB (-2%)
+  speed   pass     118 tok/s (plan 95-150), prompt 1830 tok/s, first token 35 ms
+  tools   pass     7 of 7 checks
+  output  partial  2 of 3 checks
+                   schema.enum_pattern: enum_ignored
+verdict: partial (look at: output)
+stored in /home/you/.loadmaster/state.db
+```
+
+**Compare models side by side.** `compare` starts no model. It uses what `test`, `bench` and `up`
+measured, and says what is not tested ([docs/compare.md](docs/compare.md)):
+
+```console
+$ lm compare Qwen3-8B-Q4_K_M.gguf Llama-3.1-8B-Q4_K_M.gguf --ctx 32768
+loadmaster compare · RTX 4090 · ctx 32768
+                   Qwen3 8B           Meta Llama 3.1 8B Instruct
+parameters         8.2 B              8.0 B
+active per token   8.2 B              8.0 B
+quant              Q4_K_M (5.2 bits)  Q4_K_M (5.2 bits)
+trained context    40960              131072
+file size          4.9 GiB            4.8 GiB ✓
+memory             10.5 GiB           9.9 GiB ✓
+  on the GPU       10.1 GiB           9.6 GiB
+fit                GPU                GPU
+speed              118 tok/s          ~109-150 tok/s (estimate)
+first token        35 ms              not tested
+load time          2.5 s              not tested
+tool calls         partial 6/7        not tested
+structured output  pass 3/3           not tested
+requests, 30 days  -                  -
+✓ = the better value
+speed has no mark, because not every model has a measured one; the chart axis uses the estimates
+to measure what is not tested:
+  lm test Llama-3.1-8B-Q4_K_M.gguf
+```
+
+**Connect a project.** `connect` prints what a client needs. The key is no password: it names the
+project, so that loadmaster can count its requests. Loadmaster never stores an API key:
+
+```console
+$ lm connect --project shop
+base URL  http://127.0.0.1:8080/v1
+
+MODEL     KIND  STATE
+qwen3-8b  chat  ready
+
+Environment variables
+
+export OPENAI_BASE_URL=http://127.0.0.1:8080/v1
+export OPENAI_API_KEY=lm-shop
+...
+```
+
+**See which project uses which model** ([docs/history.md](docs/history.md)):
+
+```console
+$ lm history --by project
+loadmaster history · 2026-12-17 10:00 to 2026-12-24 10:00 UTC
+
+PROJECT  MODEL  REQUESTS  PER DAY  ERRORS  TOKENS IN  TOKENS OUT         LAST USED
+blog     gemma         2      0.3       0        900         450  2026-12-23 09:12
+shop     gemma       210     30.0       1     120000       51000  2026-12-24 09:58
+shop     qwen          5      0.7       0       2100        1300  2026-12-23 17:40
+```
+
+**See what the models take on the disk, and remove what nobody uses.** `rm` shows each file first and
+asks. A file that another model needs stays ([docs/lifecycle.md](docs/lifecycle.md)):
+
+```console
+$ lm disk
+VOLUME    MODELS       FREE      TOTAL
+/       12.3 GiB  251.1 GiB  926.3 GiB
+...
+$ lm rm gemma3:12b
+gemma3:12b
+  remove     0.0 MiB  ~/.ollama/models/manifests/registry.ollama.ai/library/gemma3/12b
+  remove     0.0 MiB  ~/.ollama/models/blobs/sha256-3116…
+  keep       5.4 GiB  ~/.ollama/models/blobs/sha256-aeda…  (used by gemma3:latest)
+1 model, 2 files: frees 0.0 MiB
+Remove 1 model and free 0.0 MiB? There is no undo. [y/N]:
+```
+
 ## Managing models day to day
 
-New in 0.4.0: get model files, keep several models loaded together, serve them under load,
+From 0.4.0: get model files, keep several models loaded together, serve them under load,
 and measure what they really do. The `pull` and `plan` outputs below are real runs against
 the Hub and the Ollama registry with `--pretend` hardware, trimmed. The others come from
 loadmaster's fake runtime on a fake RTX 4090, as the tests run it: the layout is real, the
@@ -414,10 +555,10 @@ database; `history` shows them, whether `up` runs or not ([docs/history.md](docs
 $ lm history --since 1h
 loadmaster history · 2026-12-22 19:45 to 2026-12-22 20:45 UTC
 
-USAGE                  LOADED  LOADS  EVICTED  REQUESTS  TOKENS IN  TOKENS OUT     LAST ACTIVE
-gemma-3-12b-it-q4_k_m      4m      2        0         8        104         960  2026-12-22 20h
-qwen3-8b-q4_k_m            4m      2        0         8        104        1280  2026-12-22 20h
-total                      9m      4        0        16        208        2240  2026-12-22 20h
+USAGE                  LOADED  LOADS  EVICTED  REQUESTS  PER DAY  TOKENS IN  TOKENS OUT         LAST USED
+gemma-3-12b-it-q4_k_m      4m      2        0         8      8.0        104         960  2026-12-22 20:41
+qwen3-8b-q4_k_m            4m      2        0         8      8.0        104        1280  2026-12-22 20:44
+total                      9m      4        0        16     16.0        208        2240  2026-12-22 20:44
 
 FINGERPRINT                       MEMORY  GPU MEM   PLANNED  OF PLAN      CPU      GPU   LOAD  TOK/S  FIRST TOKEN
 gemma-3-12b-it-q4_k_m  0.0 GiB / 0.0 GiB  unknown   8.6 GiB       0%  0% / 0%  unknown  0.3 s   41.2        36 ms
@@ -486,11 +627,12 @@ same way tomorrow.
 | Command | Does |
 |---|---|
 | `loadmaster scan [--path DIR] [--wide] [--json]` | Index the HF cache, Ollama, LM Studio and loose dirs (read-only), with fit at 8k/32k/128k |
+| `loadmaster tui [--path DIR] [--lock FILE] [--pretend HW]` | The whole path in one screen: find by score, download, test, compare in a chart, serve, history and clean-up ([docs/tui.md](docs/tui.md)) |
 | `loadmaster gpu [--json] [--pretend HW\|list]` | GPUs and usable memory (NVML, Apple unified memory), or a pretend one (NVIDIA, AMD, Apple M1–M5) |
 | `loadmaster plan <model> [--ctx N] [--parallel N\|auto] [--runtime llama.cpp\|vllm\|exl3] [--explain\|--json\|--command]` | Memory budget, the exact launch command, alternatives |
 | `loadmaster plan <model> <model>... [--ctx N] [--offload] [--group NAME]` | Plan models to stay in memory together ([guide](docs/co-residency.md)); `--group` writes them to `models.lock` |
 | `loadmaster plan hf://org/repo[/file.gguf] [--offline]` | The same from Hub headers only; a bare GGUF repo compares every quant |
-| `loadmaster suggest [QUERY] [--kind chat\|vision\|audio\|embed] [--runtime vllm]` | Hub models that run on this machine, best fit first |
+| `loadmaster suggest [QUERY] [--kind all\|chat\|vision\|audio\|embed] [--for speed\|capability] [--runtime vllm]` | Hub models that run on this machine, best score first |
 | `loadmaster pull hf://org/repo[/file.gguf] [--list] [--quant Q] [--yes] [--all-repos]` | The quants of a model with their fit on this machine, then a checked, resumable download into the HF cache ([docs/pull.md](docs/pull.md)) |
 | `loadmaster pull ollama://name[:tag] [--list]` | The same from the Ollama registry, into Ollama's store; no daemon needed |
 | `loadmaster init <names…\|--all>` / `add <model>` | Write `models.lock` with frozen flags and footprints |
@@ -501,7 +643,13 @@ same way tomorrow.
 | `loadmaster probe <url> --model <name> [--embeddings] [--json]` | Tool-call and structured-output conformance (or embedding checks); exit 0 pass, 1 partial, 2 fail |
 | `loadmaster report <model> [--ctx N]` | Run once, record real buffers and speed next to the prediction, get a prefilled issue to share |
 | `loadmaster bench <model> [--ctx N,N] [--json]` | Measure load time, time to first token, prompt and generation tok/s at two or more context sizes, next to the `plan` estimate ([docs/bench.md](docs/bench.md)) |
+| `loadmaster connect [--project NAME] [--json]` | What a project needs to use the served models: the base URL, the model names, and ready lines for the environment, curl and Python |
+| `loadmaster test <model> [--only PART,PART] [--last] [--json]` | Start a model once and test its load, speed, tool calls and structured output; keep the result; exit 0 pass, 1 partial, 2 fail ([docs/test.md](docs/test.md)) |
+| `loadmaster compare <model> <model> [more] [--ctx N] [--json]` | Two to six models side by side: size, memory at one context, speed, tool calls and structured output, with the better value marked ([docs/compare.md](docs/compare.md)) |
 | `loadmaster history [name] [--since 24h] [--json]` | What each model served and used over time, with its resource fingerprint against the plan ([docs/history.md](docs/history.md)) |
+| `loadmaster history --by project \| --unused DAYS` | Which project uses which model and how often, and which local models got no request ([docs/history.md](docs/history.md#three-questions)) |
+| `loadmaster disk [--path DIR] [--json]` | The disk space that local models take, per volume, store and model ([docs/lifecycle.md](docs/lifecycle.md)) |
+| `loadmaster rm MODEL... \| --unused DAYS [--dry-run] [--revision REV] [--force] [--yes] [--json]` | Remove models from their stores; files that another model uses stay ([docs/lifecycle.md](docs/lifecycle.md#loadmaster-rm)) |
 | `loadmaster gc [--path DIR] [--link\|--delete] [--keep STORE] [--yes] [--json]` | Find model files that are on disk more than once, and free the space ([docs/lifecycle.md](docs/lifecycle.md)) |
 | `loadmaster outdated [name…] [--json]` | Which models in `models.lock` changed upstream: the file, or its chat template; exit 1 when one did ([docs/lockfile.md](docs/lockfile.md#outdated)) |
 | `loadmaster probe eval <prompts.jsonl> --model a --model b` / `probe compare <run> <run>` | Your prompts, deterministic sampling, SQLite results, significance-tested diffs |
@@ -567,6 +715,7 @@ fake OpenAI server, fake hardware). What is and is not validated against real ru
 | AMD GPUs | `--pretend` catalog (Radeon, Ryzen AI Max) | detection on a real AMD machine (ROCm) |
 | `up` output and stop, memory view | fake runtimes, and llama-server on an M5 Pro | NVIDIA memory per GPU; stopping on Windows |
 | `bench`, live `status`, `history`, the request queue, co-residency groups | end to end against fake backends, in one test | a real GPU under real load; the summed headroom of several models (ADR 0029) |
+| `suggest` scores, `test`, `compare`, projects, `disk`, `rm`, and the TUI with the same path | end to end against fake backends, on the command line and in a scripted terminal | a real GPU under load; whether the capability part agrees with answers of real models |
 | `pull`, `gc`, `outdated` | fake Hub and fake Ollama registry; `--list` against the real ones | large real downloads on every platform |
 | Docker, systemd, AUR, Windows | files written; Windows builds and runs its unit tests in CI (no per-process resource numbers there) | built and run |
 
@@ -589,7 +738,7 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/bercaakbayir/loadmaster
 # PowerShell (Windows)
 powershell -ExecutionPolicy Bypass -c "irm https://github.com/bercaakbayir/loadmaster/releases/latest/download/loadmaster-installer.ps1 | iex"
 
-# From source (Rust 1.85+)
+# From source (Rust 1.89+)
 cargo install loadmaster
 ```
 
@@ -609,11 +758,14 @@ cargo xtask fetch-headers && cargo xtask validate
 ## Docs
 
 [finding models](docs/suggest.md) ·
+[one screen for everything: tui](docs/tui.md) ·
 [getting models: pull](docs/pull.md) ·
 [duplicate files and upstream changes: gc, outdated](docs/lifecycle.md) ·
 [models that stay loaded together](docs/co-residency.md) ·
 [how `lm up` stops](docs/stop.md) ·
 [measured speed: bench](docs/bench.md) ·
+[one test for everything: test](docs/test.md) ·
+[models side by side: compare](docs/compare.md) ·
 [usage history](docs/history.md) ·
 [speed estimates](docs/speed.md) ·
 [several GPUs](docs/multi-gpu.md) ·

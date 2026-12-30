@@ -12,36 +12,68 @@ use crate::{Entry, Issue, Scan, sorted_dir};
 const MODEL: &str = "application/vnd.ollama.image.model";
 const PROJECTOR: &str = "application/vnd.ollama.image.projector";
 
-pub fn scan(root: &Path, out: &mut Scan) {
-    for host in sorted_dir(&root.join("manifests")) {
-        let host_name = host
-            .file_name()
+/// One manifest: a tag that Ollama lists.
+pub(crate) struct Tag {
+    /// As [`crate::Entry::name`]: `llama3.2:1b`, `user/model:tag`.
+    pub(crate) name: String,
+    pub(crate) manifest: PathBuf,
+}
+
+/// Every tag of the store, in the order of the directories. Hidden files are no tags: a
+/// manifest that `pull` still writes, or what a file manager leaves.
+pub(crate) fn tags(root: &Path) -> Vec<Tag> {
+    let name_of = |p: &Path| {
+        p.file_name()
             .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
+            .unwrap_or_default()
+    };
+    let mut out = Vec::new();
+    for host in sorted_dir(&root.join("manifests")) {
         for ns in sorted_dir(&host) {
-            let ns_name = ns
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
             for model in sorted_dir(&ns) {
-                let model_name = model
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                for tag in sorted_dir(&model) {
-                    let tag_name = tag
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    let name = match (host_name.as_str(), ns_name.as_str()) {
-                        ("registry.ollama.ai", "library") => format!("{model_name}:{tag_name}"),
-                        ("registry.ollama.ai", _) => format!("{ns_name}/{model_name}:{tag_name}"),
-                        _ => format!("{host_name}/{ns_name}/{model_name}:{tag_name}"),
+                for manifest in sorted_dir(&model) {
+                    let tag = name_of(&manifest);
+                    if tag.starts_with('.') {
+                        continue;
+                    }
+                    let model = name_of(&model);
+                    let name = match (name_of(&host).as_str(), name_of(&ns).as_str()) {
+                        ("registry.ollama.ai", "library") => format!("{model}:{tag}"),
+                        ("registry.ollama.ai", ns) => format!("{ns}/{model}:{tag}"),
+                        (host, ns) => format!("{host}/{ns}/{model}:{tag}"),
                     };
-                    manifest(root, &tag, name, out);
+                    out.push(Tag { name, manifest });
                 }
             }
         }
+    }
+    out
+}
+
+/// The blobs on disk that a manifest names: every layer and the config. An error when the
+/// manifest cannot be read, because then nobody knows which blobs it needs.
+pub(crate) fn blobs(root: &Path, manifest: &Path) -> Result<Vec<PathBuf>, String> {
+    let text = std::fs::read_to_string(manifest).map_err(|e| e.to_string())?;
+    let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let layers = v["layers"].as_array().into_iter().flatten();
+    let old = v["fsLayers"].as_array().into_iter().flatten();
+    let digests: Vec<&str> = layers
+        .chain([&v["config"]])
+        .filter_map(|l| l["digest"].as_str())
+        .chain(old.filter_map(|l| l["blobSum"].as_str()))
+        .collect();
+    if digests.is_empty() {
+        return Err("it names no blobs".into());
+    }
+    let mut out: Vec<PathBuf> = digests.iter().filter_map(|d| blob(root, d)).collect();
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
+pub fn scan(root: &Path, out: &mut Scan) {
+    for tag in tags(root) {
+        manifest(root, &tag.manifest, tag.name, out);
     }
 }
 

@@ -13,7 +13,7 @@
 //! # How to add tables
 //!
 //! Tables are in groups. Each group has one module file ([`bench`], [`samples`],
-//! [`history`]) with its own numbered migrations and the functions that read and write its
+//! [`history`], [`tests`], [`clients`]) with its own numbered migrations and the functions that read and write its
 //! tables. To add or change a table, add a migration at the end of your group's list, in
 //! your group's file. Do not edit a migration that was released, and do not edit another
 //! group's file or this one. Groups do not share version numbers, so two groups can add
@@ -26,11 +26,13 @@
 //! [`BUSY_TIMEOUT`] for another writer.
 
 pub mod bench;
+pub mod clients;
 pub mod clock;
 pub mod history;
 mod locate;
 mod migrate;
 pub mod samples;
+pub mod tests;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -44,7 +46,13 @@ use rusqlite::Connection;
 pub const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Every table group. A new group is one module file and one line here.
-const GROUPS: &[Group] = &[bench::GROUP, samples::GROUP, history::GROUP];
+const GROUPS: &[Group] = &[
+    bench::GROUP,
+    samples::GROUP,
+    history::GROUP,
+    tests::GROUP,
+    clients::GROUP,
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

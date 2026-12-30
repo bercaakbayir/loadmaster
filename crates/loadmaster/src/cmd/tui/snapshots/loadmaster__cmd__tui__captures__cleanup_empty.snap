@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                ○ stopped
+╭ newer files ─────────────────────────────────────────────────────────────────╮
+│                                                                              │
+│ Is there a newer file of the models in models.lock?                          │
+│ Press n to compare them with their source. It downloads no model.            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭ identical files ─────────────────────────────────────────────────────────────╮
+│                                                                              │
+│ Is a model file on disk twice, in two stores?                                │
+│ Press i to find out. It hashes the files of equal size, which takes a while. │
+│ It changes nothing: you choose what to link or delete after that.            │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ n newer files  i identical files  Esc back  ? all keys
+
+100x30
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                                    ○ stopped
+╭ newer files ─────────────────────────────────────────────────────────────────────────────────────╮
+│                                                                                                  │
+│ Is there a newer file of the models in models.lock?                                              │
+│ Press n to compare them with their source. It downloads no model.                                │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭ identical files ─────────────────────────────────────────────────────────────────────────────────╮
+│                                                                                                  │
+│ Is a model file on disk twice, in two stores?                                                    │
+│ Press i to find out. It hashes the files of equal size, which takes a while.                     │
+│ It changes nothing: you choose what to link or delete after that.                                │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ n newer files  i identical files  Esc back  ? all keys
+
+140x40
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                                                                            ○ stopped
+╭ newer files ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│                                                                                                                                          │
+│ Is there a newer file of the models in models.lock?                                                                                      │
+│ Press n to compare them with their source. It downloads no model.                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭ identical files ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│                                                                                                                                          │
+│ Is a model file on disk twice, in two stores?                                                                                            │
+│ Press i to find out. It hashes the files of equal size, which takes a while.                                                             │
+│ It changes nothing: you choose what to link or delete after that.                                                                        │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ n newer files  i identical files  Esc back  ? all keys

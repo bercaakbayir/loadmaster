@@ -126,6 +126,34 @@ case!(
     None
 );
 
+case!(
+    gemma4_e2b_3060_default_ctx_shared_kv,
+    GEMMA4_E2B,
+    FakeHw::rtx_3060_12g(),
+    None
+);
+
+/// The KV of Gemma 4 E2B by hand, the table on the CPU, and no architecture warning.
+#[test]
+fn gemma4_kv_and_tables() {
+    let m = common::model(GEMMA4_E2B);
+    let hw = FakeHw::rtx_4090();
+    let req = PlanRequest {
+        ctx: Some(32768),
+        ..Default::default()
+    };
+    let p = plan(&m, &hw.0, &hw.0.gpus[0], &req).unwrap();
+    assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+    // f16, K + V: 12 sliding layers of 256 at window 512 + ubatch 512, 3 global ones of 512.
+    let kv = 12 * 1024 * (256 + 256) * 2 + 3 * 32768 * (512 + 512) * 2;
+    assert_eq!(p.footprint.term("kv").unwrap().bytes, kv);
+    let on_gpu = m.weight_bytes - m.embd_bytes - m.lookup_bytes + m.output_bytes;
+    let norm = 1536 * 4; // in both `weight_bytes` and `output_bytes`
+    assert_eq!(p.footprint.term("weights").unwrap().bytes, on_gpu - norm);
+    let host = p.footprint.host.iter().find(|t| t.key == "weights_cpu");
+    assert_eq!(host.unwrap().bytes, m.embd_bytes + m.lookup_bytes);
+}
+
 #[test]
 fn json_shape() {
     let m = common::model(QWEN3_8B);

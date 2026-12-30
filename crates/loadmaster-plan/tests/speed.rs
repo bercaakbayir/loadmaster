@@ -87,3 +87,86 @@ fn a_crowding_projector_offers_the_cpu() {
     assert!(cpu.footprint.term("mmproj").is_none());
     assert!(cpu.footprint.host.iter().any(|t| t.key == "mmproj_cpu"));
 }
+
+/// Measurements are inputs like any other: the same ones give the same bytes, and a plan
+/// without them says nothing about them.
+#[test]
+fn measurements_are_passed_in_and_the_plan_stays_deterministic() {
+    use loadmaster_plan::explain::explain;
+    use loadmaster_plan::speed::{Benched, Calibration, Measured, Source};
+
+    let hw = with_bandwidth(FakeHw::rtx_4090().0, 1008);
+    let m = model(QWEN3_8B);
+    let style = loadmaster_plan::explain::Style::PLAIN;
+    let run = |req: &PlanRequest| {
+        let p = plan(&m, &hw, &hw.gpus[0], req).unwrap();
+        let text = explain(&p, style) + &serde_json::to_string(&p).unwrap();
+        (p, text)
+    };
+    let (plain, text) = run(&at(8192));
+    assert_eq!(plain.speed_source, Source::Estimated);
+    for word in ["speed_source", "calibration", "measured\"", "correction"] {
+        assert!(!text.contains(word), "{word} in {text}");
+    }
+
+    // Another model ran 1.2 times as fast as its estimate.
+    let calibration = Calibration::from_benches(&[Benched {
+        runs: 1,
+        rows: vec![((1000, 1200), 1320)],
+    }]);
+    let corrected = PlanRequest {
+        calibration,
+        ..at(8192)
+    };
+    let (p, text) = run(&corrected);
+    assert_eq!(run(&corrected).1, text);
+    assert_eq!(p.speed_source, Source::Calibrated);
+    assert!(
+        text.contains("x1.20, from 1 bench run of 1 model"),
+        "{text}"
+    );
+    let raw = plain.speed.as_ref().unwrap().at[0].tok_s_x10;
+    assert_eq!(p.speed.unwrap().at[0].tok_s_x10.0, raw.0 * 6 / 5);
+
+    // This file was measured: the number replaces the estimate.
+    let measured = PlanRequest {
+        measured: vec![Measured {
+            ctx: 4096,
+            tok_s_x10: (1310, 1330),
+            planned_gpu_bytes: plain.footprint.gpu_bytes,
+        }],
+        ..corrected
+    };
+    let (p, text) = run(&measured);
+    assert_eq!(run(&measured).1, text);
+    assert_eq!(p.speed_source, Source::Measured);
+    assert_eq!(p.speed.unwrap().shown(), Some((1310, 1330)));
+    assert!(text.contains("\"speed_source\":\"measured\""), "{text}");
+
+    // A row that ran with layers on the CPU says nothing about a plan that is all on the GPU.
+    let mut offloaded = measured;
+    offloaded.measured[0].planned_gpu_bytes = 1 << 30;
+    assert_eq!(run(&offloaded).0.speed_source, Source::Calibrated);
+}
+
+/// Published llama-bench tg128 results of gpt-oss 20B (mxfp4), whose active experts are few
+/// bytes, so the time per layer dominates:
+/// https://github.com/ggml-org/llama.cpp/discussions/15396
+#[test]
+fn mixture_of_experts_estimates_hold_published_results() {
+    let m = model(GPT_OSS_20B);
+    for (hw, seen) in [
+        ("rtx 3090", 1618),
+        ("rtx 4090", 2252),
+        ("m2 ultra 192gb", 1161),
+        ("m3 ultra 512gb", 1155),
+        ("m4 max 36gb", 924),
+        ("m1 max 64gb", 752),
+        ("m1 pro 32gb", 457),
+    ] {
+        let snap = loadmaster_hw::pretend(hw).unwrap();
+        let p = plan(&m, &snap, &snap.gpus[0], &at(1024)).unwrap();
+        let (lo, hi) = p.speed.unwrap().at[0].tok_s_x10;
+        assert!(lo <= seen && seen <= hi, "{hw}: {seen} outside {lo}-{hi}");
+    }
+}

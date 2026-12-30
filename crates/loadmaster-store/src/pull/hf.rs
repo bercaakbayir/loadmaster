@@ -3,6 +3,7 @@
 //! `snapshots/<commit>/<path>` symlinks into the blobs, and `refs/<branch>` naming the
 //! commit. `loadmaster scan`, `hf download` and `llama-server -hf` all find the result.
 
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use loadmaster_model::ModelInfo;
@@ -90,7 +91,7 @@ pub fn snapshot_path(root: &Path, repo: &str, commit: &str, file: &str) -> PathB
 
 /// Download `files` of `repo` at `commit` into the hub cache at `root`. `rev` is what the
 /// user asked for; when it is a branch or tag, `refs/<rev>` is pointed at the commit.
-/// `progress(index, bytes_on_disk)` reports the file being written.
+/// `progress(index, bytes_on_disk)` reports the file being written, and can stop the pull.
 pub fn pull(
     hub: &Hub,
     root: &Path,
@@ -98,7 +99,7 @@ pub fn pull(
     rev: &str,
     commit: &str,
     files: &[RemoteFile],
-    progress: &mut dyn FnMut(usize, u64),
+    progress: &mut dyn FnMut(usize, u64) -> ControlFlow<()>,
 ) -> Result<Vec<Pulled>, Error> {
     let dir = repo_dir(root, repo);
     let io = |path: &Path| {

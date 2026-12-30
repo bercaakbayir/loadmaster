@@ -104,6 +104,13 @@ args = { ctx = 8192, ubatch = 512, flash_attn = true, ngl = 0, kv = "f16" }
 gpu = { model = 0, kv = 0, compute = 0 }
 cpu = { model = 1518.32, kv = 256, compute = 76.02 }
 
+# Generation speed: `cargo xtask validate` checks that the estimate's band holds it.
+# Llama 3.2 1B on an Apple M5 Pro with 24 GB, llama.cpp Metal, on mains power (ADR 0036).
+[[model.speed]]
+hardware = "m5 pro 24gb"
+ctx = 4096
+tok_s = [173.0, 177.0]
+
 [[model]]
 name = "Qwen3 0.6B Q4_K_M"
 sha256 = "7f4030143c1c477224c5434f8272c662a8b042079a0a584f0a27a1684fe2e1fa"
@@ -193,3 +200,51 @@ observed_on = "2026-11-06"
 args = { ctx = 32768, ubatch = 512, flash_attn = true, ngl = 25, kv = "f16" }
 gpu = { model = 497.39, kv = 384, rs = 19.27, compute = 128.43 }
 cpu = { model = 198.93, kv = 0, compute = 40.02 }
+
+# Mixture-of-experts models: speeds that others published. Only the header is used.
+#
+# Active parameters come from `expert_used_count` of `expert_count`: 4 of 32 here. The name has
+# no `A3B` style tag. llama-bench tg128, llama.cpp a094f38 (CUDA) and 79c1160 (Metal):
+# https://github.com/ggml-org/llama.cpp/discussions/15396 (read 2026-12-24)
+[[model]]
+name = "gpt-oss 20B mxfp4"
+sha256 = "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901"
+header_url = "https://huggingface.co/ggml-org/gpt-oss-20b-GGUF/resolve/main/gpt-oss-20b-MXFP4.gguf"
+
+[[model.speed]]
+hardware = "rtx 3090"
+ctx = 1024
+tok_s = [161.77, 161.95]
+
+[[model.speed]]
+hardware = "rtx 4090"
+ctx = 1024
+tok_s = [221.95, 225.22]
+
+[[model.speed]]
+hardware = "m2 ultra 192gb"
+ctx = 1024
+tok_s = [116.08, 116.08]
+
+[[model.speed]]
+hardware = "m1 max 64gb"
+ctx = 1024
+tok_s = [75.15, 75.15]
+
+[[model.speed]]
+hardware = "m1 pro 32gb"
+ctx = 1024
+tok_s = [45.68, 45.68]
+
+# 8 of 128 experts. Nine prompts of 192 tokens at `-c 10000 -ngl 99`, llama.cpp b9079, no draft
+# model; mean 128.08 tok/s:
+# https://insiderllm.com/guides/wicked-fast-gemma-4-26b-a4b-vs-qwen-3-6-27b-rtx-3090/
+[[model]]
+name = "Gemma 4 26B A4B UD-Q4_K_XL"
+sha256 = "ef728c8e0c337fd1067b947af006e38a9ef2419e56feced4fd29b4bf0636e30c"
+header_url = "https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF/resolve/main/gemma-4-26B-A4B-it-UD-Q4_K_XL.gguf"
+
+[[model.speed]]
+hardware = "rtx 3090"
+ctx = 10000
+tok_s = [123.2, 130.8]

@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+ loadmaster   1 Find   2 Library  [3 Serve]  4 History                ○ stopped
+╭ endpoints · 1 model ───────────────────────────── /home/ana/desk/models.lock ╮
+│ ○ stopped   http://127.0.0.1:8080/v1                                         │
+│ now         the server does not run · u starts it                            │
+│                                                                              │
+│  STATE    NAME                     KIND    TOK/S 1ST TOK REQ WAIT   CPU  GPU │
+│ ▌-        qwen3-30b-a3b-q4_k_m     chat        -       -   -    -     -    - │
+╰ NAME is the "model" of a request · ▶ live, else the last answer ─────────────╯
+╭ [activity] memory  entry  projects  ──────────────────────────── v next view ╮
+│                                                                              │
+│ The server does not run.                                                     │
+│ Press u to start it. Loads, requests and problems then show here, as `lm up` │
+│ prints them.                                                                 │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ u start the server  c copy curl  v next view  L log  x remove  ? all keys
+
+100x30
+ loadmaster   1 Find   2 Library  [3 Serve]  4 History                                    ○ stopped
+╭ endpoints · 1 model ───────────────────────────────────────────────── /home/ana/desk/models.lock ╮
+│ ○ stopped   http://127.0.0.1:8080/v1                                                             │
+│ now         the server does not run · u starts it                                                │
+│                                                                                                  │
+│  STATE    NAME                                         KIND    TOK/S 1ST TOK REQ WAIT   CPU  GPU │
+│ ▌-        qwen3-30b-a3b-q4_k_m                         chat        -       -   -    -     -    - │
+╰ NAME is the "model" of a request · ▶ live, else the last answer ─────────────────────────────────╯
+╭ [activity] memory  entry  projects  ──────────────────────────────────────────────── v next view ╮
+│                                                                                                  │
+│ The server does not run.                                                                         │
+│ Press u to start it. Loads, requests and problems then show here, as `lm up` prints them.        │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ u start the server  c copy curl  v next view  L log  x remove  ↑↓ select  ? all keys
+
+140x40
+ loadmaster   1 Find   2 Library  [3 Serve]  4 History                                                                            ○ stopped
+╭ endpoints · 1 model ───────────────────────────────────────────────────────────────────────────────────────── /home/ana/desk/models.lock ╮
+│ ○ stopped   http://127.0.0.1:8080/v1                                                                                                     │
+│ now         the server does not run · u starts it                                                                                        │
+│                                                                                                                                          │
+│  STATE    NAME                                                                                 KIND    TOK/S 1ST TOK REQ WAIT   CPU  GPU │
+│ ▌-        qwen3-30b-a3b-q4_k_m                                                                 chat        -       -   -    -     -    - │
+╰ NAME is the "model" of a request · ▶ live, else the last answer ─────────────────────────────────────────────────────────────────────────╯
+╭ activity ────────────────────────────────────────────────────────────────╮╭ memory ──────────────────────────────────────────────────────╮
+│                                                                          ││ GPU0 GeForce RTX 3090 (pretend)  23.5 GiB usable of 24.0 GiB │
+│ The server does not run.                                                 ││ :░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│ Press u to start it. Loads, requests and problems then show here, as `lm ││ 0            5           10           15            24.0 GiB │
+│ up` prints them.                                                         ││ : other programs 0.5  ░ free 23.5 GiB                        │
+│                                                                          ││ RAM  24.0 GiB free of 32.0 GiB                               │
+│                                                                          ││ :::::::::::::::░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│                                                                          ││ 0                  10                 20            32.0 GiB │
+│                                                                          ││ : other programs 8.0  ░ free 24.0 GiB                        │
+│                                                                          ││ qwen3-30b-a3b-q4_k_m  planned 19.9 GiB · not loaded          │
+│                                                                          │╰──────────────────────────────────────────────────────────────╯
+│                                                                          │╭ entry ───────────────────────────────────────────────────────╮
+│                                                                          ││ split    49/49 layers on the GPU, the output head too        │
+│                                                                          ││          0000000000000000000000000000000000000000000000000   │
+│                                                                          ││          one column for each layer: the digit is its GPU     │
+│                                                                          ││ runtime  llama.cpp                                           │
+│                                                                          ││ context  40960 tokens for each request                       │
+│                                                                          ││ command  llama-server -c 40960 -ngl 49 -fa on -np 1 --jinja  │
+│                                                                          ││ source   /home/ana/models/Qwen3-30B-A3B-Q4_K_M.gguf          │
+│                                                                          ││                                                              │
+│                                                                          ││                                                              │
+│                                                                          ││                                                              │
+│                                                                          ││                                                              │
+│                                                                          ││                                                              │
+╰──────────────────────────────────────────────────────────────────────────╯│                                                              │
+╭ projects ────────────────────────────────────────────────────────────────╮│                                                              │
+│                                                                          ││                                                              │
+│ The server does not run.                                                 ││                                                              │
+│ A client names its project with the header X-Loadmaster-Project, or with ││                                                              │
+│ the API key lm-<project>. Without one its program name counts.           ││                                                              │
+╰──────────────────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────────╯
+ u start the server  c copy curl  v next view  L log  x remove  ↑↓ select  ? all keys

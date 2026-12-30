@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{Source, escape};
@@ -66,7 +66,7 @@ struct Model {
 }
 
 /// What the observe stage measured for one response. `None` is "the response did not say".
-#[derive(Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Finished {
     pub gen_tokens: Option<u64>,
     pub prompt_tokens: Option<u64>,

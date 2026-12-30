@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+ loadmaster   1 Find   2 Library   3 Serve  [4 History]               ○ stopped
+╭ history ──────────────────────────────────────────────────── ← last 7 days → ╮
+│                                                                              │
+│ Nothing was recorded yet.                                                    │
+│ The server records what each model uses into /home/ana/.loadmaster/state.db. │
+│ Press 3 for Serve and u to start it, then send some requests.                │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ Enter open  ←→ range  v next view  p by project  ↑↓ select  ? all keys
+
+100x30
+ loadmaster   1 Find   2 Library   3 Serve  [4 History]                                   ○ stopped
+╭ history ──────────────────────────────────────────────────────────────────────── ← last 7 days → ╮
+│                                                                                                  │
+│ Nothing was recorded yet.                                                                        │
+│ The server records what each model uses into /home/ana/.loadmaster/state.db.                     │
+│ Press 3 for Serve and u to start it, then send some requests.                                    │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ Enter open  ←→ range  v next view  p by project  ↑↓ select  ? all keys
+
+140x40
+ loadmaster   1 Find   2 Library   3 Serve  [4 History]                                                                           ○ stopped
+╭ history ──────────────────────────────────────────────────────────────────────────────────────────────────────────────── ← last 7 days → ╮
+│                                                                                                                                          │
+│ Nothing was recorded yet.                                                                                                                │
+│ The server records what each model uses into /home/ana/.loadmaster/state.db.                                                             │
+│ Press 3 for Serve and u to start it, then send some requests.                                                                            │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ Enter open  ←→ range  v next view  p by project  ↑↓ select  ? all keys

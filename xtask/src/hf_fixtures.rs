@@ -31,7 +31,7 @@ fn safetensors(tensors: &[T]) -> Vec<u8> {
     }
     header.insert("__metadata__".into(), json!({ "format": "pt" }));
     let mut text = serde_json::to_vec(&Value::Object(header)).unwrap();
-    while text.len() % 8 != 0 {
+    while !text.len().is_multiple_of(8) {
         text.push(b' ');
     }
     let mut out = (text.len() as u64).to_le_bytes().to_vec();
@@ -251,6 +251,82 @@ fn gemma3_multimodal() -> Dir {
     }
 }
 
+/// Gemma 4 E2B, config and tensor table as in unsloth/gemma-4-E2B-it (header read 2026-12-24),
+/// without the vision and audio towers.
+fn gemma4_e2b() -> Dir {
+    let (h, ple, vocab, n_layer, shared) = (1536u64, 256u64, 262144u64, 35u64, 20u64);
+    let lm = "model.language_model";
+    let dt = "BF16";
+    let mut all: Vec<T> = vec![
+        (format!("{lm}.embed_tokens.weight"), dt, vec![vocab, h]),
+        (
+            format!("{lm}.embed_tokens_per_layer.weight"),
+            dt,
+            vec![vocab, ple * n_layer],
+        ),
+        (
+            format!("{lm}.per_layer_model_projection.weight"),
+            dt,
+            vec![ple * n_layer, h],
+        ),
+        (
+            format!("{lm}.per_layer_projection_norm.weight"),
+            dt,
+            vec![ple],
+        ),
+        (format!("{lm}.norm.weight"), dt, vec![h]),
+    ];
+    let global = |il: u64| (il + 1).is_multiple_of(5);
+    for il in 0..n_layer {
+        let p = format!("{lm}.layers.{il}");
+        let head = if global(il) { 512 } else { 256 };
+        let ff = if il + shared >= n_layer { 12288 } else { 6144 };
+        all.extend(dense_layer(&p, h, 8 * head, head, ff, dt));
+        for (n, shape) in [
+            ("self_attn.q_norm.weight", vec![head]),
+            ("self_attn.k_norm.weight", vec![head]),
+            ("pre_feedforward_layernorm.weight", vec![h]),
+            ("post_feedforward_layernorm.weight", vec![h]),
+            ("post_per_layer_input_norm.weight", vec![h]),
+            ("per_layer_input_gate.weight", vec![ple, h]),
+            ("per_layer_projection.weight", vec![h, ple]),
+            ("layer_scalar", vec![1]),
+        ] {
+            all.push((format!("{p}.{n}"), dt, shape));
+        }
+    }
+    let types: Vec<&str> = (0..n_layer)
+        .map(|il| match global(il) {
+            true => "full_attention",
+            false => "sliding_attention",
+        })
+        .collect();
+    let mut files = sharded(&all, 2);
+    files.insert(
+        "config.json".into(),
+        json_file(&json!({
+            "architectures": ["Gemma4ForConditionalGeneration"],
+            "model_type": "gemma4",
+            "text_config": {
+                "model_type": "gemma4_text",
+                "hidden_size": h, "intermediate_size": 6144, "use_double_wide_mlp": true,
+                "head_dim": 256, "global_head_dim": 512,
+                "num_hidden_layers": n_layer, "num_attention_heads": 8,
+                "num_key_value_heads": 1, "num_global_key_value_heads": null,
+                "num_kv_shared_layers": shared, "hidden_size_per_layer_input": ple,
+                "layer_types": types, "sliding_window": 512, "num_experts": null,
+                "max_position_embeddings": 131072, "vocab_size": vocab,
+                "tie_word_embeddings": true
+            },
+            "torch_dtype": "bfloat16"
+        })),
+    );
+    Dir {
+        name: "gemma-4-E2B-it",
+        files,
+    }
+}
+
 /// EXL3 linear: an int16 trellis of `in/16 x out/16 x 16*bits` plus f16 input/output
 /// sign vectors, i.e. `bits / 8` bytes per weight.
 fn exl3_linear(name: &str, input: u64, output: u64, bits: u64) -> Vec<T> {
@@ -310,6 +386,7 @@ pub fn dirs() -> Vec<Dir> {
         llama_bf16_sharded(),
         qwen3_awq(),
         gemma3_multimodal(),
+        gemma4_e2b(),
         qwen3_exl3(),
     ]
 }

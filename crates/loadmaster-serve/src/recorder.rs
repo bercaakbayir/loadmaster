@@ -1,9 +1,10 @@
 //! The history recorder: every [`RECORD_EVERY`], store what the metric sources hold in
 //! the state database, so the numbers survive a restart of `loadmaster up` (ADR 0021).
 //!
-//! It reads the three metric sources and nothing else: the newest resource sample of each
-//! loaded model, the traffic totals (it stores the difference since its last write), and
-//! the lifecycle events. So it stores counts, sizes and times. It never sees a request or
+//! It reads the metric sources and nothing else: the newest resource sample of each
+//! loaded model, the traffic totals (it stores the difference since its last write),
+//! the lifecycle events, and the requests per project (ADR 0037). So it stores counts,
+//! sizes, times and project labels. It never sees a request or
 //! a response, and stores no text from them.
 //!
 //! SQLite blocks, so one thread owns the database and writes what the recorder sends it.
@@ -14,6 +15,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use loadmaster_state::Db;
+use loadmaster_state::clients::{self, ProjectUsage};
 use loadmaster_state::history::{self, Batch, Event, EventKind, Sample, TOTAL, Usage};
 
 use crate::metrics::lifecycle;
@@ -167,6 +169,8 @@ fn collect(sup: &Supervisor, before: &mut Before, end: Instant, now: SystemTime)
 
 enum Message {
     Store(Batch),
+    /// Requests per project up to this time.
+    Projects(i64, Vec<ProjectUsage>),
     Prune(i64),
 }
 
@@ -182,11 +186,13 @@ pub struct Recorder {
 impl Recorder {
     /// Start the thread that owns `db`, and delete rows that are too old.
     pub fn start(sup: Arc<Supervisor>, mut db: Db) -> Recorder {
+        sup.metrics.clients.start_recording();
         let (to_writer, inbox) = mpsc::channel();
         let writer = std::thread::spawn(move || {
             for message in inbox {
                 let result = match message {
                     Message::Store(batch) => history::record(&mut db, &batch),
+                    Message::Projects(at, usage) => clients::record(&mut db, at, &usage),
                     Message::Prune(now) => history::prune(&mut db, now).map(|_| ()),
                 };
                 if let Err(e) = result {
@@ -207,12 +213,17 @@ impl Recorder {
     /// Store what happened since the last call.
     pub fn tick(&mut self) {
         let now = Instant::now();
-        let batch = collect(&self.sup, &mut self.before, now, SystemTime::now());
+        let wall = SystemTime::now();
+        let batch = collect(&self.sup, &mut self.before, now, wall);
         let Some(to_writer) = &self.to_writer else {
             return;
         };
         if !batch.is_empty() {
             let _ = to_writer.send(Message::Store(batch));
+        }
+        let projects = self.sup.metrics.clients.take();
+        if !projects.is_empty() {
+            let _ = to_writer.send(Message::Projects(unix(wall), projects));
         }
         if now.duration_since(self.pruned) >= PRUNE_EVERY {
             self.pruned = now;

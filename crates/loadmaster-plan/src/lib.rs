@@ -7,6 +7,7 @@ pub mod alternatives;
 pub mod emit;
 pub mod explain;
 pub mod footprint;
+pub mod score;
 pub mod set;
 pub mod speed;
 mod vllm;
@@ -97,6 +98,14 @@ pub struct PlanRequest {
     pub extra_gpus: Vec<Gpu>,
     /// Parallel slots (llama.cpp only).
     pub parallel: Parallel,
+    /// Evaluate this placement instead of searching for one (llama.cpp and exl3): the
+    /// footprint and speed of a split chosen by hand. The KV type is the best that fits at
+    /// it, unless `kv` forces one.
+    pub placement: Option<Placement>,
+    /// What this machine measured with this file, read by the caller (llama.cpp only).
+    pub measured: Vec<speed::Measured>,
+    /// The correction of this machine's estimates, read by the caller (llama.cpp only).
+    pub calibration: Option<speed::Calibration>,
 }
 
 impl Default for PlanRequest {
@@ -110,6 +119,9 @@ impl Default for PlanRequest {
             mmproj_offload: true,
             extra_gpus: Vec::new(),
             parallel: Parallel::Unset,
+            placement: None,
+            measured: Vec::new(),
+            calibration: None,
         }
     }
 }
@@ -134,6 +146,11 @@ pub struct ModelSummary {
     pub weight_bytes: u64,
     pub mmproj: Option<String>,
     pub moe: bool,
+    /// Mixture-of-experts models: all parameters, and those that one token uses.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub params: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub params_active: Option<u64>,
     pub chat_template_blake3: Option<String>,
     /// `org/name` when the model came from the Hugging Face cache or Hub (vLLM serves by
     /// repo id).
@@ -248,6 +265,9 @@ pub struct Plan {
     /// Generation speed from memory bandwidth (llama.cpp only, when bandwidth is known).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speed: Option<speed::Speed>,
+    /// Where the speed comes from, when it is more than an estimate.
+    #[serde(skip_serializing_if = "speed::Source::is_estimated")]
+    pub speed_source: speed::Source,
     /// Parallel slots, when the plan was asked for them (`--parallel`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub slots: Option<Slots>,
@@ -504,6 +524,8 @@ fn summary(model: &ModelInfo) -> ModelSummary {
         weight_bytes: model.weight_bytes,
         mmproj: model.mmproj.as_ref().map(|m| m.path.display().to_string()),
         moe: model.is_moe(),
+        params: model.params_active().map(|_| model.params_total()),
+        params_active: model.params_active(),
         chat_template_blake3: model.chat_template.as_ref().map(|t| t.blake3.clone()),
         hf_repo: match &model.source {
             Source::HfCache { repo, .. } | Source::HfRemote { repo, .. } => Some(repo.clone()),
@@ -699,6 +721,38 @@ fn search_plan(
     let n_layer = model.n_layer;
     let mut st = State::default();
 
+    // 0. A placement chosen by hand: evaluate it, with the best KV type that fits there.
+    if let Some(pl) = req.placement {
+        let pl = Placement {
+            n_gpu_layers: pl.n_gpu_layers.min(n_layer + 1),
+            n_cpu_moe: if model.is_moe() {
+                pl.n_cpu_moe.min(n_layer)
+            } else {
+                0
+            },
+        };
+        let kv = req.kv.unwrap_or_else(|| {
+            kv_order
+                .iter()
+                .copied()
+                .filter(|&kv| kv != KvType::Q4_0)
+                .find(|&kv| s.eval(pl, ctx, kv).is_some_and(|c| s.fits(&c)))
+                .unwrap_or(kv_order[0])
+        });
+        if let Some(c) = s.eval(pl, ctx, kv) {
+            st.consider(
+                &s,
+                format!(
+                    "set by hand: -ngl {} --n-cpu-moe {}, {} KV",
+                    pl.n_gpu_layers,
+                    pl.n_cpu_moe,
+                    kv.flag()
+                ),
+                c,
+            );
+        }
+    }
+
     // 1. Everything on the GPU, best KV type first. On unified memory a KV type that only
     //    just fits is passed over for a smaller one (not q4_0) that leaves the RAM margin.
     let safe_kv = kv_order.iter().copied().find(|&kv| {
@@ -707,7 +761,7 @@ fn search_plan(
                 .is_some_and(|c| s.fits_safely(&c))
     });
     let mut tight_kv = Vec::new();
-    for &kv in &kv_order {
+    for &kv in kv_order.iter().filter(|_| req.placement.is_none()) {
         let Some(c) = s.eval(Placement::full(n_layer), ctx, kv) else {
             continue;
         };
@@ -725,7 +779,7 @@ fn search_plan(
 
     // 2. Offload with q8_0 KV (or the forced type): routed experts first for MoE, since
     //    they dominate bytes but not latency, then whole layers.
-    if st.chosen.is_none() && allow_offload {
+    if st.chosen.is_none() && allow_offload && req.placement.is_none() {
         let kv = match req.kv {
             Some(kv) => kv,
             None if kv_order.contains(&KvType::Q8_0) => KvType::Q8_0,
@@ -814,7 +868,13 @@ fn search_plan(
         ));
     }
 
-    let mut kv_reason = kv_reason(req.kv, &c, n_layer, &kv_order);
+    let mut kv_reason = match req.placement {
+        Some(_) if req.kv.is_none() => format!(
+            "placement set by hand; {} is the best KV type that fits there",
+            c.cfg.kv.flag()
+        ),
+        _ => kv_reason(req.kv, &c, n_layer, &kv_order),
+    };
     if !tight_kv.is_empty() {
         kv_reason = format!(
             "{} fits but would leave under {UNIFIED_RAM_MARGIN_PCT}% of available RAM unused; {} leaves that margin",
@@ -871,6 +931,12 @@ fn search_plan(
         }
         _ => None,
     };
+    let speed = if req.runtime == Runtime::LlamaCpp && !model.is_embedding() {
+        let full = c.placement.is_full(n_layer);
+        speed::with_measurements(speed, model, gpu, req, ctx, full)
+    } else {
+        speed
+    };
     let mut plan = Plan {
         model: summary(model),
         gpu: gpu.clone(),
@@ -895,6 +961,7 @@ fn search_plan(
         mmproj_on_cpu: model.mmproj.is_some() && !req.mmproj_offload,
         devices: device_names(hw, &s.gpus),
         gpus: split_gpus,
+        speed_source: speed.as_ref().map(speed::Speed::source).unwrap_or_default(),
         speed,
         slots,
     };

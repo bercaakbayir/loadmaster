@@ -211,7 +211,7 @@ pub async fn measure(c: &Client, model: &str, p: &Prompt) -> Result<Sample, Stri
     )
 }
 
-fn median(mut v: Vec<f64>) -> Option<f64> {
+pub(crate) fn median(mut v: Vec<f64>) -> Option<f64> {
     if v.is_empty() {
         return None;
     }

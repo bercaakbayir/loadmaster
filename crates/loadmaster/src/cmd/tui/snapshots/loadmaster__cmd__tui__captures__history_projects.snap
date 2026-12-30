@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+ loadmaster   1 Find   2 Library   3 Serve  [4 History]               ○ stopped
+╭ history · by project ─────────────────────────────────────── ← last 7 days → ╮
+│  PROJECT          MODEL                   REQ PER DAY ERRORS       OUT  LAST │
+│ ▌openai           qwen3-30b-a3b            20     6.6      0     11400 12-22 │
+│  openai           qwen3-8b                 40    13.2      4     22800 12-22 │
+│  shop             qwen3-30b-a3b            50    16.4      0     28500 12-22 │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+  A client names its project with the header X-Loadmaster-Project, or with the
+  API key lm-<project>. Without one its program name counts.
+ p by model  ←→ range  ↑↓ select  ? all keys
+
+100x30
+ loadmaster   1 Find   2 Library   3 Serve  [4 History]                                   ○ stopped
+╭ history · by project ─────────────────────────────────────────────────────────── ← last 7 days → ╮
+│  PROJECT                MODEL            REQ PER DAY ERRORS        IN       OUT             LAST │
+│ ▌openai                 qwen3-30b-a3b     20     6.6      0     34000     11400 2026-12-22 12:00 │
+│  openai                 qwen3-8b          40    13.2      4     68000     22800 2026-12-22 11:00 │
+│  shop                   qwen3-30b-a3b     50    16.4      0     85000     28500 2026-12-22 12:00 │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+  A client names its project with the header X-Loadmaster-Project, or with the API key
+  lm-<project>. Without one its program name counts.
+ p by model  ←→ range  ↑↓ select  ? all keys
+
+140x40
+ loadmaster   1 Find   2 Library   3 Serve  [4 History]                                                                           ○ stopped
+╭ history · by project ─────────────────────────────────────────────────────────────────────────────────────────────────── ← last 7 days → ╮
+│  PROJECT                MODEL                                                    REQ PER DAY ERRORS        IN       OUT             LAST │
+│ ▌openai                 qwen3-30b-a3b                                             20     6.6      0     34000     11400 2026-12-22 12:00 │
+│  openai                 qwen3-8b                                                  40    13.2      4     68000     22800 2026-12-22 11:00 │
+│  shop                   qwen3-30b-a3b                                             50    16.4      0     85000     28500 2026-12-22 12:00 │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+  A client names its project with the header X-Loadmaster-Project, or with the API key lm-<project>. Without one its program name counts.
+
+ p by model  ←→ range  ↑↓ select  ? all keys

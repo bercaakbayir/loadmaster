@@ -14,6 +14,11 @@ loadmaster follows llama.cpp, because the goal is to predict what `llama-server`
   `N > n_layer`; observed runs at `-ngl 1, 8, 16` on llama.cpp build 11669 disproved it.)
 - Token embeddings (`token_embd*`) always stay on the CPU, whatever `-ngl` is. (§7 says
   "unless -ngl covers all layers"; observed `CPU_Mapped` 266 MiB at every `-ngl`.)
+- Per-layer embedding tables (`per_layer_token_embd*`: Gemma 3n, Gemma 4 E2B, Qwen4) also stay
+  on the CPU: llama.cpp makes them an input tensor, and always keeps the input layer there.
+  (Amended 2026-12-24, from `load_tensors` in src/llama-model.cpp at 38eff130; before, they
+  counted as GPU memory.) They count in full as host memory. This is an upper bound: llama.cpp
+  reads some tables over 4 GiB from the file on demand (`TENSOR_READ_LAZY`).
 - A tied output head (no `output.weight`) is loaded as a second copy of `token_embd` on the
   output device, so its bytes count on the GPU.
 - `--n-cpu-moe k` keeps the routed-expert tensors (`*_exps*`) of layers `0..k` on the CPU.

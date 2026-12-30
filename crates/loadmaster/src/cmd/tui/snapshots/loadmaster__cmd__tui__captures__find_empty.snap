@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+ loadmaster  [1 Find]  2 Library   3 Serve   4 History                ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable     ←→ ctx auto  r runtime auto  g GPU auto
+╭ search the Hub ──────────────────────────────────────────────────────────────╮
+│ / press / and type a name, hf://org/repo or ollama://name                    │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ f size any · fit all · disk all · quants best · arch any · speed any ·
+   by known · order trending  s best for: balanced
+╭ [all] chat  vision  audio  embed  v type ────────────────── 0 shown · 0 read ╮
+│                                                                              │
+│ No model is listed yet.                                                      │
+│ Enter lists the models that fit this machine, the best score first.          │
+│ / searches by name. A name like ollama://llama3.2 opens an Ollama model.     │
+│ Then Enter on a model shows its quants, and Enter on a quant downloads it.   │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ Enter list models  / search  v type  f filters  ? all keys
+
+100x30
+ loadmaster  [1 Find]  2 Library   3 Serve   4 History                                    ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                         ←→ ctx auto  r runtime auto  g GPU auto
+╭ search the Hub ──────────────────────────────────────────────────────────────────────────────────╮
+│ / press / and type a name, hf://org/repo or ollama://name                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ f size any · fit all · disk all · quants best · arch any · speed any · by known · order trending
+   s best for: balanced
+╭ [all] chat  vision  audio  embed  v type ────────────────────────────────────── 0 shown · 0 read ╮
+│                                                                                                  │
+│ No model is listed yet.                                                                          │
+│ Enter lists the models that fit this machine, the best score first.                              │
+│ / searches by name. A name like ollama://llama3.2 opens an Ollama model.                         │
+│ Then Enter on a model shows its quants, and Enter on a quant downloads it.                       │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ Enter list models  / search  v type  f filters  ? all keys
+
+140x40
+ loadmaster  [1 Find]  2 Library   3 Serve   4 History                                                                            ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                                                                 ←→ ctx auto  r runtime auto  g GPU auto
+╭ search the Hub ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ / press / and type a name, hf://org/repo or ollama://name                                                                                │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ f size any · fit all · disk all · quants best · arch any · speed any · by known · order trending  s best for: balanced
+╭ [all] chat  vision  audio  embed  v type ────────────────────────────────────────────────────────────────────────────── 0 shown · 0 read ╮
+│                                                                                                                                          │
+│ No model is listed yet.                                                                                                                  │
+│ Enter lists the models that fit this machine, the best score first.                                                                      │
+│ / searches by name. A name like ollama://llama3.2 opens an Ollama model.                                                                 │
+│ Then Enter on a model shows its quants, and Enter on a quant downloads it.                                                               │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+│                                                                                                                                          │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ Enter list models  / search  v type  f filters  ? all keys

@@ -2,7 +2,7 @@
 source: crates/loadmaster-plan/tests/snapshots.rs
 expression: "render(QWEN3_30B_A3B, FakeHw::m2_8g(), Some(8192), None)"
 ---
-Qwen3 30B A3B  ·  Q4_K_M  ·  48 layers · MoE  ·  ctx 8192
+Qwen3 30B A3B  ·  Q4_K_M  ·  48 layers · MoE, 30.5B parameters, 3.4B active  ·  ctx 8192
 
 ✗ Doesn't fit: 12.6 GiB short on free RAM (GPU and CPU share 8.0 GiB)
 

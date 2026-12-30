@@ -18,7 +18,7 @@ pub struct FakeArgs {
     /// (tokens/s in `/completion` and chat `timings`), `--pace` (a text answer takes real
     /// time: `max_tokens` tokens, one per streamed chunk, at `--speed`), `--reply-delay SECS`
     /// (a chat completion waits this long before it answers, and a streamed one again before
-    /// each event).
+    /// each event), `--reply-when FILE` (a chat completion waits until FILE exists).
     /// `-m PATH` sets the reported chat template from that model file. Anything else
     /// (runtime flags such as `-c`) is ignored.
     #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -72,6 +72,7 @@ pub fn run(a: FakeArgs) -> anyhow::Result<ExitCode> {
     if let Some(s) = value("--reply-delay") {
         cfg.reply_delay = std::time::Duration::from_secs_f64(s.parse().context("--reply-delay")?);
     }
+    cfg.reply_when = value("--reply-when").map(Into::into);
     let log = match value("--log-fixture") {
         Some(p) => std::fs::read_to_string(p).with_context(|| format!("reading {p}"))?,
         None => String::new(),

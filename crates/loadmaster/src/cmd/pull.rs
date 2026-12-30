@@ -3,16 +3,22 @@
 //! Ollama's store (`pull_ollama.rs`, ADR 0023).
 
 use std::io::{IsTerminal, Write};
-use std::path::Path;
+use std::ops::ControlFlow;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use loadmaster_plan::score::{Fields, Goal, Score};
+use loadmaster_plan::speed::Source;
 use loadmaster_plan::{PlanRequest, explain};
 use loadmaster_store::pull::{self, hf};
 use loadmaster_store::quants::{find_quant, repo_quants};
 use loadmaster_store::remote::{self, Hub, Search, Spec};
 use serde::Serialize;
 
-use super::plan::{RepoRow, best_fit, plan_repo_quants};
+use super::disk_fit::{Disk, DiskFit, missing_hf};
+use super::measured::{Known, SpeedArgs, speed_cell};
+use super::plan::{EXPERTS_NOTE, RepoRow, best_fit, fit_label, plan_repo_quants};
+use super::score_table::{self, Column};
 
 #[path = "pull_ollama.rs"]
 mod ollama;
@@ -51,10 +57,47 @@ pub struct Args {
     /// Context length to check the fit at. Default: the largest that fits.
     #[arg(long)]
     ctx: Option<u32>,
+    /// What the score favours: the weights of its parts.
+    #[arg(long = "for", value_enum, default_value_t = crate::For::Balanced)]
+    goal: crate::For,
+    /// Download even when the free disk space is too small for it.
+    #[arg(long)]
+    force: bool,
+    /// Show every input of each score under the list.
+    #[arg(long)]
+    explain: bool,
     #[arg(long)]
     json: bool,
     #[command(flatten)]
+    speed: SpeedArgs,
+    #[command(flatten)]
     hw: crate::HwArgs,
+}
+
+impl Args {
+    /// The arguments that `loadmaster tui` pulls with.
+    pub(crate) fn for_screen(
+        model: String,
+        gpu: String,
+        ctx: Option<u32>,
+        hw: crate::HwArgs,
+    ) -> Self {
+        Args {
+            model,
+            list: true,
+            quant: None,
+            all_repos: false,
+            yes: false,
+            gpu,
+            ctx,
+            goal: crate::For::Balanced,
+            force: false,
+            explain: false,
+            json: false,
+            speed: SpeedArgs::default(),
+            hw,
+        }
+    }
 }
 
 /// Other repos of the base model that `--all-repos` looks at, most downloaded first. Each
@@ -63,15 +106,15 @@ const ALL_REPOS_LIMIT: u32 = 12;
 
 /// One quant in the list.
 #[derive(Debug, Clone, Serialize)]
-struct QuantRow {
-    repo: String,
+pub(crate) struct QuantRow {
+    pub(crate) repo: String,
     /// The commit the list was made from; the download uses the same one.
     revision: String,
-    file: String,
+    pub(crate) file: String,
     quant: String,
-    size_bytes: u64,
+    pub(crate) size_bytes: u64,
     /// `gpu`, `offload` or `no`.
-    fit: &'static str,
+    pub(crate) fit: &'static str,
     /// Why it does not fit.
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<String>,
@@ -80,31 +123,68 @@ struct QuantRow {
     /// Estimated generation tok/s x10, low and high.
     #[serde(skip_serializing_if = "Option::is_none")]
     tok_s_x10: Option<(u32, u32)>,
-    recommended: bool,
-    on_disk: bool,
+    /// Where the speed comes from, when it is more than an estimate.
+    #[serde(skip_serializing_if = "Source::is_estimated")]
+    pub(crate) speed_source: Source,
+    /// Parameters that one token uses, for a mixture-of-experts model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) params_active: Option<u64>,
+    /// Layers whose expert weights stay in RAM while every layer runs on the GPU.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) n_cpu_moe: Option<u32>,
+    pub(crate) recommended: bool,
+    pub(crate) on_disk: bool,
+    #[serde(flatten)]
+    pub(crate) disk: DiskFit,
     /// Ollama: every tag that names this model (`file` is the first).
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    tags: Vec<String>,
+    pub(crate) tags: Vec<String>,
+    #[serde(flatten)]
+    fields: Fields,
+    #[serde(skip)]
+    pub(crate) score: Option<Score>,
 }
 
-struct Listing {
-    title: String,
+pub(crate) struct Listing {
+    pub(crate) title: String,
     /// `3 quants`, `3 quants in 2 repos`, `12 tags`.
-    count: String,
+    pub(crate) count: String,
     /// The heading of the name column, and its cell for each row.
-    column: &'static str,
-    names: Vec<String>,
-    hw: String,
-    rows: Vec<QuantRow>,
+    pub(crate) column: &'static str,
+    pub(crate) names: Vec<String>,
+    pub(crate) hw: String,
+    /// The free space where downloads go.
+    disk: Option<String>,
+    pub(crate) rows: Vec<QuantRow>,
     /// Printed under the table, each on a `!` line.
-    warnings: Vec<String>,
+    pub(crate) warnings: Vec<String>,
+    /// What the marks of the TOK/S column mean.
+    speed_notes: String,
     /// The quant whose header the estimates come from.
-    estimated_from: Option<String>,
+    pub(crate) estimated_from: Option<String>,
     /// Repos that could not be listed, with the reason.
-    skipped: Vec<(String, String)>,
+    pub(crate) skipped: Vec<(String, String)>,
+}
+
+impl QuantRow {
+    /// Does it fit, or why not; `~` when that is an estimate.
+    pub(crate) fn fit_text(&self) -> String {
+        let est = if self.exact { "" } else { "~" };
+        self.disk.cell(
+            format!("✓ {est}{}", fit_label(self.fit, self.n_cpu_moe)),
+            self.reason.as_ref().map(|why| format!("{est}{why}")),
+        )
+    }
+
+    pub(crate) fn speed_text(&self) -> String {
+        speed_cell(self.tok_s_x10, self.speed_source)
+    }
 }
 
 struct Hardware {
+    /// What this machine measured.
+    known: Known,
+    goal: Goal,
     snap: loadmaster_hw::HwSnapshot,
     gpu: loadmaster_hw::Gpu,
     req: PlanRequest,
@@ -120,12 +200,17 @@ fn hardware(args: &Args) -> anyhow::Result<Hardware> {
         explain::hw_label(&std::iter::once(&gpu).chain(&extra_gpus).collect::<Vec<_>>()),
         explain::gib1(usable)
     );
+    let extra = extra_gpus.clone();
     let req = PlanRequest {
         ctx: args.ctx,
         extra_gpus,
         ..PlanRequest::default()
     };
+    let gpus: Vec<&_> = std::iter::once(&gpu).chain(&extra).collect();
+    let known = Known::load(&args.speed, &gpus);
     Ok(Hardware {
+        known,
+        goal: args.goal.into(),
         snap,
         gpu,
         req,
@@ -167,9 +252,7 @@ pub fn run(args: Args) -> anyhow::Result<ExitCode> {
 }
 
 fn run_hf(args: &Args, hub: &Hub, spec: &Spec) -> anyhow::Result<ExitCode> {
-    let cache = super::roots(Vec::new())
-        .hf_hub
-        .expect("the default roots name a hub cache");
+    let cache = hub_cache();
     let named = spec.file.clone().or_else(|| args.quant.clone());
     if !args.list
         && let Some(want) = named
@@ -203,6 +286,7 @@ fn run_hf(args: &Args, hub: &Hub, spec: &Spec) -> anyhow::Result<ExitCode> {
                 serde_json::to_string_pretty(&serde_json::json!({
                     "repo": spec.repo,
                     "hardware": hw.label,
+                    "for": hw.goal,
                     "quants": listing.rows,
                     "skipped": listing
                         .skipped
@@ -212,7 +296,7 @@ fn run_hf(args: &Args, hub: &Hub, spec: &Spec) -> anyhow::Result<ExitCode> {
                 }))?
             );
         } else {
-            crate::ui::print(&table(&listing));
+            show(args, &listing);
         }
         return Ok(ExitCode::SUCCESS);
     }
@@ -233,7 +317,7 @@ fn pick(args: &Args, listing: &Listing, model: &str) -> anyhow::Result<usize> {
     if args.yes {
         return recommended.ok_or_else(|| {
             anyhow::anyhow!(
-                "{model}: no quant fits this machine, so none is recommended; name one with --quant"
+                "{model}: no quant fits this machine and its free disk space, so none is recommended; name one with --quant"
             )
         });
     }
@@ -242,8 +326,29 @@ fn pick(args: &Args, listing: &Listing, model: &str) -> anyhow::Result<usize> {
             "--json cannot ask which quant to download; add --list, --quant <QUANT> or --yes"
         );
     }
-    crate::ui::print(&table(listing));
+    show(args, listing);
     ask(listing.rows.len(), recommended)
+}
+
+/// Every quant of the model `args` names, with its fit on this machine: what `--list` shows.
+pub(crate) fn listing(args: &Args) -> anyhow::Result<Listing> {
+    if let Some(spec) = loadmaster_store::remote_ollama::Spec::parse(&args.model) {
+        return ollama::list(&super::ollama_registry(false), &spec, &hardware(args)?);
+    }
+    let Some(spec) = Spec::parse(&args.model) else {
+        anyhow::bail!(
+            "`{}` is not a model to pull; type hf://org/repo or ollama://name",
+            args.model
+        );
+    };
+    let hub = super::hub(false);
+    list(args, &hub, &spec, &hardware(args)?, &hub_cache()).map_err(|e| hint(&hub, e))
+}
+
+fn hub_cache() -> PathBuf {
+    super::roots(Vec::new())
+        .hf_hub
+        .expect("the default roots name a hub cache")
 }
 
 fn no_gguf(repo: &str) -> String {
@@ -273,7 +378,7 @@ fn list(
             sort: "downloads",
             limit: ALL_REPOS_LIMIT,
         })?;
-        for m in found {
+        for m in found.models {
             if repos.iter().any(|(r, _)| *r == m.id) {
                 continue;
             }
@@ -283,6 +388,7 @@ fn list(
             }
         }
     }
+    let disk = Disk::at(cache.to_owned());
     let mut rows = Vec::new();
     let mut title = None;
     let mut estimated_from = None;
@@ -299,7 +405,7 @@ fn list(
                 if repo_quants(&files).is_empty() {
                     anyhow::bail!("{}", no_gguf(repo));
                 }
-                plan_repo_quants(hub, &pinned, &files, &hw.snap, &hw.gpu, &hw.req)
+                plan_repo_quants(hub, &pinned, &files, &hw.snap, &hw.gpu, &hw.req, &hw.known)
             });
         let plan = match planned {
             Ok(p) => p,
@@ -311,12 +417,13 @@ fn list(
             }
         };
         if i == 0 {
-            title = plan.model.name.clone();
+            title = Some(title_of(&plan.model, &spec.repo));
             if plan.rows.iter().any(|r| !r.exact) {
                 estimated_from = Some(plan.base.label.clone());
             }
         }
         rows.extend(plan.rows.iter().map(|r| {
+            let score = r.score(hw.goal);
             (
                 r.clone(),
                 QuantRow {
@@ -329,9 +436,15 @@ fn list(
                     reason: reason(r),
                     exact: r.exact,
                     tok_s_x10: r.tok_s_x10,
+                    speed_source: r.speed_source,
+                    params_active: r.params_active,
+                    n_cpu_moe: r.n_cpu_moe,
                     recommended: false,
                     on_disk: on_disk(cache, repo, &r.file),
+                    disk: disk.check(missing_hf(cache, repo, &r.files)),
                     tags: Vec::new(),
+                    fields: score.as_ref().into(),
+                    score,
                 },
             )
         }));
@@ -341,7 +454,7 @@ fn list(
         (a.size_bytes, &a.repo, &a.file).cmp(&(b.size_bytes, &b.repo, &b.file))
     });
     let (planned, mut rows): (Vec<RepoRow>, Vec<QuantRow>) = rows.into_iter().unzip();
-    if let Some(best) = best_fit(&planned) {
+    if let Some(best) = best_of(&planned, &rows, hw.goal, |r| !r.disk.too_large()) {
         rows[best].recommended = true;
     }
     let repos = {
@@ -370,11 +483,35 @@ fn list(
             })
             .collect(),
         hw: hw.label.clone(),
+        disk: disk.line(),
         warnings: Vec::new(),
+        speed_notes: hw.known.notes(rows.iter().map(|r| r.speed_source)),
         rows,
         estimated_from,
         skipped,
     })
+}
+
+/// The model's name; for a mixture-of-experts model also its parameters.
+fn title_of(m: &loadmaster_model::ModelInfo, repo: &str) -> String {
+    let name = m.name.as_deref().unwrap_or(repo);
+    let active = m.params_active();
+    match explain::params(active.map(|_| m.params_total()), active) {
+        Some(p) => format!("{name}  ·  {p}"),
+        None => name.to_owned(),
+    }
+}
+
+/// The row to recommend among those that `may` be: it must fit on the disk too.
+fn best_of(
+    planned: &[RepoRow],
+    rows: &[QuantRow],
+    goal: Goal,
+    may: impl Fn(&QuantRow) -> bool,
+) -> Option<usize> {
+    let index: Vec<usize> = (0..rows.len()).filter(|&i| may(&rows[i])).collect();
+    let among: Vec<RepoRow> = index.iter().map(|&i| planned[i].clone()).collect();
+    best_fit(&among, goal).map(|i| index[i])
 }
 
 /// Why a quant does not fit, from the budget its closest configuration exceeds.
@@ -387,7 +524,7 @@ fn reason(r: &RepoRow) -> Option<String> {
 }
 
 /// A file size: GiB as everywhere else, smaller units for a projector or a template.
-fn size(bytes: u64) -> String {
+pub(crate) fn size(bytes: u64) -> String {
     if bytes >= 1 << 30 {
         explain::gib1(bytes)
     } else if bytes < 1 << 20 {
@@ -404,67 +541,60 @@ fn on_disk(cache: &Path, repo: &str, file: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn table(l: &Listing) -> String {
-    let style = crate::ui::style();
-    let fit = |r: &QuantRow| {
-        let est = if r.exact { "" } else { "~" };
-        match &r.reason {
-            Some(why) => format!("✗ {est}{why}"),
-            None => format!("✓ {est}{}", r.fit),
+/// Print the list, and with `--explain` how each score was made.
+fn show(args: &Args, l: &Listing) {
+    let mut out = table(l, crate::ui::columns(std::io::stdout()));
+    if args.explain {
+        for (name, r) in l.names.iter().zip(&l.rows) {
+            out.push_str(&score_table::explain(name, r.score.as_ref()));
         }
+    }
+    crate::ui::print(&out);
+}
+
+/// The list as a table. A terminal of `width` columns that is too narrow for the score parts
+/// gets the total only, and a note.
+fn table(l: &Listing, width: Option<usize>) -> String {
+    let style = crate::ui::style();
+    let col = |head: &str, right: bool, cell: &dyn Fn(usize, &QuantRow) -> String| {
+        let cells: Vec<String> = l.rows.iter().enumerate().map(|(i, r)| cell(i, r)).collect();
+        Column::new(head, right, cells)
     };
-    let tok_s = |r: &QuantRow| match r.tok_s_x10 {
-        Some(t) => format!(
-            "~{}",
-            loadmaster_plan::speed::band_text(t).trim_end_matches(" tok/s")
-        ),
-        None => "-".to_owned(),
-    };
-    let width = |cells: &dyn Fn(&QuantRow) -> String, min: usize| {
-        l.rows
-            .iter()
-            .map(|r| cells(r).chars().count())
-            .max()
-            .unwrap_or(0)
-            .max(min)
-    };
-    let nw = l
-        .names
-        .iter()
-        .map(|n| n.chars().count())
-        .max()
-        .unwrap_or(0)
-        .max(4);
-    let (fw, tw) = (width(&fit, 3), width(&tok_s, 5));
-    let iw = l.rows.len().to_string().len();
-    let mut out = format!("{}  ·  {}  ·  {}\n\n", style.bold(&l.title), l.count, l.hw);
-    out.push_str(
-        format!(
-            "{:>iw$}  {:<nw$}  {:>9}  {:<fw$}  {:>tw$}",
-            "#", l.column, "SIZE", "FIT", "TOK/S"
-        )
-        .trim_end(),
-    );
+    let mut cols = vec![
+        col("#", true, &|i, _| (i + 1).to_string()),
+        col("SCORE", true, &|_, r| {
+            score_table::score_cell(r.score.as_ref())
+        }),
+        col(l.column, false, &|i, _| l.names[i].clone()),
+        col("SIZE", true, &|_, r| size(r.size_bytes)),
+        col("FIT", false, &|_, r| r.fit_text()),
+        col("TOK/S", true, &|_, r| r.speed_text()),
+        col(score_table::PARTS, true, &|_, r| {
+            score_table::parts_cell(r.score.as_ref())
+        }),
+        col("", false, &|_, r| {
+            match (r.recommended, r.on_disk) {
+                (true, true) => "← recommended, on disk",
+                (true, false) => "← recommended",
+                (false, true) => "on disk",
+                (false, false) => "",
+            }
+            .to_owned()
+        }),
+    ];
+    let hidden = score_table::drop_parts(&mut cols, width);
+    let mut out = format!("{}  ·  {}  ·  {}\n", style.bold(&l.title), l.count, l.hw);
+    if let Some(d) = &l.disk {
+        out.push_str(&format!("{d}\n"));
+    }
+    out.push('\n');
+    out.push_str(&Column::line(&cols, None));
     out.push('\n');
     for (i, r) in l.rows.iter().enumerate() {
-        let line = format!(
-            "{:>iw$}  {:<nw$}  {:>9}  {:<fw$}  {:>tw$}",
-            i + 1,
-            l.names[i],
-            size(r.size_bytes),
-            fit(r),
-            tok_s(r)
-        );
-        let marks = match (r.recommended, r.on_disk) {
-            (true, true) => "  ← recommended, on disk",
-            (true, false) => "  ← recommended",
-            (false, true) => "  on disk",
-            (false, false) => "",
-        };
-        let line = format!("{}{marks}", line.trim_end());
+        let line = Column::line(&cols, Some(i));
         if r.recommended {
             out.push_str(&style.bold(&line));
-        } else if r.fit == "no" {
+        } else if r.fit == "no" || r.disk.too_large() {
             out.push_str(&style.dim(&line));
         } else {
             out.push_str(&line);
@@ -472,10 +602,21 @@ fn table(l: &Listing) -> String {
         out.push('\n');
     }
     out.push('\n');
+    if let Some(note) = hidden {
+        out.push_str(&style.dim(&note));
+        out.push('\n');
+    }
     if let Some(base) = &l.estimated_from {
         out.push_str(&style.dim(&format!(
             "~ = planned from the {base} header, scaled to that file's size\n"
         )));
+    }
+    if l.rows.iter().any(|r| r.n_cpu_moe.is_some()) {
+        out.push_str(&style.dim(EXPERTS_NOTE));
+    }
+    for note in l.speed_notes.lines() {
+        out.push_str(&style.dim(note));
+        out.push('\n');
     }
     for w in &l.warnings {
         out.push_str(&format!("{} {w}\n", style.yellow("!")));
@@ -530,28 +671,192 @@ struct PullOut<'a> {
 }
 
 /// Whether the model fits, from its header: `gpu`, `offload`, `no` (with a warning), or
-/// `unknown` when there is no hardware to check against.
-fn check_fit(args: &Args, info: &loadmaster_model::ModelInfo) -> anyhow::Result<&'static str> {
-    let style = crate::ui::style();
+/// `unknown` (with a warning) when there is no hardware to check against.
+fn check_fit(
+    args: &Args,
+    info: &loadmaster_model::ModelInfo,
+) -> anyhow::Result<(&'static str, Option<String>)> {
     Ok(match hardware(args) {
         Ok(hw) => match loadmaster_plan::plan(info, &hw.snap, &hw.gpu, &hw.req) {
-            Ok(p) if p.placement.is_full(info.n_layer) => "gpu",
-            Ok(_) => "offload",
+            Ok(p) if p.placement.is_full(info.n_layer) => ("gpu", None),
+            Ok(_) => ("offload", None),
             Err(e @ loadmaster_plan::Error::CannotFit(_)) => {
-                anstream::eprintln!(
-                    "{} {e} ({}); downloading it anyway",
-                    style.yellow("warning:"),
-                    hw.label
-                );
-                "no"
+                ("no", Some(format!("{e} ({})", hw.label)))
             }
             Err(e) => return Err(e.into()),
         },
-        Err(e) => {
-            anstream::eprintln!("{} fit not checked: {e:#}", style.yellow("warning:"));
-            "unknown"
-        }
+        Err(e) => ("unknown", Some(format!("fit not checked: {e:#}"))),
     })
+}
+
+/// Print a warning of [`check_fit`].
+fn warn_fit(fit: &str, warning: Option<&String>) {
+    if let Some(w) = warning {
+        let end = if fit == "no" {
+            "; downloading it anyway"
+        } else {
+            ""
+        };
+        anstream::eprintln!("{} {w}{end}", crate::ui::style().yellow("warning:"));
+    }
+}
+
+/// One quant of a Hub repo, ready to download: only headers were read.
+struct HfPull {
+    hub: Hub,
+    cache: PathBuf,
+    repo: String,
+    rev: String,
+    commit: String,
+    sel: hf::Selection,
+}
+
+impl HfPull {
+    fn open(
+        hub: &Hub,
+        cache: &Path,
+        repo: &str,
+        rev: &str,
+        commit: &str,
+        file: &str,
+    ) -> anyhow::Result<Self> {
+        let files = hub.list(repo, commit)?;
+        Ok(HfPull {
+            sel: hf::select(hub, repo, commit, file, &files)?,
+            hub: hub.clone(),
+            cache: cache.to_owned(),
+            repo: repo.to_owned(),
+            rev: rev.to_owned(),
+            commit: commit.to_owned(),
+        })
+    }
+
+    fn fetch(
+        &self,
+        progress: &mut dyn FnMut(usize, u64) -> ControlFlow<()>,
+    ) -> Result<Vec<hf::Pulled>, pull::Error> {
+        hf::pull(
+            &self.hub,
+            &self.cache,
+            &self.repo,
+            &self.rev,
+            &self.commit,
+            &self.sel.files,
+            progress,
+        )
+    }
+}
+
+enum From {
+    Hf(HfPull),
+    Ollama(ollama::OllamaPull),
+}
+
+/// A download that the user can still say no to: what comes, how much, and where it goes.
+pub(crate) struct Download {
+    /// `hf://org/repo/file.gguf` or `ollama://name:tag`.
+    pub(crate) name: String,
+    /// The model's name in `loadmaster scan`.
+    pub(crate) scan_name: String,
+    /// Each file or layer, and its size.
+    pub(crate) files: Vec<(String, u64)>,
+    pub(crate) dest: PathBuf,
+    pub(crate) fit: &'static str,
+    /// Why it does not fit, or that only Ollama can run it.
+    pub(crate) warnings: Vec<String>,
+    from: From,
+}
+
+impl Download {
+    /// The download of `row`, a row of [`listing`] for the same `args`.
+    pub(crate) fn open(args: &Args, row: &QuantRow) -> anyhow::Result<Self> {
+        if let Some(spec) = loadmaster_store::remote_ollama::Spec::parse(&args.model) {
+            let spec = loadmaster_store::remote_ollama::Spec {
+                name: spec.name,
+                tag: row.file.clone(),
+            };
+            let p = ollama::OllamaPull::open(super::ollama_registry(false), spec)?;
+            let (fit, warning) = check_fit(args, &p.remote.info)?;
+            let mut warnings: Vec<String> = warning.into_iter().collect();
+            if let Some(why) = &p.remote.unloadable {
+                warnings.push(format!(
+                    "stock llama-server cannot load this model: {why}. Only Ollama can run it"
+                ));
+            }
+            return Ok(Download {
+                name: format!("ollama://{}", p.spec.display()),
+                scan_name: p.spec.display(),
+                files: p.files(),
+                dest: p.root.clone(),
+                fit,
+                warnings,
+                from: From::Ollama(p),
+            });
+        }
+        let hub = super::hub(false);
+        let open = || {
+            let rev = match Spec::parse(&args.model) {
+                Some(s) if s.repo == row.repo => s.rev,
+                _ => "main".to_owned(),
+            };
+            let cache = hub_cache();
+            let p = HfPull::open(&hub, &cache, &row.repo, &rev, &row.revision, &row.file)?;
+            let (fit, warning) = check_fit(args, &p.sel.info)?;
+            Ok(Download {
+                name: format!("hf://{}/{}", row.repo, row.file),
+                scan_name: format!("{}/{}", row.repo, row.file),
+                files: p
+                    .sel
+                    .files
+                    .iter()
+                    .map(|f| (f.path.clone(), f.size))
+                    .collect(),
+                dest: hf::repo_dir(&cache, &row.repo),
+                fit,
+                warnings: warning.into_iter().collect(),
+                from: From::Hf(p),
+            })
+        };
+        open().map_err(|e| hint(&hub, e))
+    }
+
+    pub(crate) fn total_bytes(&self) -> u64 {
+        self.files.iter().map(|(_, size)| size).sum()
+    }
+
+    /// The bytes that are on disk already, whole files and parts of an earlier run.
+    pub(crate) fn have_bytes(&self) -> u64 {
+        let blobs: Vec<PathBuf> = match &self.from {
+            From::Hf(p) => {
+                let blobs = self.dest.join("blobs");
+                let name = |f: &remote::RemoteFile| f.sha256.clone().or(f.oid.clone());
+                let files = p.sel.files.iter();
+                files
+                    .map(|f| blobs.join(name(f).unwrap_or_default()))
+                    .collect()
+            }
+            From::Ollama(p) => p.blobs(),
+        };
+        let len = |p: &Path| p.metadata().ok().filter(|m| m.is_file()).map(|m| m.len());
+        blobs
+            .iter()
+            .zip(&self.files)
+            .filter_map(|(b, (_, size))| {
+                Some(len(b).or_else(|| len(&pull::incomplete(b)))?.min(*size))
+            })
+            .sum()
+    }
+
+    /// Download every file. `progress(index, bytes_on_disk)` can stop it.
+    pub(crate) fn fetch(
+        &self,
+        progress: &mut dyn FnMut(usize, u64) -> ControlFlow<()>,
+    ) -> Result<(), pull::Error> {
+        match &self.from {
+            From::Hf(p) => p.fetch(progress).map(|_| ()),
+            From::Ollama(p) => p.fetch(progress).map(|_| ()),
+        }
+    }
 }
 
 /// Check the fit from the header, warn when it does not, then download every file of the
@@ -565,10 +870,15 @@ fn download(
     commit: &str,
     file: &str,
 ) -> anyhow::Result<ExitCode> {
-    let files = hub.list(repo, commit)?;
-    let sel = hf::select(hub, repo, commit, file, &files)?;
+    let p = HfPull::open(hub, cache, repo, rev, commit, file)?;
+    let sel = &p.sel;
     let style = crate::ui::style();
-    let fit = check_fit(args, &sel.info)?;
+    let (fit, warning) = check_fit(args, &sel.info)?;
+    warn_fit(fit, warning.as_ref());
+    if !args.force {
+        let need = missing_hf(cache, repo, &sel.files);
+        Disk::at(cache.to_owned()).refuse(need)?;
+    }
     let total = sel.total_bytes();
     eprintln!(
         "pulling hf://{repo}/{file}: {} file{}, {} into {}",
@@ -578,8 +888,9 @@ fn download(
         hf::repo_dir(cache, repo).display()
     );
     let mut meter = Meter::new(sel.files.iter().map(|f| f.size).collect());
-    let pulled = hf::pull(hub, cache, repo, rev, commit, &sel.files, &mut |i, done| {
-        meter.update(i, done)
+    let pulled = p.fetch(&mut |i, done| {
+        meter.update(i, done);
+        ControlFlow::Continue(())
     });
     meter.finish();
     let pulled = pulled?;

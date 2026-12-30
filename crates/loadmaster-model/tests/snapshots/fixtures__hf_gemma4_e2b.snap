@@ -1,0 +1,17 @@
+---
+source: crates/loadmaster-model/tests/fixtures.rs
+expression: summary(& info)
+---
+name: Some("gemma-4-E2B-it")
+arch: gemma4 (known: true) kv: Gqa
+quant: BF16  params: 4.65B
+layers: 35  embd: 1536  vocab: 262144  heads: 8/1 x 512  ctx_train: 131072
+experts: None used None
+swa: window Some(512), 28 of 35 layers
+weights: 8.657 GiB  (9294899782 bytes)
+embd: 0.750 GiB  output: 0.750 GiB (tied: true)  other: 27525632
+layer 0: 72368130 bytes (0 expert) k_dim 256 v_dim 256
+layer 34: 143148034 bytes (0 expert)
+template blake3: -
+mmproj: none
+complete: false

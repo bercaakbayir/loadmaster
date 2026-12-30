@@ -11,6 +11,12 @@ use std::process::{Command, Stdio};
 
 use registry::{MODEL, TENSOR, digest, fixture, serve, sha};
 
+/// The free disk space that the command sees: what the test wrote in `<home>/disk-free`, else
+/// 1 TiB.
+fn free(home: &Path) -> String {
+    std::fs::read_to_string(home.join("disk-free")).unwrap_or_else(|_| (1u64 << 40).to_string())
+}
+
 fn run(url: &str, home: &Path, args: &[&str]) -> (Option<i32>, String, String) {
     run_with(url, home, args, "")
 }
@@ -21,6 +27,7 @@ fn run_with(url: &str, home: &Path, args: &[&str], stdin: &str) -> (Option<i32>,
         .env("LOADMASTER_OLLAMA_REGISTRY", url)
         .env("HF_ENDPOINT", "http://127.0.0.1:9")
         .env("LOADMASTER_HOME", home.join("state"))
+        .env("LOADMASTER_TEST_DISK_FREE", free(home))
         .env("HOME", home)
         .env_remove("HF_HOME")
         .env_remove("HF_HUB_CACHE")
@@ -437,4 +444,32 @@ fn two_tags_on_one_file_work_by_name_in_every_command() {
     let (code, out, err) = run(&url, h, &["outdated", "--lock", lock]);
     assert_eq!(code, Some(0), "{out}{err}");
     assert_eq!(out.matches("  unchanged  ").count(), 2, "{out}");
+}
+
+#[test]
+fn a_tag_larger_than_the_free_disk_space_is_marked_and_not_pulled() {
+    let (url, _reg) = serve(many_tags());
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    std::fs::write(h.join("disk-free"), "1000").unwrap();
+    let (code, out, err) = run(
+        &url,
+        h,
+        &[&["pull", "ollama://qwen3", "--list"], &RTX[..]].concat(),
+    );
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert!(
+        out.contains("disk: 1.0 KiB free in ") && out.contains("✗ disk: needs"),
+        "{out}"
+    );
+    assert!(!out.contains("← recommended"), "{out}");
+    let pull = [&["pull", "ollama://qwen3:8b"], &RTX[..]].concat();
+    let (code, _, err) = run(&url, h, &pull);
+    assert_eq!(code, Some(3), "{err}");
+    assert!(
+        err.contains("not enough disk space") && !store(h).exists(),
+        "{err}"
+    );
+    let (code, out, err) = run(&url, h, &[&pull[..], &["--force"]].concat());
+    assert_eq!(code, Some(0), "{out}{err}");
 }

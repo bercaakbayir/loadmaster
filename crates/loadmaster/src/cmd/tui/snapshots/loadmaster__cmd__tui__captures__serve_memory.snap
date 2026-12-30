@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+ loadmaster   1 Find   2 Library  [3 Serve]  4 History                ● serving
+╭ endpoints · 1 model ───────────────────────────── /home/ana/desk/models.lock ╮
+│ ● serving   http://127.0.0.1:8080/v1                                         │
+│ now         qwen3-30b-a3b-q4_k_m generating · 42 tok/s · 2 requests · 3 wai… │
+│                                                                              │
+│  STATE    NAME                     KIND    TOK/S 1ST TOK REQ WAIT   CPU  GPU │
+│ ▌● ready  qwen3-30b-a3b-q4_k_m     chat    ▶41.5  312 ms   2    3   87%  64% │
+╰ NAME is the "model" of a request · ▶ live, else the last answer ─────────────╯
+╭  activity [memory] entry  projects  ──────────────────────────── v next view ╮
+│ GPU0 RTX 3090  7.0 GiB in use of 24.0 GiB                                    │
+│ AAAAAAAAAAAAAAAA::::::░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│ 0               5               10              15             20   24.0 GiB │
+│ A qwen3-30b-a3b-q4_k_m 5.0  : other programs 2.0  ░ free 17.0 GiB            │
+│ plan  6.0 of 22.0 GiB budget taken, 16.0 GiB for another model               │
+│ qwen3-30b-a3b-q4_k_m  planned 19.9 GiB · measured 5.0 GiB                    │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ Enter load  o unload  c copy curl  d stop  v next view  L log  ? all keys
+
+100x30
+ loadmaster   1 Find   2 Library  [3 Serve]  4 History                  ● serving on 127.0.0.1:8080
+╭ endpoints · 1 model ───────────────────────────────────────────────── /home/ana/desk/models.lock ╮
+│ ● serving   http://127.0.0.1:8080/v1                                                             │
+│ now         qwen3-30b-a3b-q4_k_m generating · 42 tok/s · 2 requests · 3 waiting                  │
+│                                                                                                  │
+│  STATE    NAME                                         KIND    TOK/S 1ST TOK REQ WAIT   CPU  GPU │
+│ ▌● ready  qwen3-30b-a3b-q4_k_m                         chat    ▶41.5  312 ms   2    3   87%  64% │
+╰ NAME is the "model" of a request · ▶ live, else the last answer ─────────────────────────────────╯
+╭  activity [memory] entry  projects  ──────────────────────────────────────────────── v next view ╮
+│ GPU0 RTX 3090  7.0 GiB in use of 24.0 GiB                                                        │
+│ AAAAAAAAAAAAAAAAAAAA::::::::░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│ 0                   5                   10                  15                  20      24.0 GiB │
+│ A qwen3-30b-a3b-q4_k_m 5.0  : other programs 2.0  ░ free 17.0 GiB                                │
+│ plan  6.0 of 22.0 GiB budget taken, 16.0 GiB for another model                                   │
+│ qwen3-30b-a3b-q4_k_m  planned 19.9 GiB · measured 5.0 GiB                                        │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ Enter load  o unload  c copy curl  d stop  v next view  L log  x remove  ↑↓ select  ? all keys
+
+140x40
+ loadmaster   1 Find   2 Library  [3 Serve]  4 History                                                          ● serving on 127.0.0.1:8080
+╭ endpoints · 1 model ───────────────────────────────────────────────────────────────────────────────────────── /home/ana/desk/models.lock ╮
+│ ● serving   http://127.0.0.1:8080/v1                                                                                                     │
+│ now         qwen3-30b-a3b-q4_k_m generating · 42 tok/s · 2 requests · 3 waiting                                                          │
+│                                                                                                                                          │
+│  STATE    NAME                                                                                 KIND    TOK/S 1ST TOK REQ WAIT   CPU  GPU │
+│ ▌● ready  qwen3-30b-a3b-q4_k_m                                                                 chat    ▶41.5  312 ms   2    3   87%  64% │
+╰ NAME is the "model" of a request · ▶ live, else the last answer ─────────────────────────────────────────────────────────────────────────╯
+╭ activity ────────────────────────────────────────────────────────────────╮╭ memory ──────────────────────────────────────────────────────╮
+│ 12:00:00  qwen3-30b-a3b-q4_k_m  loading for a request · 6.0 GiB planned  ││ GPU0 RTX 3090  7.0 GiB in use of 24.0 GiB                    │
+│ 12:00:00  qwen3-30b-a3b-q4_k_m  ready · loaded in 3.2 s                  ││ AAAAAAAAAAAA:::::░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│ 12:00:00  qwen3-30b-a3b-q4_k_m  finished · from shop · 256 tokens · 41.2 ││ 0            5           10           15            24.0 GiB │
+│           tok/s · first token 0.31 s · 6.8 s total                       ││ A qwen3-30b-a3b-q4_k_m 5.0  : other programs 2.0             │
+│                                                                          ││ ░ free 17.0 GiB                                              │
+│                                                                          ││ plan  6.0 of 22.0 GiB budget taken, 16.0 GiB for another     │
+│                                                                          ││   model                                                      │
+│                                                                          ││ qwen3-30b-a3b-q4_k_m  planned 19.9 GiB · measured 5.0 GiB    │
+│                                                                          │╰──────────────────────────────────────────────────────────────╯
+│                                                                          │╭ entry ───────────────────────────────────────────────────────╮
+│                                                                          ││ split    49/49 layers on the GPU, the output head too        │
+│                                                                          ││          0000000000000000000000000000000000000000000000000   │
+│                                                                          ││          one column for each layer: the digit is its GPU     │
+│                                                                          ││ live     CPU 87%  ·  memory 1.0 GiB  ·  GPU memory 5.0 GiB   │
+│                                                                          ││           ·  GPU 64%  ·  pid 1                               │
+│                                                                          ││ runtime  llama.cpp                                           │
+│                                                                          ││ context  40960 tokens for each request                       │
+│                                                                          ││ port     41001, only for the server                          │
+│                                                                          ││ restarts 0                                                   │
+│                                                                          ││ projects blog (3), shop (12)                                 │
+│                                                                          ││ command  llama-server -c 40960 -ngl 49 -fa on -np 1 --jinja  │
+│                                                                          ││ source   /home/ana/models/Qwen3-30B-A3B-Q4_K_M.gguf          │
+│                                                                          ││                                                              │
+│                                                                          ││                                                              │
+╰──────────────────────────────────────────────────────────────────────────╯│                                                              │
+╭ projects ────────────────────────────────────────────────────────────────╮│                                                              │
+│ PROJECT        MODEL                     REQ ERRORS       OUT      LAST  ││                                                              │
+│ blog           qwen3-30b-a3b-q4_k_m        3      1       410         -  ││                                                              │
+│ shop           qwen3-30b-a3b-q4_k_m       12      0      3072  12:00:00  ││                                                              │
+╰──────────────────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────────╯
+ Enter load  o unload  c copy curl  d stop  v next view  L log  x remove  ↑↓ select  ? all keys

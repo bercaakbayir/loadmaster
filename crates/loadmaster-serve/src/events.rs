@@ -3,9 +3,11 @@
 //! The supervisor and the proxy tell one [`Sink`] about each step: a load and its reason, a
 //! request that waits, a finished response. The program around the server decides how to
 //! show them. Nothing here formats text for a terminal, and no event holds prompt or
-//! response text: only names, counts, sizes, times and error reasons.
+//! response text, nor an API key: only names, counts, sizes, times and error reasons.
 
 use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
 
 use crate::memory::Memory;
 use crate::metrics::traffic::Finished;
@@ -17,7 +19,8 @@ use crate::supervisor::{Error, State};
 pub type Sink = Box<dyn Fn(Event) + Send + Sync>;
 
 /// Who asked for a model.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Cause {
     /// A client's request.
     Request,
@@ -32,7 +35,8 @@ pub enum Cause {
 }
 
 /// A model that must unload before another one can load.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub struct Blocker {
     pub model: String,
     /// Requests it must finish first.
@@ -41,7 +45,8 @@ pub struct Blocker {
 }
 
 /// What a request waits for.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Wait {
     /// Its model is starting.
     Loading,
@@ -52,7 +57,8 @@ pub enum Wait {
 }
 
 /// Why a model is unloaded.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Unload {
     /// Another model needs the memory; its name.
     Evicted(String),
@@ -65,7 +71,8 @@ pub enum Unload {
 }
 
 /// How a response ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum End {
     /// The backend's whole answer went to the client; the HTTP status.
     Complete(u16),
@@ -77,8 +84,20 @@ pub enum End {
     Broken,
 }
 
+impl End {
+    /// The client got an error or half an answer, and did not choose that.
+    pub fn failed(self) -> bool {
+        match self {
+            End::Complete(status) => status >= 400,
+            End::ServerStopped | End::Broken => true,
+            End::ClientLeft => false,
+        }
+    }
+}
+
 /// Why the server stops.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum StopReason {
     /// Ctrl-C.
     Interrupt,
@@ -93,7 +112,8 @@ pub enum StopReason {
 }
 
 /// Why running responses are cut.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Cut {
     /// They took longer than this.
     Limit(Duration),
@@ -101,7 +121,8 @@ pub enum Cut {
     AtOnce(StopReason),
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
     /// A model's process starts.
     Loading {
@@ -124,6 +145,9 @@ pub enum Event {
     },
     Finished {
         model: String,
+        /// Who sent the request (ADR 0037). Empty from a server that does not say.
+        #[serde(default)]
+        project: String,
         end: End,
         /// The numbers that the traffic metrics count.
         measured: Finished,

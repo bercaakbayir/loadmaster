@@ -1,0 +1,103 @@
+---
+source: crates/loadmaster/src/cmd/tui/captures.rs
+expression: all
+---
+80x24
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable     ←→ ctx auto  r runtime auto  g GPU auto
+╭ models · /8b▏ ────────────────────────────────────── s sort fit · f show all ╮
+│  FIT       MODEL                     QUANT      SIZE   CTX   GPU     TOK/S   │
+│ ▌● GPU     qwen3-8b                  Q4_K_M      4.9   40k  11.3    98-136   │
+│                                                                              │
+│                                                                              │
+╰ sizes in GiB ────────────────────────────────────────────────────────────────╯
+╭ qwen3-8b ────────────────────────────────────────────────────────────────────╮
+│ ✓ Fits on RTX 3090 (pretend)                                                 │
+│ qwen3 · 8.2B params · Q4_K_M · trained ctx 40k · path                        │
+│ models.lock not there yet: a adds it, then 3 serves it                       │
+│                                                                              │
+│ GPU memory  11.3 GiB of 23.5 GiB budget                                      │
+│ ███████████████▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▒++░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│ 0               5               10              15                  23.5 GiB │
+│ █ weights 4.6  ▓ KV 5.6  ▒ compute 0.3  + headroom 0.8  ░ free 12.2 GiB      │
+│ host RAM    0.4 GiB for token embeddings and buffers                         │
+│ speed       98-136 tok/s estimated · b measures it                           │
+│ ! incomplete download?                                                       │
+│                                                                              │
+│ context     40960 tokens · KV cache f16                                      │
+╰ 6 more lines · Enter opens it ───────────────────────────────────────────────╯
+ Enter done  Esc clear
+
+100x30
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                                    ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                         ←→ ctx auto  r runtime auto  g GPU auto
+╭ models · /8b▏ ────────────────────────────────────────────────────────── s sort fit · f show all ╮
+│  FIT       MODEL                                  KIND   QUANT      SIZE   CTX   GPU     TOK/S   │
+│ ▌● GPU     qwen3-8b                               chat   Q4_K_M      4.9   40k  11.3    98-136   │
+│                                                                                                  │
+│                                                                                                  │
+╰ sizes in GiB ────────────────────────────────────────────────────────────────────────────────────╯
+╭ qwen3-8b ────────────────────────────────────────────────────────────────────────────────────────╮
+│ ✓ Fits on RTX 3090 (pretend)                                                                     │
+│ qwen3 · 8.2B params · Q4_K_M · trained ctx 40k · path                                            │
+│ models.lock not there yet: a adds it, then 3 serves it                                           │
+│                                                                                                  │
+│ GPU memory  11.3 GiB of 23.5 GiB budget                                                          │
+│ ███████████████████▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▒+++░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│ 0                   5                    10                  15                   20    23.5 GiB │
+│ █ weights 4.6  ▓ KV 5.6  ▒ compute 0.3  + headroom 0.8  ░ free 12.2 GiB                          │
+│ host RAM    0.4 GiB for token embeddings and buffers                                             │
+│ speed       98-136 tok/s estimated · b measures it                                               │
+│ ! incomplete download?                                                                           │
+│                                                                                                  │
+│ context     40960 tokens · KV cache f16                                                          │
+│ layers      all 36 on the GPU                                                                    │
+│ runtime     llama.cpp                                                                            │
+│                                                                                                  │
+│ launch command · c copies it                                                                     │
+│ llama-server -m /home/ana/models/Qwen3-8B-Q4_K_M.gguf -c 40960 -ngl 37 -fa on -np 1 --jinja      │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+ Enter done  Esc clear
+
+140x40
+ loadmaster   1 Find  [2 Library]  3 Serve   4 History                                                                            ○ stopped
+ pretend RTX 3090 · 23.5 GiB usable                                                                 ←→ ctx auto  r runtime auto  g GPU auto
+╭ models · /8b▏ ─────────────────────────────────────── s sort fit · f show all ╮╭ qwen3-8b ───────────────────────────────────────────────╮
+│  FIT       MODEL                      QUANT      SIZE   CTX   GPU     TOK/S   ││ ✓ Fits on RTX 3090 (pretend)                            │
+│ ▌● GPU     qwen3-8b                   Q4_K_M      4.9   40k  11.3    98-136   ││ qwen3 · 8.2B params · Q4_K_M · trained ctx 40k · path   │
+│                                                                               ││ models.lock not there yet: a adds it, then 3 serves it  │
+│                                                                               ││                                                         │
+│                                                                               ││ GPU memory  11.3 GiB of 23.5 GiB budget                 │
+│                                                                               ││ ███████████▓▓▓▓▓▓▓▓▓▓▓▓▓▒++░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│                                                                               ││ 0           5          10          15          23.5 GiB │
+│                                                                               ││ █ weights 4.6  ▓ KV 5.6  ▒ compute 0.3  + headroom 0.8  │
+│                                                                               ││ ░ free 12.2 GiB                                         │
+│                                                                               ││ host RAM    0.4 GiB for token embeddings and buffers    │
+│                                                                               ││ speed       98-136 tok/s estimated · b measures it      │
+│                                                                               ││ ! incomplete download?                                  │
+│                                                                               ││                                                         │
+│                                                                               ││ context     40960 tokens · KV cache f16                 │
+│                                                                               ││ layers      all 36 on the GPU                           │
+│                                                                               ││ runtime     llama.cpp                                   │
+│                                                                               ││                                                         │
+│                                                                               ││ launch command · c copies it                            │
+│                                                                               ││ llama-server -m /home/ana/models/Qwen3-8B-Q4_K_M.gguf   │
+│                                                                               ││   -c 40960 -ngl 37 -fa on -np 1 --jinja                 │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+│                                                                               ││                                                         │
+╰ sizes in GiB ─────────────────────────────────────────────────────────────────╯╰─────────────────────────────────────────────────────────╯
+ Enter done  Esc clear

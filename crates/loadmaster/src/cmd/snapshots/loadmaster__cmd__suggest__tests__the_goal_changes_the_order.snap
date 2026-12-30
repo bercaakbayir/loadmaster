@@ -1,0 +1,25 @@
+---
+source: crates/loadmaster/src/cmd/suggest.rs
+expression: out
+---
+--for balanced
+  a/moe-35b-a3b     75  100/100/80/59
+  a/dense-27b       68  100/70/80/56
+  a/small-8b        66  100/100/80/41
+  a/offload-120b    56  30/12/80/74
+  a/tiny-1b         52  100/100/80/16
+  a/huge-400b        -  -
+--for speed
+  a/moe-35b-a3b     91  100/100/80/59
+  a/small-8b        87  100/100/80/41
+  a/tiny-1b         82  100/100/80/16
+  a/dense-27b       72  100/70/80/56
+  a/offload-120b    31  30/12/80/74
+  a/huge-400b        -  -
+--for capability
+  a/offload-120b    67  30/12/80/74
+  a/moe-35b-a3b     66  100/100/80/59
+  a/dense-27b       62  100/70/80/56
+  a/small-8b        52  100/100/80/41
+  a/tiny-1b         32  100/100/80/16
+  a/huge-400b        -  -

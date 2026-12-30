@@ -13,9 +13,12 @@ mod results;
 mod validate;
 
 /// Workspace crates each crate may depend on (normal and dev). Anything not listed is a
-/// boundary violation; in particular serve and probe must never see each other.
+/// boundary violation; in particular serve and probe must never see each other. The state
+/// database depends on no other crate, and only the server (which samples) and the CLI
+/// (which benches and shows history) may use it (ADR 0017).
 const ALLOWED: &[(&str, &[&str])] = &[
     ("loadmaster-model", &[]),
+    ("loadmaster-state", &[]),
     ("loadmaster-hw", &["loadmaster-model"]),
     ("loadmaster-store", &["loadmaster-model"]),
     ("loadmaster-plan", &["loadmaster-model", "loadmaster-hw"]),
@@ -30,6 +33,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "loadmaster-hw",
             "loadmaster-plan",
             "loadmaster-lock",
+            "loadmaster-state",
         ],
     ),
     (
@@ -51,6 +55,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "loadmaster-lock",
             "loadmaster-serve",
             "loadmaster-probe",
+            "loadmaster-state",
         ],
     ),
 ];

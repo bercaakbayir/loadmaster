@@ -6,6 +6,78 @@ use std::time::Duration;
 
 use tokio::process::{Child, Command};
 
+/// A runtime that was started. It leads a process group of its own, so Ctrl-C in the
+/// terminal does not reach it: only the supervisor stops it, and it can finish a response
+/// first (ADR 0031). A signal goes to the whole group, so a wrapper script does not leave its
+/// children behind. When this is dropped, what is left of the group is killed.
+pub struct Runtime {
+    child: Child,
+    /// `None` when the group is gone.
+    #[cfg(unix)]
+    group: Option<nix::unistd::Pid>,
+}
+
+impl Runtime {
+    pub fn id(&self) -> Option<u32> {
+        self.child.id()
+    }
+
+    /// Wait for the process to end by itself. What it left behind is killed.
+    pub async fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        let status = self.child.wait().await;
+        self.kill_group();
+        status
+    }
+
+    fn try_wait(&mut self) -> Option<std::process::ExitStatus> {
+        let status = self.child.try_wait().ok().flatten();
+        if status.is_some() {
+            self.kill_group();
+        }
+        status
+    }
+
+    /// SIGTERM, then SIGKILL when `patience` is over. On Windows there is no graceful signal
+    /// for a console child, so it is terminated directly.
+    pub async fn stop(&mut self, patience: impl Future<Output = ()>) {
+        #[cfg(unix)]
+        if let Some(group) = self.group {
+            use nix::sys::signal::{Signal, killpg};
+            let _ = killpg(group, Signal::SIGTERM);
+            let gone = async {
+                let _ = self.child.wait().await;
+                while killpg(group, None).is_ok() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            };
+            tokio::select! {
+                _ = gone => {}
+                _ = patience => {}
+            }
+        }
+        #[cfg(not(unix))]
+        drop(patience);
+        self.kill_group();
+        let _ = self.child.kill().await;
+    }
+
+    #[cfg(unix)]
+    fn kill_group(&mut self) {
+        if let Some(group) = self.group.take() {
+            let _ = nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGKILL);
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn kill_group(&mut self) {}
+}
+
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        self.kill_group();
+    }
+}
+
 /// How to start one model's runtime. The supervisor appends `--host 127.0.0.1 --port N`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaunchSpec {
@@ -22,7 +94,7 @@ pub fn free_port() -> std::io::Result<u16> {
     Ok(l.local_addr()?.port())
 }
 
-pub fn spawn(spec: &LaunchSpec, port: u16) -> std::io::Result<Child> {
+pub fn spawn(spec: &LaunchSpec, port: u16) -> std::io::Result<Runtime> {
     if let Some(dir) = spec.log.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -49,7 +121,17 @@ pub fn spawn(spec: &LaunchSpec, port: u16) -> std::io::Result<Child> {
         .stdout(log.try_clone()?)
         .stderr(log)
         .kill_on_drop(true);
-    cmd.spawn()
+    #[cfg(unix)]
+    cmd.process_group(0);
+    // CREATE_NEW_PROCESS_GROUP: the same, for a Windows console.
+    #[cfg(windows)]
+    cmd.creation_flags(0x0000_0200);
+    let child = cmd.spawn()?;
+    Ok(Runtime {
+        #[cfg(unix)]
+        group: child.id().map(|pid| nix::unistd::Pid::from_raw(pid as i32)),
+        child,
+    })
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -61,7 +143,7 @@ pub enum NotReady {
 /// Poll `http://127.0.0.1:port{path}` until 200, the child exits, or `timeout`.
 pub async fn wait_ready(
     http: &reqwest::Client,
-    child: &mut Child,
+    child: &mut Runtime,
     port: u16,
     path: &str,
     timeout: Duration,
@@ -69,7 +151,7 @@ pub async fn wait_ready(
     let url = format!("http://127.0.0.1:{port}{path}");
     let deadline = tokio::time::Instant::now() + timeout;
     loop {
-        if let Ok(Some(status)) = child.try_wait() {
+        if let Some(status) = child.try_wait() {
             return Err(NotReady::Exited(status.code()));
         }
         if let Ok(r) = http.get(&url).timeout(Duration::from_secs(2)).send().await
@@ -82,24 +164,6 @@ pub async fn wait_ready(
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-}
-
-/// SIGTERM, then SIGKILL after `grace`. On Windows there is no graceful signal for a
-/// console child, so it is terminated directly.
-pub async fn stop(child: &mut Child, grace: Duration) {
-    #[cfg(unix)]
-    if let Some(pid) = child.id() {
-        let _ = nix::sys::signal::kill(
-            nix::unistd::Pid::from_raw(pid as i32),
-            nix::sys::signal::Signal::SIGTERM,
-        );
-        if tokio::time::timeout(grace, child.wait()).await.is_ok() {
-            return;
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = grace;
-    let _ = child.kill().await;
 }
 
 /// The default log location for a model.

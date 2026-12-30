@@ -6,6 +6,7 @@
 //! Unknown keys are errors.
 
 mod diff;
+mod group;
 pub mod import;
 mod write;
 
@@ -18,6 +19,7 @@ use loadmaster_plan::{Plan, Runtime};
 use serde::{Deserialize, Serialize};
 
 pub use diff::{Change, diff};
+pub use group::Group;
 
 pub const VERSION: u32 = 1;
 pub const FILE_NAME: &str = "models.lock";
@@ -34,6 +36,9 @@ pub struct Lockfile {
     pub proxy: Proxy,
     #[serde(default, rename = "model")]
     pub models: Vec<Model>,
+    /// Models that stay in memory together (ADR 0029).
+    #[serde(default, rename = "group", skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<Group>,
 }
 
 /// The machine the entries were planned on. Informational: a mismatch at `up` is a warning.
@@ -57,6 +62,43 @@ pub struct Proxy {
     /// How long a request waits for its model to load before a 503.
     #[serde(default = "default_load_timeout")]
     pub load_timeout_s: u64,
+    /// The longest a request waits in the queue for its model: for the load, for a free
+    /// parallel slot, or for other models to finish and make room (ADR 0026). Without it,
+    /// the limit is `load_timeout_s`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue_timeout_s: Option<u64>,
+    /// What happens to a request whose prompt is longer than its model's context
+    /// (ADR 0028). Written only when it is not the default.
+    #[serde(default, skip_serializing_if = "ContextFit::is_default")]
+    pub context_fit: ContextFit,
+}
+
+/// `proxy.context_fit`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContextFit {
+    /// Send the request to a larger-context entry of the same model; refuse it when there
+    /// is none.
+    #[default]
+    Route,
+    /// Refuse it.
+    Reject,
+    /// Do not check prompt sizes.
+    Off,
+}
+
+impl ContextFit {
+    fn is_default(&self) -> bool {
+        *self == ContextFit::default()
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ContextFit::Route => "route",
+            ContextFit::Reject => "reject",
+            ContextFit::Off => "off",
+        }
+    }
 }
 
 fn default_listen() -> String {
@@ -75,6 +117,8 @@ impl Default for Proxy {
             listen: default_listen(),
             idle_unload_s: DEFAULT_IDLE_UNLOAD_S,
             load_timeout_s: DEFAULT_LOAD_TIMEOUT_S,
+            queue_timeout_s: None,
+            context_fit: ContextFit::default(),
         }
     }
 }
@@ -91,7 +135,13 @@ pub struct Model {
     pub runtime: String,
     /// Resolved on `PATH`, or absolute.
     pub runtime_bin: String,
+    /// The context of one request. With `parallel`, each slot has this much.
     pub ctx: u32,
+    /// Parallel slots (llama.cpp, ADR 0027): the supervisor starts the runtime with
+    /// `-c ctx x parallel -np parallel`, and sends it that many requests at once. Without
+    /// it, `ctx` is the whole `-c` and `flags` may carry `-np`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parallel: Option<u32>,
     /// Derived and frozen. Absent for imported entries whose model file was not found;
     /// `loadmaster plan --update <name>` fills it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -166,6 +216,7 @@ impl Lockfile {
             host,
             proxy: Proxy::default(),
             models: Vec::new(),
+            groups: Vec::new(),
         }
     }
 
@@ -250,7 +301,21 @@ impl Lockfile {
             if let Some(e) = m.env.iter().find(|e| !e.contains('=')) {
                 out.push(format!("{id}: env entry `{e}` is not KEY=VALUE"));
             }
+            if m.parallel == Some(0) {
+                out.push(format!("{id}: parallel must be at least 1"));
+            }
+            if m.parallel.is_some() && m.runtime != "llama.cpp" {
+                out.push(format!(
+                    "{id}: parallel is for llama.cpp; {} batches requests on its own",
+                    m.runtime
+                ));
+            }
             for f in &m.flags {
+                if m.parallel.is_some() && ["-np", "--parallel"].contains(&f.as_str()) {
+                    out.push(format!(
+                        "{id}: flags must not contain `{f}` beside `parallel`; the supervisor sets it"
+                    ));
+                }
                 if ["--port", "--host", "-m", "--model"].contains(&f.as_str()) {
                     out.push(format!(
                         "{id}: flags must not contain `{f}`; the supervisor sets it"
@@ -268,6 +333,7 @@ impl Lockfile {
                 }
             }
         }
+        self.group_problems(&mut out);
         out
     }
 
@@ -353,6 +419,45 @@ pub fn source_string(source: &Source, path: &Path) -> String {
 }
 
 impl Model {
+    /// How many requests the runtime serves at once, when the entry says so: `parallel`,
+    /// else the llama-server slot flag (`-np N`) among `flags`. `None`: no limit known
+    /// (vLLM and exl3 batch on their own).
+    pub fn slots(&self) -> Option<u32> {
+        if self.runtime != "llama.cpp" {
+            return None;
+        }
+        self.parallel.or_else(|| {
+            let at = self
+                .flags
+                .iter()
+                .rposition(|f| f == "-np" || f == "--parallel")?;
+            self.flags.get(at + 1)?.parse().ok().filter(|&n| n > 0)
+        })
+    }
+
+    /// How many GPUs a llama.cpp entry is split over (`--tensor-split`). Its footprint has
+    /// the headroom of each of them.
+    pub fn gpu_count(&self) -> u32 {
+        let split = self.flags.iter().position(|f| f == "--tensor-split");
+        split
+            .and_then(|at| self.flags.get(at + 1))
+            .map_or(1, |v| v.split(',').count() as u32)
+    }
+
+    /// The context one request gets. With `parallel` that is `ctx`. An entry without it
+    /// whose flags give llama-server several slots shares `ctx` over them.
+    pub fn slot_ctx(&self) -> u32 {
+        match (self.parallel, self.slots()) {
+            (None, Some(n)) => self.ctx / n,
+            _ => self.ctx,
+        }
+    }
+
+    /// The context the runtime is started with: `ctx` for each slot of `parallel`.
+    pub fn launch_ctx(&self) -> u64 {
+        u64::from(self.ctx) * u64::from(self.parallel.unwrap_or(1))
+    }
+
     /// A lockfile entry from a plan. Flags are the plan's argv without the binary, model,
     /// projector, context, host and port.
     pub fn from_plan(name: &str, source: String, sha256: Option<String>, plan: &Plan) -> Model {
@@ -364,6 +469,7 @@ impl Model {
             runtime: plan.runtime.name().to_owned(),
             runtime_bin,
             ctx: plan.ctx,
+            parallel: plan.slots.as_ref().map(|s| s.n),
             footprint_gb: Some(gb(plan.footprint.gpu_bytes)),
             flags,
             mmproj: plan.model.mmproj.clone(),
@@ -398,7 +504,8 @@ fn launch_flags(plan: &Plan) -> (String, Vec<String>) {
             "--port",
             "--host",
         ];
-        if takes_value.contains(&a) {
+        // With slots, the count is the entry's `parallel`, not a flag.
+        if takes_value.contains(&a) || (plan.slots.is_some() && a == "-np") {
             i += 2;
             continue;
         }

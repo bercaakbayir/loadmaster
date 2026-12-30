@@ -1,4 +1,15 @@
 //! The single-port OpenAI-compatible proxy, plus admin and metrics endpoints.
+//!
+//! A request to a model goes through [`forward`], which runs three named stages in order.
+//! Each stage has its own file, and a feature that acts at that point fills in that file:
+//!
+//! 1. [`precheck`], before a load: is the request valid, and for which model is it?
+//! 2. [`admit`]: wait for the model, and take a lease on it.
+//! 3. [`observe`]: wraps the response stream on its way back to the client.
+
+mod admit;
+mod observe;
+mod precheck;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -9,11 +20,11 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use futures_util::StreamExt;
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 
-use crate::supervisor::{Error, Supervisor};
+use crate::queue::RETRY_AFTER_S;
+use crate::supervisor::{Error, RESPONSE_GRACE, Supervisor};
 
 /// Requests carry images as base64; allow large bodies.
 const MAX_BODY: usize = 64 << 20;
@@ -47,6 +58,26 @@ struct App {
     shutdown: Arc<Notify>,
 }
 
+/// A request that passed [`precheck`]: what the stages after it work on.
+struct Request {
+    /// The lockfile name of the model the request is for.
+    model: String,
+    /// The parsed body. Its `model` is still the name or alias the client sent.
+    json: Value,
+}
+
+/// One model's entry in `/loadmaster/status`: the supervisor's state, then one object per
+/// metric source that has a status section (`traffic`, `resources`, `queue`).
+#[derive(serde::Serialize)]
+struct ModelStatus {
+    #[serde(flatten)]
+    model: crate::supervisor::Status,
+    #[serde(flatten)]
+    sections: serde_json::Map<String, Value>,
+    /// How memory is shared out. The answer is a list of models, so this repeats in each.
+    memory: crate::memory::Memory,
+}
+
 pub fn router(sup: Arc<Supervisor>, routes: Routes, shutdown: Arc<Notify>) -> Router {
     let app = App {
         sup,
@@ -76,16 +107,22 @@ fn error(status: StatusCode, message: impl Into<String>, code: &str) -> Response
 fn sup_error(e: Error) -> Response {
     match &e {
         Error::Unknown(_) => error(StatusCode::NOT_FOUND, e.to_string(), "model_not_found"),
-        Error::Timeout(_) => {
-            let mut r = error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                format!("{e}; retry shortly"),
-                "model_loading",
-            );
+        Error::Timeout { loading, .. } => {
+            let code = if *loading {
+                "model_loading"
+            } else {
+                "queue_timeout"
+            };
+            let mut r = error(StatusCode::SERVICE_UNAVAILABLE, e.to_string(), code);
             r.headers_mut()
-                .insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
+                .insert(header::RETRY_AFTER, HeaderValue::from(RETRY_AFTER_S));
             r
         }
+        Error::Closed => error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            e.to_string(),
+            "shutting_down",
+        ),
         Error::CannotFit { .. } => error(
             StatusCode::SERVICE_UNAVAILABLE,
             e.to_string(),
@@ -127,7 +164,18 @@ async fn metrics(State(app): State<App>) -> Response {
 }
 
 async fn status(State(app): State<App>) -> Response {
-    axum::Json(app.sup.status()).into_response()
+    let memory = app.sup.memory();
+    let models: Vec<ModelStatus> = app
+        .sup
+        .status()
+        .into_iter()
+        .map(|model| ModelStatus {
+            sections: app.sup.metrics.status(&model.name),
+            memory: memory.clone(),
+            model,
+        })
+        .collect();
+    axum::Json(models).into_response()
 }
 
 async fn swap(State(app): State<App>, Path(name): Path<String>) -> Response {
@@ -151,8 +199,14 @@ async fn unload(State(app): State<App>, Path(name): Path<String>) -> Response {
 }
 
 async fn shutdown_now(State(app): State<App>) -> Response {
+    let in_flight = app.sup.in_flight();
     app.shutdown.notify_one();
-    axum::Json(json!({ "shutting_down": true })).into_response()
+    axum::Json(json!({
+        "shutting_down": true,
+        "in_flight": in_flight,
+        "grace_s": RESPONSE_GRACE.as_secs(),
+    }))
+    .into_response()
 }
 
 /// Route by the JSON body's `model`, load if needed, and stream the backend's response
@@ -164,54 +218,35 @@ async fn forward(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let mut json: Value = match serde_json::from_slice(&body) {
-        Ok(v) => v,
-        Err(_) if body.is_empty() => {
-            return error(
-                StatusCode::BAD_REQUEST,
-                "request has no JSON body naming a `model`",
-                "missing_model",
-            );
-        }
-        Err(e) => {
-            return error(
-                StatusCode::BAD_REQUEST,
-                format!("body is not JSON: {e}"),
-                "invalid_json",
-            );
-        }
+    let mut req = match precheck::run(&app, &body) {
+        Ok(r) => r,
+        Err(refused) => return refused,
     };
-    let Some(requested) = json.get("model").and_then(Value::as_str).map(str::to_owned) else {
-        return error(
-            StatusCode::BAD_REQUEST,
-            "request has no `model` field",
-            "missing_model",
-        );
-    };
-    let Some(name) = app.routes.by_name.get(&requested).cloned() else {
-        return error(
-            StatusCode::NOT_FOUND,
-            format!("no model or alias `{requested}` in models.lock"),
-            "model_not_found",
-        );
-    };
-    let lease = match app.sup.acquire(&name).await {
+    let lease = match admit::run(&app, &req).await {
         Ok(l) => l,
-        Err(e) => return sup_error(e),
+        Err(refused) => return refused,
     };
     // Backends see the lockfile name (vLLM only answers to its served name).
-    json["model"] = Value::String(name);
-    let body = serde_json::to_vec(&json).expect("re-serialising parsed JSON");
+    req.json["model"] = Value::String(req.model.clone());
+    let body = serde_json::to_vec(&req.json).expect("re-serialising parsed JSON");
 
     let path = uri.path_and_query().map_or("/", |p| p.as_str());
     let url = format!("http://127.0.0.1:{}{path}", lease.port);
-    let mut req = app.http.request(method, &url).body(body);
+    let mut backend = app.http.request(method, &url).body(body);
     for (k, v) in &headers {
         if !HOP.contains(&k.as_str()) {
-            req = req.header(k, v);
+            backend = backend.header(k, v);
         }
     }
-    let resp = match req.send().await {
+    let mut watch = observe::start(&app, &req);
+    let answer = tokio::select! {
+        r = backend.send() => r,
+        _ = app.sup.until_cut() => {
+            watch.cut();
+            return sup_error(Error::Closed);
+        }
+    };
+    let resp = match answer {
         Ok(r) => r,
         Err(e) => {
             return error(
@@ -221,17 +256,14 @@ async fn forward(
             );
         }
     };
+    watch.answered(resp.status().as_u16());
     let mut out = Response::builder().status(resp.status().as_u16());
     for (k, v) in resp.headers() {
         if !HOP.contains(&k.as_str()) {
             out = out.header(k, v);
         }
     }
-    // The lease lives as long as the body stream, so the model is not evicted mid-stream.
-    let stream = resp.bytes_stream().map(move |chunk| {
-        let _held = &lease;
-        chunk
-    });
+    let stream = observe::wrap(watch, lease, resp.bytes_stream(), app.sup.until_cut());
     out.body(Body::from_stream(stream)).unwrap_or_else(|e| {
         error(
             StatusCode::BAD_GATEWAY,

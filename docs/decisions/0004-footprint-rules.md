@@ -29,7 +29,8 @@ Metal) weights and KV match to within 0.3 MiB on both devices, at `-ngl` 0, 1, 8
 
 - **KV**: per layer `(row(K) + row(V)) × cells`, with ggml row sizes (q8_0 = 34 B per 32,
   q4_0 = 18 B per 32). `cells` = ctx padded to 256. Sliding-window layers use
-  `min(cells, pad256(window × n_seq + n_ubatch))`, as llama.cpp's `size_swa`.
+  `min(cells, pad256(window + n_ubatch))`, as llama.cpp's `size_swa`. Every parallel slot
+  holds its own cells (ADR 0027).
   MLA layers store K = `kv_lora_rank + rope_dim` and V = `kv_lora_rank`. This is
   conservative if the runtime keeps V as a view of K; validation decides.
 - **Compute buffer**: uses `n_ubatch` (default 512), not `n_batch`, because llama.cpp sizes

@@ -11,6 +11,7 @@ authors.workspace = true
 [dependencies]
 loadmaster-lock.workspace = true
 loadmaster-hw.workspace = true
+loadmaster-state.workspace = true
 axum.workspace = true
 futures-util.workspace = true
 reqwest.workspace = true

@@ -4,6 +4,7 @@
 //! is deterministic and testable with [`FakeHw`].
 
 pub mod catalog;
+pub mod sample;
 mod system;
 
 use serde::{Deserialize, Serialize};

@@ -34,7 +34,7 @@ pub struct Alternative {
 
 /// Bits per weight of llama.cpp quant mixes (as reported by llama-quantize for 7-8B
 /// models), the ladder for "quant up/down".
-const GGUF_LADDER: &[(&str, f64)] = &[
+pub(crate) const GGUF_LADDER: &[(&str, f64)] = &[
     ("Q2_K", 3.35),
     ("Q3_K_M", 3.91),
     ("Q4_K_M", 4.89),
@@ -44,7 +44,7 @@ const GGUF_LADDER: &[(&str, f64)] = &[
     ("F16", 16.0),
 ];
 
-fn bpw(name: &str) -> Option<f64> {
+pub(crate) fn bpw(name: &str) -> Option<f64> {
     let known: &[(&str, f64)] = &[
         ("Q3_K_S", 3.50),
         ("Q3_K_L", 4.27),
@@ -107,7 +107,7 @@ pub fn slowdown_x100(model: &ModelInfo, p: Placement, gpu: &Gpu) -> Option<(u32,
     Some((band(lo), band(hi)))
 }
 
-fn placement_text(p: &Plan) -> String {
+pub(crate) fn placement_text(p: &Plan) -> String {
     let n = p.model.n_layer;
     let pl = p.placement;
     let encoder = matches!(

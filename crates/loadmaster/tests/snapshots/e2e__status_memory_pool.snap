@@ -1,0 +1,28 @@
+---
+source: crates/loadmaster/tests/e2e.rs
+expression: "w.shape(machine, POOL_MEASURED)"
+---
+{
+  "free_bytes": "[measured]",
+  "gpu": null,
+  "models": [
+    {
+      "bytes": "[measured]",
+      "name": "qwen3-8b-q4_k_m",
+      "planned_bytes": 6259914834,
+      "sampled": true,
+      "state": "ready"
+    },
+    {
+      "bytes": "[measured]",
+      "name": "gemma-3-12b-it-q4_k_m",
+      "planned_bytes": 8654359101,
+      "sampled": true,
+      "state": "ready"
+    }
+  ],
+  "name": "system",
+  "other_bytes": "[measured]",
+  "total_bytes": "[measured]",
+  "used_bytes": "[measured]"
+}

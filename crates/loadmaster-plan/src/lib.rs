@@ -7,6 +7,7 @@ pub mod alternatives;
 pub mod emit;
 pub mod explain;
 pub mod footprint;
+pub mod set;
 pub mod speed;
 mod vllm;
 
@@ -28,6 +29,39 @@ pub const MIN_DEFAULT_CTX: u32 = 4096;
 /// falls as apps open, and wired Metal buffers cannot be paged out, so a plan that only
 /// just fits can freeze or restart the machine (see `validation/observed.toml`).
 pub const UNIFIED_RAM_MARGIN_PCT: u64 = 15;
+/// The most slots `--parallel auto` picks (ADR 0027). Our own limit: each slot holds a full
+/// context of KV cache, and a local server seldom has more clients at once.
+pub const MAX_AUTO_SLOTS: u32 = 8;
+
+/// How many requests the backend serves at once (llama-server slots, ADR 0027).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Parallel {
+    /// One slot, and nothing about slots in the output: the plan before ADR 0027.
+    #[default]
+    Unset,
+    /// Plan for exactly this many slots, each with the full context.
+    Slots(u32),
+    /// The most slots (up to [`MAX_AUTO_SLOTS`]) that fit with the planned context,
+    /// placement and KV type.
+    Auto,
+}
+
+/// The slots of a plan that was asked for them (ADR 0027).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Slots {
+    /// llama-server `-np`. Each slot has the plan's `ctx` tokens.
+    pub n: u32,
+    /// Why this count.
+    pub reason: String,
+    /// The context llama-server is started with (`-c`): `ctx x n`, shared out per slot.
+    pub total_ctx: u64,
+    /// GPU and host bytes one slot holds: its KV cache and recurrent state.
+    pub per_slot_bytes: u64,
+    /// The same for all slots.
+    pub all_slots_bytes: u64,
+    /// What the plan needs over the same plan with one slot (slots and compute buffers).
+    pub extra_bytes: u64,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -61,6 +95,8 @@ pub struct PlanRequest {
     /// More GPUs to split the layers across, after the one passed to [`plan`]
     /// (llama.cpp `--split-mode layer`). Empty: one GPU.
     pub extra_gpus: Vec<Gpu>,
+    /// Parallel slots (llama.cpp only).
+    pub parallel: Parallel,
 }
 
 impl Default for PlanRequest {
@@ -73,6 +109,7 @@ impl Default for PlanRequest {
             n_ubatch: DEFAULT_UBATCH,
             mmproj_offload: true,
             extra_gpus: Vec::new(),
+            parallel: Parallel::Unset,
         }
     }
 }
@@ -211,6 +248,9 @@ pub struct Plan {
     /// Generation speed from memory bandwidth (llama.cpp only, when bandwidth is known).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speed: Option<speed::Speed>,
+    /// Parallel slots, when the plan was asked for them (`--parallel`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slots: Option<Slots>,
 }
 
 /// A suggested change that would make the model fit.
@@ -255,6 +295,8 @@ pub enum Error {
     NoGpu,
     #[error("context must be at least 1 token")]
     ZeroContext,
+    #[error("--parallel must be at least 1 slot")]
+    ZeroSlots,
 }
 
 struct Search<'a> {
@@ -267,6 +309,8 @@ struct Search<'a> {
     headroom: Headroom,
     n_ubatch: u32,
     mmproj_on_gpu: bool,
+    /// Parallel slots every configuration is evaluated with.
+    n_seq: u32,
 }
 
 /// A configuration that was evaluated, with its footprint.
@@ -280,7 +324,7 @@ impl Search<'_> {
     fn config(&self, ctx: u32, kv: KvType) -> Config {
         Config {
             ctx,
-            n_seq: 1,
+            n_seq: self.n_seq,
             // An encoder takes each input in one batch (llama.cpp asserts n_ubatch >= tokens).
             n_ubatch: if self.model.has_kv_cache() {
                 self.n_ubatch
@@ -301,7 +345,21 @@ impl Search<'_> {
     }
 
     fn eval(&self, placement: Placement, ctx: u32, kv: KvType) -> Option<Candidate> {
-        let cfg = self.config(ctx, kv);
+        self.eval_slots(placement, ctx, kv, self.n_seq)
+    }
+
+    /// [`Self::eval`] for another slot count.
+    fn eval_slots(
+        &self,
+        placement: Placement,
+        ctx: u32,
+        kv: KvType,
+        n_seq: u32,
+    ) -> Option<Candidate> {
+        let cfg = Config {
+            n_seq,
+            ..self.config(ctx, kv)
+        };
         let fp = footprint::footprint(self.model, placement, &cfg)?;
         Some(Candidate { placement, cfg, fp })
     }
@@ -481,10 +539,18 @@ pub(crate) fn plan_one(
     if req.ctx == Some(0) {
         return Err(Error::ZeroContext);
     }
+    if req.parallel == Parallel::Slots(0) {
+        return Err(Error::ZeroSlots);
+    }
     let unavailable = |reason: &str| Error::RuntimeUnavailable {
         runtime: req.runtime.name(),
         reason: reason.into(),
     };
+    if req.parallel != Parallel::Unset && req.runtime != Runtime::LlamaCpp {
+        return Err(unavailable(
+            "--parallel plans llama-server slots; this runtime batches requests on its own",
+        ));
+    }
     match req.runtime {
         Runtime::LlamaCpp => {
             if model.format != Format::Gguf {
@@ -599,6 +665,10 @@ fn search_plan(
         headroom: headroom_for(gpu, req.headroom),
         n_ubatch: req.n_ubatch,
         mmproj_on_gpu: req.mmproj_offload,
+        n_seq: match req.parallel {
+            Parallel::Slots(n) => n,
+            Parallel::Unset | Parallel::Auto => 1,
+        },
     };
     let mut warnings = common_warnings(model);
 
@@ -728,14 +798,21 @@ fn search_plan(
     }
 
     let State {
-        trials,
+        mut trials,
         chosen,
         closest,
     } = st;
-    let Some(c) = chosen else {
+    let Some(mut c) = chosen else {
         let closest = closest.expect("at least one configuration is evaluated");
         return Err(no_fit(&s, model, ctx, closest, trials));
     };
+    let slots = slots(&s, req.parallel, &mut c, &mut trials);
+    if slots.as_ref().is_some_and(|x| x.n > 1) {
+        warnings.push(Warning::new(
+            "parallel slots: not validated yet",
+            "the KV cache is counted once per slot and the compute buffer for all slots together; no measurement backs this yet (ADR 0027)",
+        ));
+    }
 
     let mut kv_reason = kv_reason(req.kv, &c, n_layer, &kv_order);
     if !tight_kv.is_empty() {
@@ -819,6 +896,7 @@ fn search_plan(
         devices: device_names(hw, &s.gpus),
         gpus: split_gpus,
         speed,
+        slots,
     };
     match req.runtime {
         Runtime::Exl3 => {
@@ -828,6 +906,76 @@ fn search_plan(
         _ => plan.argv = emit::llama_cpp::argv(&plan),
     }
     Ok(plan)
+}
+
+/// The slots of the chosen configuration, when the request asked for them. For
+/// [`Parallel::Auto`] this grows `c` to the most slots that still fit (and, on unified
+/// memory, leave the RAM margin) with the same context, placement and KV type.
+fn slots(
+    s: &Search<'_>,
+    parallel: Parallel,
+    c: &mut Candidate,
+    trials: &mut Vec<Trial>,
+) -> Option<Slots> {
+    let ctx = c.cfg.ctx;
+    let (placement, kv) = (c.placement, c.cfg.kv);
+    let at = |n| s.eval_slots(placement, ctx, kv, n);
+    let reason = match parallel {
+        Parallel::Unset => return None,
+        Parallel::Slots(_) => "requested with --parallel".to_owned(),
+        Parallel::Auto if !s.model.has_kv_cache() => {
+            "an encoder keeps no KV cache; one slot".to_owned()
+        }
+        Parallel::Auto => {
+            let mut stopped = None;
+            for n in 2..=MAX_AUTO_SLOTS {
+                let Some(next) = at(n) else { break };
+                let fits = s.fits_safely(&next);
+                trials.push(Trial {
+                    fits,
+                    ..s.trial(
+                        format!("{n} slots x ctx {ctx}, {} KV", next.cfg.kv.flag()),
+                        &next,
+                    )
+                });
+                if !fits {
+                    stopped = Some(n);
+                    break;
+                }
+                *c = next;
+            }
+            match stopped {
+                Some(n) => format!(
+                    "the most that fit with ctx {ctx} each; {n} would not{}",
+                    if s.ram_margin() > 0 {
+                        " leave the RAM margin"
+                    } else {
+                        ""
+                    }
+                ),
+                None => format!("the --parallel auto limit of {MAX_AUTO_SLOTS}; more would fit"),
+            }
+        }
+    };
+    let n = c.cfg.n_seq;
+    let one = at(1)?;
+    let held = |fp: &Footprint| -> u64 {
+        fp.gpu
+            .iter()
+            .chain(&fp.host)
+            .filter(|t| matches!(t.key, "kv" | "recurrent" | "kv_cpu" | "recurrent_cpu"))
+            .map(|t| t.bytes)
+            .sum()
+    };
+    let total = |fp: &Footprint| fp.gpu_bytes + fp.host_bytes;
+    Some(Slots {
+        n,
+        reason,
+        total_ctx: u64::from(ctx) * u64::from(n),
+        per_slot_bytes: held(&one.fp),
+        all_slots_bytes: held(&c.fp),
+        extra_bytes: total(&c.fp).saturating_sub(total(&one.fp)),
+    })
 }
 
 #[derive(Default)]

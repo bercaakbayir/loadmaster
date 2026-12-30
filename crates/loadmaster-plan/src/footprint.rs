@@ -98,7 +98,9 @@ pub struct Headroom {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Config {
+    /// The context of one sequence (one llama-server slot).
     pub ctx: u32,
+    /// Sequences decoded in parallel: llama-server's slot count (ADR 0027).
     pub n_seq: u32,
     pub n_ubatch: u32,
     pub kv: KvType,
@@ -149,17 +151,41 @@ impl Footprint {
     }
 }
 
-/// KV cells a layer allocates. Sliding-window layers hold the window plus one ubatch
-/// (llama.cpp `size_swa`), never more than the full context.
+/// KV cells a layer allocates for one sequence. Sliding-window layers hold the window plus
+/// one ubatch (llama.cpp `size_swa`), never more than the full context. Each parallel
+/// sequence has its own cells: see [`Config::n_seq`] and [`kv_cells_all`].
 pub fn kv_cells(cfg: &Config, layer: &Layer, window: Option<u32>) -> u64 {
     let full = u64::from(cfg.ctx.next_multiple_of(KV_PAD));
     match (layer.swa, window) {
         (true, Some(w)) => {
-            let swa = (u64::from(w) * u64::from(cfg.n_seq) + u64::from(cfg.n_ubatch))
-                .next_multiple_of(u64::from(KV_PAD));
+            let swa = (u64::from(w) + u64::from(cfg.n_ubatch)).next_multiple_of(u64::from(KV_PAD));
             swa.min(full)
         }
         _ => full,
+    }
+}
+
+/// KV cells a layer allocates for every parallel sequence (ADR 0027). llama.cpp keeps one
+/// stream of cells per sequence when the cache is not unified: the K and V tensors are
+/// `kv_size x n_stream` rows, with `n_stream = n_seq_max` (`llama_kv_cache` constructor,
+/// src/llama-kv-cache.cpp at 20ec61bb), and each stream holds `n_ctx_seq = pad256(n_ctx /
+/// n_seq_max)` cells (`llama_context` constructor, src/llama-context.cpp at 20ec61bb).
+pub fn kv_cells_all(cfg: &Config, layer: &Layer, window: Option<u32>) -> u64 {
+    kv_cells(cfg, layer, window) * u64::from(cfg.n_seq.max(1))
+}
+
+/// The cells the compute buffer's masks and K/V views span: the padded context of every
+/// parallel sequence. For one sequence this is the padded context. For more it is an upper
+/// bound that no measurement backs yet (ADR 0027).
+fn compute_ctx(cfg: &Config) -> u64 {
+    u64::from(cfg.ctx.next_multiple_of(KV_PAD)) * u64::from(cfg.n_seq.max(1))
+}
+
+/// Appended to a compute buffer's detail when it covers more than one slot.
+fn slots_note(cfg: &Config) -> String {
+    match cfg.n_seq {
+        0 | 1 => String::new(),
+        n => format!("; ctx is all {n} slots"),
     }
 }
 
@@ -194,7 +220,8 @@ pub fn kv_type_valid(model: &ModelInfo, kv: KvType) -> bool {
 /// - without: `32 MiB + n_ubatch x ctx x (4 B x n_head + 4 B)` (f32 scores and mask).
 pub fn compute_buffer(model: &ModelInfo, cfg: &Config) -> Term {
     let ub = u64::from(cfg.n_ubatch);
-    let ctx = u64::from(cfg.ctx.next_multiple_of(KV_PAD));
+    let ctx = compute_ctx(cfg);
+    let slots = slots_note(cfg);
     let (k, v) = kv_width(model);
     let q = u64::from(model.n_head) * u64::from(model.head_dim);
     let embd = u64::from(model.n_embd);
@@ -219,7 +246,7 @@ pub fn compute_buffer(model: &ModelInfo, cfg: &Config) -> Term {
             key: "compute",
             bytes: COMPUTE_BASE + mask + peak,
             detail: format!(
-                "16 MiB + mask 2 B x n_ubatch {ub} x ctx {ctx} + peak of {which}; flash attention"
+                "16 MiB + mask 2 B x n_ubatch {ub} x ctx {ctx} + peak of {which}; flash attention{slots}"
             ),
         }
     } else {
@@ -228,7 +255,7 @@ pub fn compute_buffer(model: &ModelInfo, cfg: &Config) -> Term {
             key: "compute",
             bytes: COMPUTE_BASE_NO_FA + scores,
             detail: format!(
-                "32 MiB + f32 scores and mask n_ubatch {ub} x ctx {ctx} x (4 B x n_head {} + 4 B)",
+                "32 MiB + f32 scores and mask n_ubatch {ub} x ctx {ctx} x (4 B x n_head {} + 4 B){slots}",
                 model.n_head
             ),
         }
@@ -241,13 +268,14 @@ pub fn compute_buffer(model: &ModelInfo, cfg: &Config) -> Term {
 pub fn host_compute_buffer(model: &ModelInfo, cfg: &Config, all_layers_on_gpu: bool) -> Term {
     if all_layers_on_gpu {
         let ub = u64::from(cfg.n_ubatch);
-        let ctx = u64::from(cfg.ctx.next_multiple_of(KV_PAD));
+        let ctx = compute_ctx(cfg);
         Term {
             key: "compute_cpu",
             bytes: 2 * ub * ctx + 16 * ub * u64::from(model.n_embd),
             detail: format!(
-                "mask 2 B x n_ubatch {ub} x ctx {ctx} + 16 B x n_ubatch x n_embd {}",
-                model.n_embd
+                "mask 2 B x n_ubatch {ub} x ctx {ctx} + 16 B x n_ubatch x n_embd {}{}",
+                model.n_embd,
+                slots_note(cfg)
             ),
         }
     } else {
@@ -330,7 +358,7 @@ pub fn footprint(model: &ModelInfo, placement: Placement, cfg: &Config) -> Optio
     let mut gpu_layers = 0u32;
     for (il, layer) in (0u32..).zip(&model.layers) {
         let kv = if model.has_kv_cache() {
-            kv_bytes_per_cell(cfg.kv, layer)? * kv_cells(cfg, layer, model.swa_window)
+            kv_bytes_per_cell(cfg.kv, layer)? * kv_cells_all(cfg, layer, model.swa_window)
         } else {
             0
         };
@@ -597,11 +625,16 @@ fn kv_detail(model: &ModelInfo, cfg: &Config, gpu_layers: u32) -> String {
         KvType::Fp8 => "1 B".to_owned(),
     };
     let swa = gpu.iter().filter(|l| l.swa).count();
+    // Each slot has its own cells (ADR 0027).
+    let slots = match cfg.n_seq {
+        0 | 1 => String::new(),
+        n => format!(" x {n} slots"),
+    };
     if swa > 0 {
         let swa_layer = gpu.iter().copied().find(|l| l.swa).unwrap_or(sample);
         let global_layer = gpu.iter().copied().find(|l| !l.swa).unwrap_or(sample);
         format!(
-            "{ty}: {} global layers x {} cells x {} + {swa} sliding-window layers x {} cells (window {}) x {}, x {elem}",
+            "{ty}: {} global layers x {} cells x {} + {swa} sliding-window layers x {} cells (window {}) x {}, x {elem}{slots}",
             gpu.len() - swa,
             kv_cells(cfg, global_layer, model.swa_window),
             width(global_layer),
@@ -611,7 +644,7 @@ fn kv_detail(model: &ModelInfo, cfg: &Config, gpu_layers: u32) -> String {
         )
     } else {
         format!(
-            "{ty}: {}{of} layers x {} cells x {}{} x {elem}",
+            "{ty}: {}{of} layers x {} cells x {}{} x {elem}{slots}",
             gpu.len(),
             kv_cells(cfg, sample, model.swa_window),
             width(sample),

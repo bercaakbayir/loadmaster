@@ -1,0 +1,55 @@
+---
+source: crates/loadmaster/tests/ollama.rs
+expression: "serde_json::to_string_pretty(&v).unwrap().replace(real.to_str().unwrap(),\n\"[HOME]\").replace(h.to_str().unwrap(), \"[HOME]\")"
+---
+{
+  "files": [
+    {
+      "digest": "sha256:074dde013c612ae9231da7d9030f64489f4e6325ac3de74e16d539eab8e71573",
+      "media_type": "application/vnd.ollama.image.model",
+      "path": "[HOME]/.ollama/models/blobs/sha256-074dde013c612ae9231da7d9030f64489f4e6325ac3de74e16d539eab8e71573",
+      "size_bytes": 24224,
+      "status": "downloaded"
+    },
+    {
+      "digest": "sha256:13584952422bdecb614b2071ce16c7e4fa90b37c89d7b99fec2c206d690c4292",
+      "media_type": "application/vnd.ollama.image.template",
+      "path": "[HOME]/.ollama/models/blobs/sha256-13584952422bdecb614b2071ce16c7e4fa90b37c89d7b99fec2c206d690c4292",
+      "size_bytes": 131,
+      "status": "downloaded"
+    },
+    {
+      "digest": "sha256:cf989ea142f203f532233fa944ee1d8d5acfe6f6875e4d611f515ee108ba26df",
+      "media_type": "application/vnd.ollama.image.license",
+      "path": "[HOME]/.ollama/models/blobs/sha256-cf989ea142f203f532233fa944ee1d8d5acfe6f6875e4d611f515ee108ba26df",
+      "size_bytes": 10,
+      "status": "downloaded"
+    },
+    {
+      "digest": "sha256:f3cbb5edd2664eee98aed16e5261303ffd1c2095c15ae3c4b3aa9847641c9b16",
+      "media_type": "application/vnd.ollama.image.params",
+      "path": "[HOME]/.ollama/models/blobs/sha256-f3cbb5edd2664eee98aed16e5261303ffd1c2095c15ae3c4b3aa9847641c9b16",
+      "size_bytes": 38,
+      "status": "downloaded"
+    },
+    {
+      "digest": "sha256:0a6e21d77e00d31cdf0abf4323e831e42dff7be9e563e8020e2ee7903d16ba6a",
+      "media_type": "application/vnd.docker.container.image.v1+json",
+      "path": "[HOME]/.ollama/models/blobs/sha256-0a6e21d77e00d31cdf0abf4323e831e42dff7be9e563e8020e2ee7903d16ba6a",
+      "size_bytes": 49,
+      "status": "downloaded"
+    }
+  ],
+  "fit": "gpu",
+  "llama_server_loads": true,
+  "name": "qwen3:8b",
+  "notes": [
+    "Ollama's parameter layer sets num_ctx=8192, stop=[\"<|im_end|>\"]; llama-server does not read it, so set these in the request or on the command line"
+  ],
+  "path": "[HOME]/.ollama/models/blobs/sha256-074dde013c612ae9231da7d9030f64489f4e6325ac3de74e16d539eab8e71573",
+  "repo": "qwen3",
+  "result": "pulled",
+  "revision": "sha256:074dde013c612ae9231da7d9030f64489f4e6325ac3de74e16d539eab8e71573",
+  "size_bytes": 24452,
+  "source": "ollama"
+}

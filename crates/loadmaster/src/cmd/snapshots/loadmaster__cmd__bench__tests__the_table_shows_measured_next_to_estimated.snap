@@ -1,0 +1,14 @@
+---
+source: crates/loadmaster/src/cmd/bench.rs
+expression: "render(&report, plain)"
+---
+loadmaster bench · Qwen3 8B Q4_K_M · RTX 4090 24 GB · llama.cpp b6700 · prompt set 1 · median of 3
+    ctx  prompt  tokens in/out   load  first token  prompt tok/s  gen tok/s  plan estimate
+   4096  short          24/128  1.2 s        35 ms          1830        120   95-150 tok/s  within
+   4096  long          912/128  1.2 s       512 ms          1830        118   95-150 tok/s  within
+  32768  short          24/128  2.5 s        35 ms          1830       41.2    60-90 tok/s  below
+  32768  long          912/128  2.5 s       512 ms          1830       39.7    60-90 tok/s  below
+  ctx 4096: plan 6.0 GiB on the GPU, 37 layers, KV q8_0
+  ctx 32768: plan 6.0 GiB on the GPU, 37 layers, KV q8_0
+  the estimate is for generation; below, within or above says where gen tok/s is
+stored in /home/u/.loadmaster/state.db

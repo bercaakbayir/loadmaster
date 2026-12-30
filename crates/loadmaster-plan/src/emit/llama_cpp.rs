@@ -31,7 +31,12 @@ pub fn argv(plan: &Plan) -> Vec<String> {
             a.push("--no-mmproj-offload".into());
         }
     }
-    a.extend(["-c".into(), plan.ctx.to_string()]);
+    // The context is shared out over the slots: each gets `ctx` tokens (ADR 0027).
+    let (slots, total_ctx) = plan
+        .slots
+        .as_ref()
+        .map_or((1, u64::from(plan.ctx)), |s| (s.n, s.total_ctx));
+    a.extend(["-c".into(), total_ctx.to_string()]);
     a.extend(["-ngl".into(), plan.placement.n_gpu_layers.to_string()]);
     if !plan.devices.is_empty() {
         a.extend(["--device".into(), plan.devices.join(",")]);
@@ -64,8 +69,9 @@ pub fn argv(plan: &Plan) -> Vec<String> {
     if plan.n_ubatch != crate::DEFAULT_UBATCH {
         a.extend(["-ub".into(), plan.n_ubatch.to_string()]);
     }
-    // One slot: the KV cache is planned for a single sequence of `ctx` tokens.
-    a.extend(["-np".into(), "1".into()]);
+    // The KV cache is planned for this many sequences of `ctx` tokens: one, unless the
+    // plan was asked for slots.
+    a.extend(["-np".into(), slots.to_string()]);
     match plan.model.kind {
         ModelKind::Embedding { pooling, encoder } => {
             a.push("--embeddings".into());

@@ -1,0 +1,6 @@
+# Check out text files with LF on every platform. Fixtures, snapshots and the bench prompt
+# set are compared or hashed byte for byte, and a Windows checkout with CRLF changes them.
+* text=auto eol=lf
+*.gguf binary
+*.safetensors binary
+*.png binary

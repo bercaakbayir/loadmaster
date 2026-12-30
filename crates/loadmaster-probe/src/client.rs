@@ -70,6 +70,16 @@ impl Client {
         Some((status, headers, body))
     }
 
+    /// A POST of a JSON body to `path`, with the key if there is one, for a caller that
+    /// reads the response stream itself.
+    pub(crate) fn request(&self, path: &str, body: &Value) -> reqwest::RequestBuilder {
+        let req = self.http.post(format!("{}{path}", self.base)).json(body);
+        match &self.api_key {
+            Some(k) => req.bearer_auth(k),
+            None => req,
+        }
+    }
+
     /// POST a JSON body; the status (0 when the request failed) and the JSON response.
     pub async fn post(&self, path: &str, body: Value) -> (u16, Value) {
         let mut req = self.http.post(format!("{}{path}", self.base)).json(&body);

@@ -21,6 +21,8 @@ const GGUF_LIMIT: u64 = 256 << 20;
 const ST_HEADER_LIMIT: u64 = 100 << 20;
 /// How long a branch's file list is trusted; a commit hash never changes.
 const TREE_TTL: Duration = Duration::from_secs(24 * 3600);
+/// The cached file list. `2`: the list carries hashes, which older caches lack.
+const TREE_FILE: &str = ".tree2.json";
 /// How long a search's results are reused.
 const SEARCH_TTL: Duration = Duration::from_secs(3600);
 /// Fields `GET /api/models` returns per model; with `expand[]` it returns only these
@@ -74,6 +76,32 @@ pub enum Error {
 pub struct RemoteFile {
     pub path: String,
     pub size: u64,
+    /// The content's sha256, for files stored in LFS (every real model file).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    /// The git blob id; the Hub's ETag for files not in LFS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oid: Option<String>,
+}
+
+impl RemoteFile {
+    pub fn new(path: impl Into<String>, size: u64) -> Self {
+        RemoteFile {
+            path: path.into(),
+            size,
+            sha256: None,
+            oid: None,
+        }
+    }
+}
+
+/// What the Hub says about a repo at a revision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoInfo {
+    /// The commit the revision points at.
+    pub commit: String,
+    /// The model this repo quantizes, when its tags record one.
+    pub base: Option<String>,
 }
 
 /// `hf://org/repo[@rev][/path/in/repo]`.
@@ -198,6 +226,8 @@ impl HubModel {
 
 pub struct Hub {
     http: reqwest::blocking::Client,
+    /// For model files: no total timeout, a download takes as long as it takes.
+    download: reqwest::blocking::Client,
     endpoint: String,
     token: Option<String>,
     cache: PathBuf,
@@ -210,6 +240,12 @@ impl Hub {
         Hub {
             http: reqwest::blocking::Client::builder()
                 .timeout(Duration::from_secs(60))
+                .user_agent(concat!("loadmaster/", env!("CARGO_PKG_VERSION")))
+                .build()
+                .expect("default client"),
+            download: reqwest::blocking::Client::builder()
+                .timeout(None)
+                .connect_timeout(Duration::from_secs(30))
                 .user_agent(concat!("loadmaster/", env!("CARGO_PKG_VERSION")))
                 .build()
                 .expect("default client"),
@@ -267,12 +303,25 @@ impl Hub {
         url: &str,
         range: Option<(u64, u64)>,
     ) -> Result<reqwest::blocking::Response, Error> {
-        let mut req = self.http.get(url);
+        self.send(
+            &self.http,
+            url,
+            range.map(|(a, b)| format!("bytes={a}-{b}")),
+        )
+    }
+
+    fn send(
+        &self,
+        client: &reqwest::blocking::Client,
+        url: &str,
+        range: Option<String>,
+    ) -> Result<reqwest::blocking::Response, Error> {
+        let mut req = client.get(url);
         if let Some(t) = &self.token {
             req = req.bearer_auth(t);
         }
-        if let Some((a, b)) = range {
-            req = req.header(reqwest::header::RANGE, format!("bytes={a}-{b}"));
+        if let Some(r) = range {
+            req = req.header(reqwest::header::RANGE, r);
         }
         let resp = req.send().map_err(|e| Error::Http {
             url: url.to_owned(),
@@ -304,13 +353,68 @@ impl Hub {
         Ok(out)
     }
 
-    fn file_url(&self, repo: &str, rev: &str, path: &str) -> String {
+    pub(crate) fn file_url(&self, repo: &str, rev: &str, path: &str) -> String {
         format!("{}/{repo}/resolve/{rev}/{path}", self.endpoint)
+    }
+
+    /// A file's bytes from `from` to its end, for a download. The flag says whether the
+    /// server honoured the range (`206`); when it did not, the body starts at byte 0.
+    pub(crate) fn stream(
+        &self,
+        repo: &str,
+        rev: &str,
+        path: &str,
+        from: u64,
+    ) -> Result<(reqwest::blocking::Response, bool), Error> {
+        let url = self.file_url(repo, rev, path);
+        let range = (from > 0).then(|| format!("bytes={from}-"));
+        let resp = self
+            .send(&self.download, &url, range)
+            .map_err(|e| match e {
+                Error::Gated(_) => Error::Gated(format!("hf://{repo}")),
+                e => e,
+            })?;
+        let partial = resp.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+        Ok((resp, partial))
+    }
+
+    /// The commit a revision points at and the repo's base model, asked fresh each time:
+    /// a download pins the commit it starts from.
+    pub fn repo_info(&self, repo: &str, rev: &str) -> Result<RepoInfo, Error> {
+        if self.offline {
+            return Err(Error::Offline(format!("hf://{repo}@{rev}")));
+        }
+        let url = format!("{}/api/models/{repo}/revision/{rev}", self.endpoint);
+        let resp = self.get(&url, None).map_err(|e| match e {
+            Error::NotFound(_) => Error::NotFound(format!("hf://{repo}@{rev}")),
+            Error::Gated(_) => Error::Gated(format!("hf://{repo}")),
+            e => e,
+        })?;
+        let v: serde_json::Value = resp.json().map_err(|e| Error::Format {
+            url: url.clone(),
+            reason: e.to_string(),
+        })?;
+        let commit = v
+            .get("sha")
+            .and_then(|s| s.as_str())
+            .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or_else(|| Error::Format {
+                url,
+                reason: "no commit (`sha`) in the model info".into(),
+            })?
+            .to_owned();
+        let base = v.get("tags").and_then(|t| t.as_array()).and_then(|tags| {
+            tags.iter()
+                .filter_map(|t| t.as_str())
+                .find_map(|t| t.strip_prefix("base_model:quantized:"))
+                .map(str::to_owned)
+        });
+        Ok(RepoInfo { commit, base })
     }
 
     /// Every file in the repo, sub-directories included.
     pub fn list(&self, repo: &str, rev: &str) -> Result<Vec<RemoteFile>, Error> {
-        let cached = self.cache_path(repo, rev, ".tree.json");
+        let cached = self.cache_path(repo, rev, TREE_FILE);
         let ttl = if self.offline { None } else { Self::ttl(rev) };
         if let Some(bytes) = Self::read_cache(&cached, ttl)
             && let Ok(files) = serde_json::from_slice(&bytes)
@@ -327,6 +431,14 @@ impl Hub {
             path: String,
             #[serde(default)]
             size: u64,
+            #[serde(default)]
+            oid: Option<String>,
+            #[serde(default)]
+            lfs: Option<Lfs>,
+        }
+        #[derive(Deserialize)]
+        struct Lfs {
+            oid: String,
         }
         let mut url = Some(format!(
             "{}/api/models/{repo}/tree/{rev}?recursive=true",
@@ -355,6 +467,8 @@ impl Hub {
                     .map(|e| RemoteFile {
                         path: e.path,
                         size: e.size,
+                        sha256: e.lfs.map(|l| l.oid),
+                        oid: e.oid,
                     }),
             );
         }

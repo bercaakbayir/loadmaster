@@ -1,0 +1,41 @@
+# The prompt set of `loadmaster bench` (ADR 0018). It is fixed and checked in, so two runs
+# of the same model measure the same work.
+#
+# Do not edit a prompt in place: a change makes old results incomparable. Raise `version`
+# with every change. Each stored result records the version and a digest of this file.
+#
+# `short` has a small prompt, so its time to first token is the latency a chat user feels.
+# `long` has a prompt of about 900 tokens, so the backend's prompt speed is measured over
+# enough tokens to be stable. Both ask for more text than `max_tokens`, so a model does not
+# stop early and every run generates the same number of tokens.
+
+version = 1
+
+[[prompt]]
+id = "short"
+max_tokens = 128
+user = "Explain in detail how an aircraft loadmaster decides where each pallet goes in a cargo hold. Write at least three hundred words."
+
+[[prompt]]
+id = "long"
+max_tokens = 128
+system = "You are a careful technical editor. You answer in plain English."
+user = """
+Read the briefing below. Then write a detailed summary of at least three hundred words that a new crew member can follow.
+
+BRIEFING: LOADING A CARGO AIRCRAFT
+
+A cargo aircraft has two limits that the crew must respect on every flight. The first limit is weight. The aircraft has a maximum weight for taxi, a maximum weight for takeoff, a maximum weight for landing and a maximum weight with no fuel in the tanks. Each limit protects a different part of the structure. The takeoff limit protects the wing and the landing gear during the run, and it also depends on the runway, the air temperature and the height of the airport. The landing limit protects the gear from the shock of touchdown. The zero fuel limit protects the place where the wing joins the body, because fuel in the wing bends the wing down and cargo in the body bends it up.
+
+The second limit is balance. Every item on the aircraft has a weight and a position. The position is measured from a fixed line near the nose, and the distance is called the arm. Weight multiplied by arm gives the moment. The sum of all moments divided by the sum of all weights gives the centre of gravity. The centre of gravity must stay between a forward limit and an aft limit for the whole flight. If it is too far forward, the aircraft is hard to rotate at takeoff and hard to flare at landing, and it burns more fuel in the cruise. If it is too far aft, the aircraft becomes unstable, and a small movement of the controls gives a large change in attitude. An aircraft that is far outside the aft limit can pitch up after takeoff and stall with no way to recover.
+
+The loadmaster plans the load before any cargo moves. The plan starts with the empty aircraft, whose weight and moment come from the last weighing. The loadmaster adds the crew, the equipment and the fuel. Then the loadmaster places each pallet. Heavy pallets go near the centre of the hold, close to the wing, because a heavy item at a long arm moves the centre of gravity a long way. Light and bulky pallets go to the ends. Each position in the hold has its own floor limit, given as a weight for each unit of area and a weight for each unit of length. A dense item, for example a machine part or a drum of liquid, can exceed the floor limit even when the total weight is small. In that case the crew puts boards under the item to spread the load over more floor.
+
+Fuel changes the balance during the flight. The tanks are not at the centre of gravity, so the centre moves as the engines burn fuel. The loadmaster calculates the centre of gravity at takeoff, at landing and with no fuel, and all three must be inside the limits. On some aircraft the crew also moves fuel between tanks during the cruise to keep the centre of gravity near the aft limit, where the tail produces less down force and the drag is lower.
+
+The crew must also restrain the cargo. Each pallet is held by locks in the floor and by a net over the load. Loose items are tied with straps or chains to rings in the floor. Each ring has a rated strength, and each strap has a rated strength. The restraint must hold the load against forces in every direction: forward during braking or a hard landing, aft during acceleration, to the side in a turn or in rough air, and up in turbulence. The forward case needs the most restraint. The strength that a strap gives depends on its angle. A strap that pulls straight along the direction of the force gives its full rating. A strap at an angle gives less, so the crew counts only the part of its strength that acts in the direction they need.
+
+Some cargo needs special care. Dangerous goods have rules for packing, for labels and for separation, so that two substances that react with each other never travel side by side. Live animals need air, a stable temperature and a position away from dangerous goods. Vehicles travel with their tanks almost empty and with the battery disconnected. Long items that span two pallet positions need a plan for how the load is shared between the locks.
+
+After loading, the loadmaster checks the real load against the plan. The loadmaster confirms the weight and position of each pallet, checks each lock and each strap, and corrects the load sheet if anything changed. The captain reviews and signs the final load sheet. Only then can the aircraft leave. If cargo arrives late or a pallet is removed, the loadmaster repeats the calculation. A small change at a long arm can move the centre of gravity outside the limits, so no change is too small to calculate again.
+"""

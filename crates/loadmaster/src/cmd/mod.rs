@@ -1,12 +1,20 @@
+pub mod bench;
+pub mod console;
 pub mod fake;
+pub mod gc;
 pub mod gpu;
+pub mod history;
 pub mod import;
 pub mod lock;
+pub mod outdated;
 pub mod plan;
+pub mod plan_set;
 pub mod probe;
+pub mod pull;
 pub mod report;
 pub mod scan;
 pub mod serve;
+pub mod status;
 pub mod suggest;
 pub mod verify;
 
@@ -14,6 +22,24 @@ use std::path::Path;
 
 use anyhow::Context;
 use loadmaster_hw::{HwProvider, HwSnapshot, SystemHw};
+
+/// Where the state database is. A command that stores or reads measured numbers flattens
+/// this into its own arguments (`#[command(flatten)] state: crate::cmd::StateArgs`).
+#[derive(clap::Args)]
+pub struct StateArgs {
+    /// The state database file (default: `$LOADMASTER_STATE_DB`, else `state.db` in
+    /// `$LOADMASTER_HOME` or `~/.loadmaster`).
+    #[arg(long, value_name = "FILE")]
+    pub state_db: Option<std::path::PathBuf>,
+}
+
+impl StateArgs {
+    /// Open the state database, creating it if needed.
+    pub fn open(&self) -> anyhow::Result<loadmaster_state::Db> {
+        let path = loadmaster_state::locate(self.state_db.as_deref(), |k| std::env::var(k).ok())?;
+        Ok(loadmaster_state::Db::open(&path)?)
+    }
+}
 
 /// The hardware snapshot: `--pretend`, replayed from `--hw-file`, or detected.
 pub fn snapshot(hw: &crate::HwArgs) -> anyhow::Result<HwSnapshot> {
@@ -72,12 +98,25 @@ pub enum Target {
 /// A model on disk or in a local store, else, for `hf://` specs only, from the Hugging Face
 /// Hub (headers only; `offline` uses the header cache alone). A repo with no file named is
 /// a GGUF repo to compare when planning for llama.cpp (`gguf`), else a safetensors model.
+/// An `ollama://name:tag` spec goes to the Ollama registry.
 pub fn open_target(arg: &str, offline: bool, gguf: bool) -> anyhow::Result<Target> {
     use loadmaster_store::remote::Spec;
-    let local = open_model(arg);
+    let ollama = loadmaster_store::remote_ollama::Spec::parse(arg);
+    // A model `ollama pull` already downloaded is planned from the file on disk.
+    let local = match &ollama {
+        Some(spec) => open_model(&spec.display()),
+        None => open_model(arg),
+    };
     let spec = match (local, Spec::parse(arg)) {
         (Ok(m), _) => return Ok(Target::Model(Box::new(m))),
-        (Err(e), None) => return Err(e),
+        (Err(e), None) => match ollama {
+            Some(spec) => {
+                let remote = ollama_registry(offline).open(&spec, false)?;
+                ollama_notes(&remote);
+                return Ok(Target::Model(Box::new(remote.info)));
+            }
+            None => return Err(e),
+        },
         (Err(_), Some(spec)) => spec,
     };
     let hub = hub(offline);
@@ -104,6 +143,34 @@ pub fn open_target(arg: &str, offline: bool, gguf: bool) -> anyhow::Result<Targe
                 ),
             }
         }
+    }
+}
+
+/// The Ollama registry client: `$LOADMASTER_OLLAMA_REGISTRY` (for a mirror, and for
+/// tests), manifests and headers cached under the state directory, and Ollama's own models
+/// directory as the place a pull writes to.
+pub fn ollama_registry(offline: bool) -> loadmaster_store::remote_ollama::Registry {
+    use loadmaster_store::remote_ollama::{DEFAULT_REGISTRY, Registry};
+    let endpoint = std::env::var("LOADMASTER_OLLAMA_REGISTRY")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| DEFAULT_REGISTRY.into());
+    Registry::new(&endpoint, state_dir().join("ollama"), offline)
+        .with_store(roots(Vec::new()).ollama)
+}
+
+/// What differs between Ollama and `llama-server` for a registry model, on stderr so that
+/// `--json` and `--command` output stay clean.
+pub fn ollama_notes(remote: &loadmaster_store::remote_ollama::Remote) {
+    let style = crate::ui::style();
+    if let Some(why) = &remote.unloadable {
+        anstream::eprintln!(
+            "{} stock llama-server cannot load this model: {why}. The plan is the memory estimate only; run the model with Ollama",
+            style.yellow("warning:")
+        );
+    }
+    for note in &remote.notes {
+        anstream::eprintln!("{} {note}", style.yellow("note:"));
     }
 }
 

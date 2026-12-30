@@ -1,0 +1,23 @@
+---
+source: crates/loadmaster/tests/e2e.rs
+expression: "w.shape(&pulled, &[])"
+---
+{
+  "files": [
+    {
+      "file": "Qwen3-8B-Q4_K_M.gguf",
+      "path": "[HOME]/.cache/huggingface/hub/models--fx--qwen3-8b-GGUF/snapshots/c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00/Qwen3-8B-Q4_K_M.gguf",
+      "sha256": "074dde013c612ae9231da7d9030f64489f4e6325ac3de74e16d539eab8e71573",
+      "size_bytes": 24224,
+      "status": "downloaded"
+    }
+  ],
+  "fit": "gpu",
+  "name": "fx/qwen3-8b-GGUF/Qwen3-8B-Q4_K_M.gguf",
+  "path": "[HOME]/.cache/huggingface/hub/models--fx--qwen3-8b-GGUF/snapshots/c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00/Qwen3-8B-Q4_K_M.gguf",
+  "repo": "fx/qwen3-8b-GGUF",
+  "result": "pulled",
+  "revision": "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00",
+  "size_bytes": 24224,
+  "source": "hf"
+}

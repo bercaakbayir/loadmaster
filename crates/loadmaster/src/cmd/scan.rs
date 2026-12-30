@@ -100,7 +100,10 @@ struct Row<'a> {
     name: &'a str,
     path: &'a Path,
     source: &'a Source,
+    /// 0 when `same_file_as` names the model that counts the bytes.
     size_bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    same_file_as: Option<&'a str>,
     arch: Option<&'a str>,
     /// `chat`, `vision`, `audio` or `omni` (chat with a projector), or `embed`.
     kind: Option<&'static str>,
@@ -145,6 +148,7 @@ pub fn run(
                 path: &e.path,
                 source: &e.source,
                 size_bytes: e.size_bytes,
+                same_file_as: e.same_file_as.as_deref(),
                 arch: info.map(|m| m.arch.as_str()),
                 kind: info.map(ModelInfo::kind_label),
                 quant: info.map(|m| m.quant.to_string()),
@@ -234,7 +238,10 @@ pub fn run(
                 truncate(r.name, name_w),
                 source_kind(r.source),
                 r.kind.unwrap_or("?"),
-                loadmaster_plan::explain::gib1(r.size_bytes),
+                match r.same_file_as {
+                    Some(_) => "same file".to_owned(),
+                    None => loadmaster_plan::explain::gib1(r.size_bytes),
+                },
                 r.quant.as_deref().unwrap_or("?"),
             );
             if wide {
